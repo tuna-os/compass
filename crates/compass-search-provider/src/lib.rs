@@ -1,0 +1,571 @@
+//! Search results from other applications, over GNOME Shell's
+//! `org.gnome.Shell.SearchProvider2`.
+//!
+//! An application that wants to answer launcher searches installs a
+//! `<desktop-id>.search-provider.ini` under
+//! `$XDG_DATA_DIRS/gnome-shell/search-providers/` that names the bus, the
+//! object and the interface version. Nothing about any application is known
+//! here: [`discover`] reads whatever is installed, and [`SearchProviders`]
+//! queries it.
+//!
+//! # A slow provider never holds up the rest
+//!
+//! Providers are third-party programs, and calling a bus name nobody owns
+//! starts the application through bus activation. Every call is bounded by
+//! [`SearchProviders::timeout`], providers are queried concurrently, and one
+//! that fails or times out is logged and left out of the answer.
+//!
+//! # The `.ini` reader is hand-written
+//!
+//! The file is a GKeyFile with one group and four plain keys. No crate in the
+//! tree reads a bare key file: `freedesktop-desktop-entry` insists on a
+//! `Desktop Entry` group.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use futures_util::future::join_all;
+use zbus::zvariant::{OwnedValue, Value};
+
+/// The directory under each data directory that holds the `.ini` files.
+pub const PROVIDERS_SUBDIR: &str = "gnome-shell/search-providers";
+/// The file suffix of a provider description.
+pub const INI_SUFFIX: &str = ".search-provider.ini";
+/// The only interface version this crate speaks.
+pub const SUPPORTED_VERSION: u32 = 2;
+/// How long one call on one provider may take, bus activation included.
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_millis(1500);
+
+const GROUP: &str = "Shell Search Provider";
+
+/// What goes wrong talking to a provider or reading its description.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// The description is missing a key or names an unusable value.
+    #[error("invalid search provider description: {0}")]
+    Description(String),
+    /// The bus refused, or the provider answered with an error.
+    #[error("search provider bus error: {0}")]
+    Bus(#[from] zbus::Error),
+    /// The provider did not answer in time.
+    #[error("search provider {bus_name} did not answer in time")]
+    Timeout {
+        /// The provider's bus name.
+        bus_name: String,
+    },
+}
+
+/// One installed provider, as its `.ini` describes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderInfo {
+    /// The file name without [`INI_SUFFIX`]. It is the key a per-provider
+    /// setting is stored under.
+    pub id: String,
+    /// The application's desktop file, when the description names one.
+    pub desktop_id: Option<String>,
+    /// The well-known name the provider owns or can be activated as.
+    pub bus_name: String,
+    /// The object that serves the interface.
+    pub object_path: String,
+    /// The interface version.
+    pub version: u32,
+}
+
+/// Reads one description. `id` is the file's name without its suffix.
+///
+/// # Errors
+///
+/// [`Error::Description`] when `BusName` or `ObjectPath` is missing or not a
+/// valid D-Bus name or path, or when `Version` is not a number.
+pub fn parse_provider(id: &str, text: &str) -> Result<ProviderInfo, Error> {
+    let mut in_group = false;
+    let mut values: HashMap<&str, &str> = HashMap::new();
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            in_group = name == GROUP;
+        } else if in_group && let Some((key, value)) = line.split_once('=') {
+            values.entry(key.trim()).or_insert_with(|| value.trim());
+        }
+    }
+    let required = |key: &str| {
+        values
+            .get(key)
+            .filter(|value| !value.is_empty())
+            .map(|value| (*value).to_owned())
+            .ok_or_else(|| Error::Description(format!("{id}: no {key}")))
+    };
+    let bus_name = required("BusName")?;
+    let object_path = required("ObjectPath")?;
+    zbus::names::BusName::try_from(bus_name.as_str())
+        .map_err(|err| Error::Description(format!("{id}: BusName: {err}")))?;
+    zbus::zvariant::ObjectPath::try_from(object_path.as_str())
+        .map_err(|err| Error::Description(format!("{id}: ObjectPath: {err}")))?;
+    let version = match values.get("Version") {
+        Some(raw) => raw
+            .parse()
+            .map_err(|_| Error::Description(format!("{id}: Version {raw:?} is not a number")))?,
+        None => 1,
+    };
+    Ok(ProviderInfo {
+        id: id.to_owned(),
+        desktop_id: values.get("DesktopId").map(|value| (*value).to_owned()),
+        bus_name,
+        object_path,
+        version,
+    })
+}
+
+/// Every version 2 provider installed under `data_dirs`.
+///
+/// The directories are in `$XDG_DATA_DIRS` order and a file name found in an
+/// earlier one hides the same name in a later one, as the specification says
+/// for data files. A description that cannot be read, or that speaks another
+/// version, is logged and skipped. The result is sorted by id so that the
+/// order does not depend on the file system.
+#[must_use]
+pub fn discover(data_dirs: &[PathBuf]) -> Vec<ProviderInfo> {
+    let mut found: HashMap<String, ProviderInfo> = HashMap::new();
+    let mut hidden = std::collections::HashSet::new();
+    for dir in data_dirs {
+        let Ok(entries) = std::fs::read_dir(dir.join(PROVIDERS_SUBDIR)) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let file_name = entry.file_name().to_string_lossy().into_owned();
+            let Some(id) = file_name.strip_suffix(INI_SUFFIX) else {
+                continue;
+            };
+            if !hidden.insert(id.to_owned()) {
+                continue;
+            }
+            match read_provider(id, &entry.path()) {
+                Ok(info) if info.version == SUPPORTED_VERSION => {
+                    found.insert(id.to_owned(), info);
+                }
+                Ok(info) => tracing::debug!(
+                    provider = id,
+                    version = info.version,
+                    "search provider speaks an unsupported version"
+                ),
+                Err(err) => tracing::warn!(provider = id, %err, "skipping search provider"),
+            }
+        }
+    }
+    let mut providers: Vec<_> = found.into_values().collect();
+    providers.sort_by(|a, b| a.id.cmp(&b.id));
+    providers
+}
+
+fn read_provider(id: &str, path: &Path) -> Result<ProviderInfo, Error> {
+    let text =
+        std::fs::read_to_string(path).map_err(|err| Error::Description(format!("{id}: {err}")))?;
+    parse_provider(id, &text)
+}
+
+/// The providers whose id is not in `disabled`.
+#[must_use]
+pub fn enabled<'a>(
+    providers: &'a [ProviderInfo],
+    disabled: &'a [String],
+) -> impl Iterator<Item = &'a ProviderInfo> {
+    providers
+        .iter()
+        .filter(|provider| !disabled.iter().any(|id| *id == provider.id))
+}
+
+/// How a result looks, from `GetResultMetas`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResultMeta {
+    /// The identifier the provider gave the result; pass it to
+    /// [`SearchProviders::activate`].
+    pub id: String,
+    /// The title.
+    pub name: String,
+    /// A second line, when the provider sends one.
+    pub description: Option<String>,
+    /// The icon, when the provider names one.
+    pub icon: Option<Icon>,
+}
+
+/// An icon a provider named.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Icon {
+    /// A name in the icon theme.
+    Themed(String),
+    /// A file path or `file://` URI.
+    File(String),
+}
+
+/// Reads a serialized `GIcon` (`g_icon_to_string`): a path or URI for a file
+/// icon, `. GThemedIcon name…` for a themed one, a bare name for the
+/// shorthand. Other classes are not drawable here and give `None`.
+#[must_use]
+pub fn parse_gicon(serialized: &str) -> Option<Icon> {
+    let serialized = serialized.trim();
+    if serialized.is_empty() {
+        return None;
+    }
+    if let Some(rest) = serialized.strip_prefix(". ") {
+        let mut words = rest.split_whitespace();
+        return match words.next()? {
+            "GThemedIcon" => words.next().map(|name| Icon::Themed(name.to_owned())),
+            "GFileIcon" => words.next().map(|file| Icon::File(file.to_owned())),
+            _ => None,
+        };
+    }
+    if serialized.starts_with('/') || serialized.starts_with("file://") {
+        Some(Icon::File(serialized.to_owned()))
+    } else if serialized.contains(char::is_whitespace) {
+        None
+    } else {
+        Some(Icon::Themed(serialized.to_owned()))
+    }
+}
+
+/// A string, looking through the variant a dictionary value arrives in.
+fn as_string(value: &OwnedValue) -> Option<String> {
+    let mut value = Value::from(value.clone());
+    while let Value::Value(inner) = value {
+        value = *inner;
+    }
+    match value {
+        Value::Str(text) => Some(text.to_string()),
+        _ => None,
+    }
+}
+
+/// Builds a [`ResultMeta`] from one `a{sv}` entry. An entry without `id` or
+/// `name` is unusable and gives `None`.
+#[must_use]
+pub fn meta_from_dict(dict: &HashMap<String, OwnedValue>) -> Option<ResultMeta> {
+    let text = |key: &str| -> Option<String> { dict.get(key).and_then(as_string) };
+    let name = text("name").filter(|name| !name.is_empty())?;
+    Some(ResultMeta {
+        id: text("id")?,
+        name,
+        description: text("description").filter(|d| !d.is_empty()),
+        icon: text("gicon").as_deref().and_then(parse_gicon),
+    })
+}
+
+#[zbus::proxy(interface = "org.gnome.Shell.SearchProvider2", gen_blocking = false)]
+trait SearchProvider2 {
+    fn get_initial_result_set(&self, terms: &[&str]) -> zbus::Result<Vec<String>>;
+    fn get_subsearch_result_set(
+        &self,
+        previous_results: &[&str],
+        terms: &[&str],
+    ) -> zbus::Result<Vec<String>>;
+    fn get_result_metas(
+        &self,
+        identifiers: &[&str],
+    ) -> zbus::Result<Vec<HashMap<String, OwnedValue>>>;
+    fn activate_result(&self, identifier: &str, terms: &[&str], timestamp: u32)
+    -> zbus::Result<()>;
+    fn launch_search(&self, terms: &[&str], timestamp: u32) -> zbus::Result<()>;
+}
+
+/// One provider's answer to a search.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderResults {
+    /// Who answered.
+    pub provider: ProviderInfo,
+    /// What it found, in the provider's own order.
+    pub results: Vec<ResultMeta>,
+}
+
+/// A client for every provider on one session bus.
+#[derive(Debug, Clone)]
+pub struct SearchProviders {
+    connection: zbus::Connection,
+    timeout: Duration,
+    max_results: usize,
+}
+
+impl SearchProviders {
+    /// Wraps a session-bus connection, with [`DEFAULT_TIMEOUT`] and at most
+    /// ten results per provider.
+    #[must_use]
+    pub fn new(connection: zbus::Connection) -> Self {
+        Self {
+            connection,
+            timeout: DEFAULT_TIMEOUT,
+            max_results: 10,
+        }
+    }
+
+    /// Replaces the per-call timeout.
+    #[must_use]
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    /// Replaces how many results are described per provider. Metas are
+    /// fetched only for these, so a provider that returns thousands of ids
+    /// costs one list and a short call.
+    #[must_use]
+    pub fn with_max_results(mut self, max_results: usize) -> Self {
+        self.max_results = max_results;
+        self
+    }
+
+    /// The per-call timeout.
+    #[must_use]
+    pub fn timeout(&self) -> Duration {
+        self.timeout
+    }
+
+    async fn proxy(&self, provider: &ProviderInfo) -> Result<SearchProvider2Proxy<'_>, Error> {
+        Ok(SearchProvider2Proxy::builder(&self.connection)
+            .destination(provider.bus_name.clone())?
+            .path(provider.object_path.clone())?
+            .build()
+            .await?)
+    }
+
+    async fn bounded<T>(
+        &self,
+        provider: &ProviderInfo,
+        call: impl std::future::Future<Output = zbus::Result<T>>,
+    ) -> Result<T, Error> {
+        tokio::time::timeout(self.timeout, call)
+            .await
+            .map_err(|_| Error::Timeout {
+                bus_name: provider.bus_name.clone(),
+            })?
+            .map_err(Error::from)
+    }
+
+    /// Searches one provider.
+    ///
+    /// With `previous`, the ids an earlier, shorter query returned, the
+    /// provider is asked to narrow them (`GetSubsearchResultSet`), which is
+    /// cheaper than a fresh search. Its answer is then described.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Bus`] when the provider cannot be reached or refuses,
+    /// [`Error::Timeout`] when it does not answer in time.
+    pub async fn search_one(
+        &self,
+        provider: &ProviderInfo,
+        terms: &[String],
+        previous: Option<&[String]>,
+    ) -> Result<ProviderResults, Error> {
+        let proxy = self.proxy(provider).await?;
+        let terms: Vec<&str> = terms.iter().map(String::as_str).collect();
+        let ids = match previous {
+            Some(previous) => {
+                let previous: Vec<&str> = previous.iter().map(String::as_str).collect();
+                self.bounded(provider, proxy.get_subsearch_result_set(&previous, &terms))
+                    .await?
+            }
+            None => {
+                self.bounded(provider, proxy.get_initial_result_set(&terms))
+                    .await?
+            }
+        };
+        let ids: Vec<&str> = ids
+            .iter()
+            .take(self.max_results)
+            .map(String::as_str)
+            .collect();
+        let results = if ids.is_empty() {
+            Vec::new()
+        } else {
+            self.bounded(provider, proxy.get_result_metas(&ids))
+                .await?
+                .iter()
+                .filter_map(meta_from_dict)
+                .collect()
+        };
+        Ok(ProviderResults {
+            provider: provider.clone(),
+            results,
+        })
+    }
+
+    /// Searches every provider at once and returns the ones that answered
+    /// with something, in the order given. A provider that fails or is too
+    /// slow is logged and left out.
+    pub async fn search(
+        &self,
+        providers: &[ProviderInfo],
+        terms: &[String],
+    ) -> Vec<ProviderResults> {
+        join_all(providers.iter().map(|provider| async move {
+            match self.search_one(provider, terms, None).await {
+                Ok(answer) => Some(answer),
+                Err(err) => {
+                    tracing::warn!(provider = %provider.id, %err, "search provider failed");
+                    None
+                }
+            }
+        }))
+        .await
+        .into_iter()
+        .flatten()
+        .filter(|answer| !answer.results.is_empty())
+        .collect()
+    }
+
+    /// Asks the provider to open a result (`ActivateResult`).
+    ///
+    /// # Errors
+    ///
+    /// As [`search_one`](Self::search_one).
+    pub async fn activate(
+        &self,
+        provider: &ProviderInfo,
+        result_id: &str,
+        terms: &[String],
+        timestamp: u32,
+    ) -> Result<(), Error> {
+        let proxy = self.proxy(provider).await?;
+        let terms: Vec<&str> = terms.iter().map(String::as_str).collect();
+        self.bounded(
+            provider,
+            proxy.activate_result(result_id, &terms, timestamp),
+        )
+        .await
+    }
+
+    /// Asks the provider to show its own search for `terms`
+    /// (`LaunchSearch`), the "show all results" action.
+    ///
+    /// # Errors
+    ///
+    /// As [`search_one`](Self::search_one).
+    pub async fn launch_search(
+        &self,
+        provider: &ProviderInfo,
+        terms: &[String],
+        timestamp: u32,
+    ) -> Result<(), Error> {
+        let proxy = self.proxy(provider).await?;
+        let terms: Vec<&str> = terms.iter().map(String::as_str).collect();
+        self.bounded(provider, proxy.launch_search(&terms, timestamp))
+            .await
+    }
+}
+
+/// Splits a query into the terms a provider expects: whitespace-separated
+/// words, as GNOME Shell does.
+#[must_use]
+pub fn terms(query: &str) -> Vec<String> {
+    query.split_whitespace().map(str::to_owned).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const INI: &str = "[Shell Search Provider]\nDesktopId=org.tunaos.Letters.desktop\nBusName=org.tunaos.Letters.SearchProvider\nObjectPath=/org/tunaos/Letters/SearchProvider\nVersion=2\n";
+
+    #[test]
+    fn parses_a_description() {
+        let info = parse_provider("org.tunaos.Letters.search-provider", INI).unwrap();
+        assert_eq!(info.bus_name, "org.tunaos.Letters.SearchProvider");
+        assert_eq!(info.object_path, "/org/tunaos/Letters/SearchProvider");
+        assert_eq!(info.version, 2);
+        assert_eq!(
+            info.desktop_id.as_deref(),
+            Some("org.tunaos.Letters.desktop")
+        );
+    }
+
+    #[test]
+    fn a_missing_version_is_version_one() {
+        let text = "[Shell Search Provider]\nBusName=a.b\nObjectPath=/a\n";
+        assert_eq!(parse_provider("x", text).unwrap().version, 1);
+    }
+
+    #[test]
+    fn rejects_missing_and_malformed_values() {
+        assert!(parse_provider("x", "[Shell Search Provider]\nBusName=a.b\n").is_err());
+        assert!(parse_provider("x", "[Other]\nBusName=a.b\nObjectPath=/a\n").is_err());
+        assert!(
+            parse_provider(
+                "x",
+                "[Shell Search Provider]\nBusName=nodots\nObjectPath=/a\n"
+            )
+            .is_err()
+        );
+        assert!(
+            parse_provider("x", "[Shell Search Provider]\nBusName=a.b\nObjectPath=a\n").is_err()
+        );
+        assert!(
+            parse_provider(
+                "x",
+                "[Shell Search Provider]\nBusName=a.b\nObjectPath=/a\nVersion=two\n"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn gicon_forms() {
+        assert_eq!(
+            parse_gicon(". GThemedIcon mail-unread mail"),
+            Some(Icon::Themed("mail-unread".into()))
+        );
+        assert_eq!(
+            parse_gicon("/usr/share/x.png"),
+            Some(Icon::File("/usr/share/x.png".into()))
+        );
+        assert_eq!(parse_gicon("folder"), Some(Icon::Themed("folder".into())));
+        assert_eq!(parse_gicon(". GEmblemedIcon x"), None);
+        assert_eq!(parse_gicon(""), None);
+    }
+
+    #[test]
+    fn terms_split_on_whitespace() {
+        assert_eq!(terms("  quarterly   report "), ["quarterly", "report"]);
+        assert!(terms("   ").is_empty());
+    }
+
+    #[test]
+    fn discovery_prefers_earlier_dirs_and_skips_other_versions() {
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        for (dir, name, text) in [
+            (&first, "a.search-provider.ini", INI),
+            (
+                &second,
+                "a.search-provider.ini",
+                "[Shell Search Provider]\nBusName=other.name\nObjectPath=/o\nVersion=2\n",
+            ),
+            (&second, "b.search-provider.ini", INI),
+            (
+                &second,
+                "old.search-provider.ini",
+                "[Shell Search Provider]\nBusName=old.name\nObjectPath=/o\nVersion=1\n",
+            ),
+            (&second, "broken.search-provider.ini", "nonsense"),
+            (&second, "readme.txt", "x"),
+        ] {
+            let path = dir.path().join(PROVIDERS_SUBDIR);
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(path.join(name), text).unwrap();
+        }
+        let found = discover(&[first.path().into(), second.path().into()]);
+        let ids: Vec<_> = found.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["a", "b"]);
+        assert_eq!(found[0].bus_name, "org.tunaos.Letters.SearchProvider");
+    }
+
+    #[test]
+    fn disabled_providers_are_filtered() {
+        let a = parse_provider("a", INI).unwrap();
+        let b = parse_provider("b", INI).unwrap();
+        let all = [a, b];
+        let disabled = ["a".to_owned()];
+        let ids: Vec<_> = enabled(&all, &disabled).map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["b"]);
+    }
+}
