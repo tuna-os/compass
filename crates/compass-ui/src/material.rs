@@ -39,8 +39,9 @@ pub(crate) fn installed() -> bool {
 
 /// The card's region: where `view` puts it (centred across the window inside
 /// the shadow padding, so at the padding only when the window is no wider than
-/// the card plus its padding), its measured size, and its corner radius. `None` when the card is opaque,
-/// which takes the blur away, as `WindowMaterial.enabled: blurEnabled` does.
+/// the card plus its padding), its measured size, and its corner radius. `None`
+/// when the card is opaque, which takes the blur away, as
+/// `WindowMaterial.enabled: blurEnabled` does.
 pub(crate) fn region(
     tint: bool,
     card: iced::Size,
@@ -55,7 +56,9 @@ pub(crate) fn region(
     // `view` centres the card in the room the padding leaves.
     #[allow(clippy::cast_possible_truncation)]
     let slack = window_width
-        .map_or(0, |width| ((width - card.width) / 2.0).round() as i32 - edge)
+        .map_or(0, |width| {
+            ((width - card.width) / 2.0).round() as i32 - edge
+        })
         .max(0);
     #[allow(clippy::cast_possible_truncation)]
     Some(MaterialRegion {
@@ -110,7 +113,10 @@ mod tests {
 
     #[test]
     fn an_opaque_card_asks_for_no_blur() {
-        assert_eq!(region(false, iced::Size::new(768.0, 560.0), None, 24, 16), None);
+        assert_eq!(
+            region(false, iced::Size::new(768.0, 560.0), None, 24, 16),
+            None
+        );
     }
 
     #[test]
