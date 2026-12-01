@@ -53,8 +53,9 @@ impl std::fmt::Debug for TrayHost {
 }
 
 /// Why a tray request cannot be answered.
-pub const UNAVAILABLE: &str =
-    "the tray is unavailable because Compass could not reach the D-Bus session bus";
+pub const UNAVAILABLE: &str = "the tray is unavailable: Compass could not reach the D-Bus \
+                               session bus, or is waiting for the GNOME AppIndicator extension \
+                               to provide the tray watcher";
 
 impl TrayHost {
     /// Starts the host, if it has not been; `false` when it cannot.
@@ -63,14 +64,15 @@ impl TrayHost {
     }
 
     async fn started(&self) -> Option<&Started> {
+        // Not cached: once the extension owns the watcher name the client
+        // joins it, so a later request starts the host.
+        if self.started.get().is_none() && leaves_watcher_to_extension().await {
+            tracing::debug!("tray host waiting for the GNOME AppIndicator extension");
+            return None;
+        }
         self.started
             .get_or_init(|| async {
                 let started = async {
-                    if gnome_extension_provides_watcher().await {
-                        return Err(
-                            "the GNOME AppIndicator extension provides the watcher".to_owned()
-                        );
-                    }
                     let client = Client::new().await.map_err(|e| e.to_string())?;
                     let connection = zbus::Connection::session()
                         .await
@@ -195,10 +197,40 @@ impl TrayHost {
     }
 }
 
-/// Whether GNOME's AppIndicator extension is enabled and so owns, or is about
-/// to own, the watcher name. `system-tray`'s client always claims the name
-/// when it is free, and at login that is before the extension loads, which
-/// leaves the extension without it and every other app's icon unshown.
+/// Whether the host should wait rather than start: GNOME's AppIndicator
+/// extension is enabled but does not own the watcher name yet.
+/// `system-tray`'s client claims the name when it is free, and at login that
+/// is before the extension loads, which leaves the extension without it and
+/// every other app's icon unshown. Once the extension owns the name the
+/// client joins it, so the tray view works as it does on any desktop.
+async fn leaves_watcher_to_extension() -> bool {
+    if !gnome_extension_provides_watcher().await {
+        return false;
+    }
+    should_leave_watcher(true, watcher_is_owned().await)
+}
+
+/// Waiting is for a watcher that is expected and not there yet.
+const fn should_leave_watcher(extension_enabled: bool, watcher_owned: bool) -> bool {
+    extension_enabled && !watcher_owned
+}
+
+/// Whether something on the session bus owns the watcher name. `true` when
+/// that cannot be asked, so the host starts and reports the bus failure.
+async fn watcher_is_owned() -> bool {
+    let Ok(connection) = zbus::Connection::session().await else {
+        return true;
+    };
+    let Ok(name) = zbus::names::BusName::try_from(WATCHER) else {
+        return true;
+    };
+    let Ok(proxy) = zbus::fdo::DBusProxy::new(&connection).await else {
+        return true;
+    };
+    proxy.name_has_owner(name).await.unwrap_or(true)
+}
+
+/// Whether GNOME's AppIndicator extension is enabled.
 async fn gnome_extension_provides_watcher() -> bool {
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
     if !desktop.split(':').any(|d| d.eq_ignore_ascii_case("gnome")) {
@@ -458,6 +490,14 @@ mod tests {
         ));
         assert!(!appindicator_enabled("['dash-to-dock@micxgx.gmail.com']"));
         assert!(!appindicator_enabled("@as []"));
+    }
+
+    #[test]
+    fn the_host_waits_only_for_an_expected_watcher_that_is_not_there() {
+        assert!(should_leave_watcher(true, false));
+        assert!(!should_leave_watcher(true, true));
+        assert!(!should_leave_watcher(false, false));
+        assert!(!should_leave_watcher(false, true));
     }
 
     #[test]

@@ -1,1 +1,1 @@
-Compass no longer takes the StatusNotifierWatcher name on GNOME when the AppIndicator extension is enabled, so the extension shows other apps' tray icons again.
+Compass no longer takes the StatusNotifierWatcher name ahead of GNOME's AppIndicator extension at login, so the extension shows other apps' tray icons again. The tray view still works once the extension owns the name.
