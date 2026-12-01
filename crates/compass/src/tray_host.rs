@@ -67,7 +67,9 @@ impl TrayHost {
             .get_or_init(|| async {
                 let started = async {
                     if gnome_extension_provides_watcher().await {
-                        return Err("the GNOME AppIndicator extension provides the watcher".to_owned());
+                        return Err(
+                            "the GNOME AppIndicator extension provides the watcher".to_owned()
+                        );
                     }
                     let client = Client::new().await.map_err(|e| e.to_string())?;
                     let connection = zbus::Connection::session()
@@ -193,7 +195,6 @@ impl TrayHost {
     }
 }
 
-/// Whether the item `key` is served by this process: Compass's own icon.
 /// Whether GNOME's AppIndicator extension is enabled and so owns, or is about
 /// to own, the watcher name. `system-tray`'s client always claims the name
 /// when it is free, and at login that is before the extension loads, which
@@ -216,6 +217,7 @@ pub fn appindicator_enabled(enabled_extensions: &str) -> bool {
     enabled_extensions.to_ascii_lowercase().contains("appindicatorsupport")
 }
 
+/// Whether the item `key` is served by this process: Compass's own icon.
 async fn is_own(connection: &zbus::Connection, key: &str) -> bool {
     let Ok(name) = zbus::names::BusName::try_from(key) else {
         return false;
