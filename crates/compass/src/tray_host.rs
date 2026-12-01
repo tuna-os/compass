@@ -66,6 +66,9 @@ impl TrayHost {
         self.started
             .get_or_init(|| async {
                 let started = async {
+                    if gnome_extension_provides_watcher().await {
+                        return Err("the GNOME AppIndicator extension provides the watcher".to_owned());
+                    }
                     let client = Client::new().await.map_err(|e| e.to_string())?;
                     let connection = zbus::Connection::session()
                         .await
@@ -191,6 +194,28 @@ impl TrayHost {
 }
 
 /// Whether the item `key` is served by this process: Compass's own icon.
+/// Whether GNOME's AppIndicator extension is enabled and so owns, or is about
+/// to own, the watcher name. `system-tray`'s client always claims the name
+/// when it is free, and at login that is before the extension loads, which
+/// leaves the extension without it and every other app's icon unshown.
+async fn gnome_extension_provides_watcher() -> bool {
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    if !desktop.split(':').any(|d| d.eq_ignore_ascii_case("gnome")) {
+        return false;
+    }
+    let out = tokio::process::Command::new("gsettings")
+        .args(["get", "org.gnome.shell", "enabled-extensions"])
+        .output()
+        .await;
+    out.is_ok_and(|o| appindicator_enabled(&String::from_utf8_lossy(&o.stdout)))
+}
+
+/// Whether a `gsettings` list of enabled extension uuids names an
+/// AppIndicator extension.
+pub fn appindicator_enabled(enabled_extensions: &str) -> bool {
+    enabled_extensions.to_ascii_lowercase().contains("appindicatorsupport")
+}
+
 async fn is_own(connection: &zbus::Connection, key: &str) -> bool {
     let Ok(name) = zbus::names::BusName::try_from(key) else {
         return false;
@@ -423,6 +448,15 @@ fn menu_item(entry: &system_tray::menu::MenuItem) -> TrayMenuItem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_appindicator_extension_is_found_in_the_enabled_list() {
+        assert!(appindicator_enabled(
+            "['appindicatorsupport@rgcjonas.gmail.com', 'dash-to-dock@micxgx.gmail.com']"
+        ));
+        assert!(!appindicator_enabled("['dash-to-dock@micxgx.gmail.com']"));
+        assert!(!appindicator_enabled("@as []"));
+    }
 
     #[test]
     fn an_items_path_is_read_back_from_the_watchers_list() {
