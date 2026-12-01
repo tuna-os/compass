@@ -4,7 +4,10 @@ Plan for [#427](https://github.com/tuna-os/compass/issues/427). It records which
 mechanism fits each goal, what is missing on each side, and the order to build things in. It is a
 plan, not a promise: each step is its own issue.
 
-The suite is `tuna-os/gtk-office-suite` (Letters, Tables, Decks) plus `tuna-os/lifafa` (mail).
+The suite is `tuna-os/gtk-office-suite`: Letters, Tables and Decks, and Lifafa (mail), which has
+lived in that repository's `lifafa/` directory since 2026-11-13. The standalone `tuna-os/lifafa`
+repository is frozen and takes no new work, so suite-side issues, Lifafa's included, go to
+`tuna-os/gtk-office-suite`.
 
 ## Goals
 
@@ -17,7 +20,7 @@ The suite is `tuna-os/gtk-office-suite` (Letters, Tables, Decks) plus `tuna-os/l
 
 | Mechanism | State | Fits |
 |---|---|---|
-| GNOME Shell `SearchProvider2` (D-Bus) | The suite ships it. Letters, Tables and Decks each install `org.tunaos.<app>.search-provider.ini` (`BusName`, `ObjectPath=/org/tunaos/<app>/SearchProvider`, `Version=2`) and a `.service` file for bus activation. Suite ADR 0014 decides that every app answers from its own data, including Lifafa from its mail cache. Whether Lifafa's provider has shipped is to be checked (#427 says it has not). Compass does not consume any of this. | Goal 1 |
+| GNOME Shell `SearchProvider2` (D-Bus) | The suite ships it. Letters, Tables and Decks each install `org.tunaos.<app>.search-provider.ini` (`BusName`, `ObjectPath=/org/tunaos/<app>/SearchProvider`, `Version=2`) and a `.service` file for bus activation. Suite ADR 0014 decides that every app answers from its own data, including Lifafa from its mail cache. Lifafa ships one too, inherited from upstream Hylki: the suite's `lifafa/fork/rebrand.sh` installs it as `org.tunaos.lifafa.search-provider.ini` with `BusName=org.tunaos.lifafa`, but keeps upstream's `ObjectPath=/co/hyprlab/Hylki/SearchProvider`. Compass does not consume any of this. | Goal 1 |
 | Rhai scripts | Capabilities: `clipboard.*`, `application.open`, `storage.*`, `notification.send`, `process.execute` ([RHAI-SCRIPTS.md](../rust-engine/RHAI-SCRIPTS.md)). No D-Bus capability. | Goal 2 |
 | TypeScript extensions | Raycast-compatible, sandboxed worker. Heavier than the job needs. | Later UI, OAuth |
 | Desktop entries | Compass indexes `.desktop` files and their actions. | New-document actions |
@@ -81,8 +84,9 @@ PAdES/PKCS#7 signing lives in Letters and Lifafa. Nothing in the launcher depend
 
 1. **Compass: #428**, dynamic `SearchProvider2` consumption. Unblocked, and it delivers goal 1 for
    Letters, Tables and Decks with no change on the suite side.
-2. **Suite, to check**: confirm Lifafa ships a provider (suite ADR 0014 says each app does; #427
-   says Lifafa does not). If not, file it on `tuna-os/lifafa`.
+2. **Suite, checked**: Lifafa ships a provider (see the table above), so step 1 covers mail search
+   with no suite-side change either. Its object path is not `/org/tunaos/<app>/SearchProvider`,
+   which is why #428 must take `ObjectPath` from each `.ini` file rather than derive it.
 3. **Suite**: name stable entry points for "new document" and "compose" (desktop actions or
    `GApplication` actions). Desktop actions would also appear in Compass with no script.
 4. **Compass**: Rhai example script `suite-quick-actions` in `extensions/rhai-examples/`, using only
@@ -103,5 +107,6 @@ PAdES/PKCS#7 signing lives in Letters and Lifafa. Nothing in the launcher depend
 ## Sub-issues
 
 The issue body proposes seven. Only two belong in this repository: #428 and the Rhai script (step
-4). The others go to `tuna-os/lifafa` or `tuna-os/gtk-office-suite`: Lifafa search provider,
-attachment editing, embeddable editor, signing. The TypeScript extension waits on step 5.
+4). The others go to `tuna-os/gtk-office-suite`, Lifafa's included: attachment editing, embeddable
+editor, signing. No Lifafa search provider issue is needed, since it already ships. The TypeScript
+extension waits on step 5.
