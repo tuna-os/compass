@@ -37,6 +37,8 @@ const ITEM_IFACE: &str = "org.kde.StatusNotifierItem";
 #[derive(Default)]
 pub struct TrayHost {
     started: tokio::sync::OnceCell<Option<Started>>,
+    /// When the host first held back for the GNOME AppIndicator extension.
+    waiting_since: std::sync::OnceLock<std::time::Instant>,
 }
 
 struct Started {
@@ -65,10 +67,20 @@ impl TrayHost {
 
     async fn started(&self) -> Option<&Started> {
         // Not cached: once the extension owns the watcher name the client
-        // joins it, so a later request starts the host.
+        // joins it, so a later request starts the host. The wait is bounded:
+        // an extension that is listed as enabled but never loads (user
+        // extensions disabled, or out of date after a shell upgrade) would
+        // otherwise leave the tray off for good.
         if self.started.get().is_none() && leaves_watcher_to_extension().await {
-            tracing::debug!("tray host waiting for the GNOME AppIndicator extension");
-            return None;
+            let waited = self
+                .waiting_since
+                .get_or_init(std::time::Instant::now)
+                .elapsed();
+            if still_waiting(waited) {
+                tracing::debug!("tray host waiting for the GNOME AppIndicator extension");
+                return None;
+            }
+            tracing::info!("the GNOME AppIndicator extension did not take the watcher");
         }
         self.started
             .get_or_init(|| async {
@@ -208,6 +220,14 @@ async fn leaves_watcher_to_extension() -> bool {
         return false;
     }
     should_leave_watcher(true, watcher_is_owned().await)
+}
+
+/// How long login is given for the extension to load and own the watcher.
+const EXTENSION_GRACE_SECS: u64 = 60;
+
+/// Whether the extension is still within the time it is given to load.
+const fn still_waiting(waited: std::time::Duration) -> bool {
+    waited.as_secs() < EXTENSION_GRACE_SECS
 }
 
 /// Waiting is for a watcher that is expected and not there yet.
@@ -481,6 +501,8 @@ fn menu_item(entry: &system_tray::menu::MenuItem) -> TrayMenuItem {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[test]
@@ -498,6 +520,14 @@ mod tests {
         assert!(!should_leave_watcher(true, true));
         assert!(!should_leave_watcher(false, false));
         assert!(!should_leave_watcher(false, true));
+    }
+
+    #[test]
+    fn the_wait_for_the_extension_ends() {
+        let grace = EXTENSION_GRACE_SECS;
+        assert!(still_waiting(Duration::ZERO));
+        assert!(still_waiting(Duration::from_secs(grace - 1)));
+        assert!(!still_waiting(Duration::from_secs(grace)));
     }
 
     #[test]
