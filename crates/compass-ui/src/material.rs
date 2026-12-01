@@ -37,12 +37,14 @@ pub(crate) fn installed() -> bool {
     MATERIAL.get().is_some()
 }
 
-/// The card's region: where `view` puts it (inside the shadow padding), its
-/// measured size, and its corner radius. `None` when the card is opaque,
+/// The card's region: where `view` puts it (centred across the window inside
+/// the shadow padding, so at the padding only when the window is no wider than
+/// the card plus its padding), its measured size, and its corner radius. `None` when the card is opaque,
 /// which takes the blur away, as `WindowMaterial.enabled: blurEnabled` does.
 pub(crate) fn region(
     tint: bool,
     card: iced::Size,
+    window_width: Option<f32>,
     padding: u16,
     radius: u16,
 ) -> Option<MaterialRegion> {
@@ -50,9 +52,14 @@ pub(crate) fn region(
         return None;
     }
     let edge = i32::from(padding);
+    // `view` centres the card in the room the padding leaves.
+    #[allow(clippy::cast_possible_truncation)]
+    let slack = window_width
+        .map_or(0, |width| ((width - card.width) / 2.0).round() as i32 - edge)
+        .max(0);
     #[allow(clippy::cast_possible_truncation)]
     Some(MaterialRegion {
-        x: edge,
+        x: edge + slack,
         y: edge,
         width: card.width.round() as i32,
         height: card.height.round() as i32,
@@ -103,13 +110,13 @@ mod tests {
 
     #[test]
     fn an_opaque_card_asks_for_no_blur() {
-        assert_eq!(region(false, iced::Size::new(768.0, 560.0), 24, 16), None);
+        assert_eq!(region(false, iced::Size::new(768.0, 560.0), None, 24, 16), None);
     }
 
     #[test]
     fn a_translucent_card_is_blurred_where_it_is_drawn() {
         assert_eq!(
-            region(true, iced::Size::new(768.0, 312.4), 24, 16),
+            region(true, iced::Size::new(768.0, 312.4), Some(816.0), 24, 16),
             Some(MaterialRegion {
                 x: 24,
                 y: 24,
@@ -121,8 +128,15 @@ mod tests {
     }
 
     #[test]
+    fn a_card_centred_in_a_wider_window_is_blurred_where_it_sits() {
+        let region = region(true, iced::Size::new(768.0, 312.0), Some(1000.0), 24, 16)
+            .expect("a translucent card is blurred");
+        assert_eq!(region.x, 116);
+    }
+
+    #[test]
     fn a_card_not_laid_out_yet_asks_for_nothing() {
-        assert_eq!(region(true, iced::Size::ZERO, 24, 16), None);
+        assert_eq!(region(true, iced::Size::ZERO, None, 24, 16), None);
     }
 
     #[test]

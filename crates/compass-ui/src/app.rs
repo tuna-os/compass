@@ -600,6 +600,9 @@ pub struct LauncherApp {
     /// The blur region last asked for behind the open window's card, so a
     /// layout that changes nothing asks nothing. `None` is none asked for.
     material_asked: Option<compass_platform::MaterialRegion>,
+    /// The card size last measured, so the blur can follow a window resize
+    /// that moves the centred card without resizing it.
+    card_measured_size: Option<iced::Size>,
     /// A compact or inline script run the root list is waiting on.
     following_script: Option<scripts::FollowedScript>,
     /// Subtitles extensions set for their commands (`updateCommandMetadata`),
@@ -840,6 +843,7 @@ impl LauncherApp {
             parked_store: None,
             resized_to: None,
             material_asked: None,
+            card_measured_size: None,
             following_script: None,
             extension_subtitles: std::collections::HashMap::new(),
             update: None,

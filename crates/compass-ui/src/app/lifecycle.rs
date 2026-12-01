@@ -151,6 +151,7 @@ impl LauncherApp {
                     self.resized_to = None;
                     // The next window is a new surface, with no blur yet.
                     self.material_asked = None;
+                    self.card_measured_size = None;
                     self.closing = false;
                     self.measuring = None;
                     self.window_size = None;
@@ -608,20 +609,25 @@ impl LauncherApp {
             return Task::none();
         }
         self.window_size = Some(size);
+        // The card is centred in the window, so a new width moves it.
+        let blur = match self.card_measured_size {
+            Some(card) => self.card_measured(card),
+            None => Task::none(),
+        };
         if self.measuring != Some(id) {
-            return self.cut_backdrop();
+            return Task::batch([blur, self.cut_backdrop()]);
         }
         if opened {
             self.room = Some(size);
             let fitted = self.wanted_window_size();
             self.resized_to = self.dmenu_card_size();
             if fitted != size {
-                return crate::surface::fit_opened(id, fitted);
+                return Task::batch([blur, crate::surface::fit_opened(id, fitted)]);
             }
         }
         self.measuring = None;
         // The field was not in the tree while the window measured.
-        Task::batch([focus_search(), self.cut_backdrop()])
+        Task::batch([blur, focus_search(), self.cut_backdrop()])
     }
 
     /// The monitor a toplevel is on: its size is the room, and a window
@@ -648,6 +654,7 @@ impl LauncherApp {
     /// Asks for blur behind the card as it was just laid out, or for none
     /// when the card is opaque; nothing when that is what was last asked.
     pub(super) fn card_measured(&mut self, card: iced::Size) -> Task<Message> {
+        self.card_measured_size = Some(card);
         let Some(id) = self.window else {
             return Task::none();
         };
@@ -657,6 +664,7 @@ impl LauncherApp {
         let wanted = crate::material::region(
             self.tint,
             card,
+            self.window_size.map(|size| size.width),
             design::SHADOW_PADDING,
             self.geometry.card_radius,
         );
