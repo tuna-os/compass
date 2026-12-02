@@ -116,14 +116,54 @@ pub(crate) fn follow(mode: ColorMode) -> (Appearance, Option<AppearanceLink>) {
     (first, Some(link))
 }
 
-/// Read once, then follow, sending each answer on.
+/// Waits between attempts to reach the Settings portal.
+///
+/// At login the launcher can start before the session bus or the portal
+/// backend is ready, so the first read fails and nothing would ever correct
+/// the fallback. A manual launch happens long after, which is why only
+/// autostart showed it.
+const RETRY_DELAYS: [Duration; 6] = [
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+    Duration::from_secs(16),
+];
+
+/// Run `attempt` until it reports done, pausing for each of `delays` between tries.
+async fn retry_until<F, Fut>(delays: &[Duration], mut attempt: F)
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    if attempt().await {
+        return;
+    }
+    for delay in delays {
+        tokio::time::sleep(*delay).await;
+        if attempt().await {
+            return;
+        }
+    }
+}
+
+/// Read once, then follow, sending each answer on. Retries while the portal is not up.
 async fn pump(first: &mpsc::SyncSender<Appearance>, sender: &compass_ui::AppearanceSender) {
+    retry_until(&RETRY_DELAYS, || pump_once(first, sender)).await;
+}
+
+/// One attempt. Returns false when the portal could not be read and a retry may help.
+async fn pump_once(
+    first: &mpsc::SyncSender<Appearance>,
+    sender: &compass_ui::AppearanceSender,
+) -> bool {
     let portals =
         match compass_portals::Portals::connect(compass_portals::PortalConfig::default()).await {
             Ok(portals) => portals,
             Err(error) => {
                 tracing::debug!(%error, "no session bus; the launcher will not follow the desktop");
-                return;
+                return false;
             }
         };
     portals.probe().await;
@@ -131,7 +171,7 @@ async fn pump(first: &mpsc::SyncSender<Appearance>, sender: &compass_ui::Appeara
         Ok(settings) => settings,
         Err(error) => {
             tracing::info!(%error, "no Settings portal; the launcher will not follow the desktop");
-            return;
+            return false;
         }
     };
 
@@ -155,18 +195,20 @@ async fn pump(first: &mpsc::SyncSender<Appearance>, sender: &compass_ui::Appeara
         }
         Err(error) => {
             tracing::info!(%error, "could not read the desktop appearance");
+            return false;
         }
     }
 
-    let Some(watch) = watch else { return };
+    let Some(watch) = watch else { return false };
     let mut watch = Box::pin(watch);
     use futures_util::StreamExt;
     while let Some(scheme) = watch.next().await {
         if sender.send(to_appearance(scheme)).is_err() {
             // The window is gone. Nothing left to tell.
-            return;
+            return true;
         }
     }
+    true
 }
 
 /// The portal's preference, as something to draw with.
@@ -189,6 +231,35 @@ mod tests {
         assert_eq!(ColorMode::from_config("solarized"), ColorMode::System);
         assert!(ColorMode::is_known("system"));
         assert!(!ColorMode::is_known("solarized"));
+    }
+
+    #[test]
+    fn a_portal_that_is_not_up_yet_is_retried_until_it_answers() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let calls = std::cell::Cell::new(0);
+        runtime.block_on(retry_until(&[Duration::ZERO; 5], || {
+            calls.set(calls.get() + 1);
+            let done = calls.get() == 3;
+            async move { done }
+        }));
+        assert_eq!(calls.get(), 3);
+    }
+
+    #[test]
+    fn retrying_gives_up_after_the_last_delay() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let calls = std::cell::Cell::new(0);
+        runtime.block_on(retry_until(&[Duration::ZERO; 2], || {
+            calls.set(calls.get() + 1);
+            async { false }
+        }));
+        assert_eq!(calls.get(), 3);
     }
 
     #[test]
