@@ -266,7 +266,9 @@ async fn gnome_extension_provides_watcher() -> bool {
 /// Whether a `gsettings` list of enabled extension uuids names an
 /// AppIndicator extension.
 pub fn appindicator_enabled(enabled_extensions: &str) -> bool {
-    enabled_extensions.to_ascii_lowercase().contains("appindicatorsupport")
+    enabled_extensions
+        .to_ascii_lowercase()
+        .contains("appindicatorsupport")
 }
 
 /// Whether the item `key` is served by this process: Compass's own icon.
