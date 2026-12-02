@@ -37,6 +37,8 @@ const ITEM_IFACE: &str = "org.kde.StatusNotifierItem";
 #[derive(Default)]
 pub struct TrayHost {
     started: tokio::sync::OnceCell<Option<Started>>,
+    /// When the host first held back for the GNOME AppIndicator extension.
+    waiting_since: std::sync::OnceLock<std::time::Instant>,
 }
 
 struct Started {
@@ -53,8 +55,9 @@ impl std::fmt::Debug for TrayHost {
 }
 
 /// Why a tray request cannot be answered.
-pub const UNAVAILABLE: &str =
-    "the tray is unavailable because Compass could not reach the D-Bus session bus";
+pub const UNAVAILABLE: &str = "the tray is unavailable: Compass could not reach the D-Bus \
+                               session bus, or is waiting for the GNOME AppIndicator extension \
+                               to provide the tray watcher";
 
 impl TrayHost {
     /// Starts the host, if it has not been; `false` when it cannot.
@@ -63,6 +66,22 @@ impl TrayHost {
     }
 
     async fn started(&self) -> Option<&Started> {
+        // Not cached: once the extension owns the watcher name the client
+        // joins it, so a later request starts the host. The wait is bounded:
+        // an extension that is listed as enabled but never loads (user
+        // extensions disabled, or out of date after a shell upgrade) would
+        // otherwise leave the tray off for good.
+        if self.started.get().is_none() && leaves_watcher_to_extension().await {
+            let waited = self
+                .waiting_since
+                .get_or_init(std::time::Instant::now)
+                .elapsed();
+            if still_waiting(waited) {
+                tracing::debug!("tray host waiting for the GNOME AppIndicator extension");
+                return None;
+            }
+            tracing::info!("the GNOME AppIndicator extension did not take the watcher");
+        }
         self.started
             .get_or_init(|| async {
                 let started = async {
@@ -188,6 +207,68 @@ impl TrayHost {
             .await
             .map_err(|error| format!("the menu entry did not run: {error}"))
     }
+}
+
+/// Whether the host should wait rather than start: GNOME's AppIndicator
+/// extension is enabled but does not own the watcher name yet.
+/// `system-tray`'s client claims the name when it is free, and at login that
+/// is before the extension loads, which leaves the extension without it and
+/// every other app's icon unshown. Once the extension owns the name the
+/// client joins it, so the tray view works as it does on any desktop.
+async fn leaves_watcher_to_extension() -> bool {
+    if !gnome_extension_provides_watcher().await {
+        return false;
+    }
+    should_leave_watcher(true, watcher_is_owned().await)
+}
+
+/// How long login is given for the extension to load and own the watcher.
+const EXTENSION_GRACE_SECS: u64 = 60;
+
+/// Whether the extension is still within the time it is given to load.
+const fn still_waiting(waited: std::time::Duration) -> bool {
+    waited.as_secs() < EXTENSION_GRACE_SECS
+}
+
+/// Waiting is for a watcher that is expected and not there yet.
+const fn should_leave_watcher(extension_enabled: bool, watcher_owned: bool) -> bool {
+    extension_enabled && !watcher_owned
+}
+
+/// Whether something on the session bus owns the watcher name. `true` when
+/// that cannot be asked, so the host starts and reports the bus failure.
+async fn watcher_is_owned() -> bool {
+    let Ok(connection) = zbus::Connection::session().await else {
+        return true;
+    };
+    let Ok(name) = zbus::names::BusName::try_from(WATCHER) else {
+        return true;
+    };
+    let Ok(proxy) = zbus::fdo::DBusProxy::new(&connection).await else {
+        return true;
+    };
+    proxy.name_has_owner(name).await.unwrap_or(true)
+}
+
+/// Whether GNOME's AppIndicator extension is enabled.
+async fn gnome_extension_provides_watcher() -> bool {
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    if !desktop.split(':').any(|d| d.eq_ignore_ascii_case("gnome")) {
+        return false;
+    }
+    let out = tokio::process::Command::new("gsettings")
+        .args(["get", "org.gnome.shell", "enabled-extensions"])
+        .output()
+        .await;
+    out.is_ok_and(|o| appindicator_enabled(&String::from_utf8_lossy(&o.stdout)))
+}
+
+/// Whether a `gsettings` list of enabled extension uuids names an
+/// AppIndicator extension.
+pub fn appindicator_enabled(enabled_extensions: &str) -> bool {
+    enabled_extensions
+        .to_ascii_lowercase()
+        .contains("appindicatorsupport")
 }
 
 /// Whether the item `key` is served by this process: Compass's own icon.
@@ -422,7 +503,34 @@ fn menu_item(entry: &system_tray::menu::MenuItem) -> TrayMenuItem {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
+
+    #[test]
+    fn the_appindicator_extension_is_found_in_the_enabled_list() {
+        assert!(appindicator_enabled(
+            "['appindicatorsupport@rgcjonas.gmail.com', 'dash-to-dock@micxgx.gmail.com']"
+        ));
+        assert!(!appindicator_enabled("['dash-to-dock@micxgx.gmail.com']"));
+        assert!(!appindicator_enabled("@as []"));
+    }
+
+    #[test]
+    fn the_host_waits_only_for_an_expected_watcher_that_is_not_there() {
+        assert!(should_leave_watcher(true, false));
+        assert!(!should_leave_watcher(true, true));
+        assert!(!should_leave_watcher(false, false));
+        assert!(!should_leave_watcher(false, true));
+    }
+
+    #[test]
+    fn the_wait_for_the_extension_ends() {
+        let grace = EXTENSION_GRACE_SECS;
+        assert!(still_waiting(Duration::ZERO));
+        assert!(still_waiting(Duration::from_secs(grace - 1)));
+        assert!(!still_waiting(Duration::from_secs(grace)));
+    }
 
     #[test]
     fn an_items_path_is_read_back_from_the_watchers_list() {
