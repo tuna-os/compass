@@ -17,11 +17,11 @@
 //! records why the one crate that does watch (`wayland-clipboard-listener`)
 //! was not used.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::Read;
 use std::os::fd::AsFd;
 use std::sync::mpsc as std_mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc;
 use wayland_client::backend::ObjectId;
@@ -50,6 +50,13 @@ use crate::data_control::{
 /// The source application writes them into a pipe, and an application that
 /// has hung would otherwise stall every later selection behind it.
 pub const RECEIVE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The most bytes one selection may bring in, over all of its types.
+///
+/// The source decides how much it writes and every kept type is held in
+/// memory, so without a limit a single copy can take all of it. A type that
+/// does not fit is dropped, as one that could not be read is.
+pub const MAX_SELECTION_SIZE: usize = 128 << 20;
 
 /// Why a clipboard operation failed.
 #[derive(Debug, thiserror::Error)]
@@ -250,11 +257,8 @@ impl Watch {
         };
         let mimes = self.offered.remove(&offer.id()).unwrap_or_default();
         let kept = data_control::filter_mimes(&mimes);
-        let selection = data_control::build_selection(&kept, |mime| {
-            receive(&offer, mime, connection).unwrap_or_else(|err| {
-                tracing::debug!(mime, error = %err, "a clipboard type could not be read");
-                Vec::new()
-            })
+        let selection = read_types(&kept, MAX_SELECTION_SIZE, |mime, left| {
+            receive(&offer, mime, connection, left)
         });
         offer.destroy();
         if selection.offers.is_empty() {
@@ -273,27 +277,80 @@ impl Watch {
     }
 }
 
-/// Reads one type's bytes. The source writes into a pipe directly, so no
-/// event dispatch is needed while waiting; the read happens on a helper
-/// thread so an application that never closes its end costs
-/// [`RECEIVE_TIMEOUT`], not the watcher.
-fn receive(offer: &AnyOffer, mime: &str, connection: &Connection) -> std::io::Result<Vec<u8>> {
-    let (mut reader, writer) = std::io::pipe()?;
+/// Reads each kept type through `read`, which is told how many bytes are left
+/// of `limit` for the whole selection.
+fn read_types(
+    kept: &BTreeSet<String>,
+    limit: usize,
+    mut read: impl FnMut(&str, usize) -> std::io::Result<Vec<u8>>,
+) -> data_control::Selection {
+    let mut left = limit;
+    data_control::build_selection(kept, |mime| match read(mime, left) {
+        Ok(data) => {
+            left = left.saturating_sub(data.len());
+            data
+        }
+        Err(err) => {
+            tracing::debug!(mime, error = %err, "a clipboard type could not be read");
+            Vec::new()
+        }
+    })
+}
+
+/// Reads one type's bytes, at most `limit` of them. The source writes into a
+/// pipe directly, so no event dispatch is needed while waiting; the read
+/// happens on a helper thread so an application that never closes its end
+/// costs [`RECEIVE_TIMEOUT`], not the watcher.
+fn receive(
+    offer: &AnyOffer,
+    mime: &str,
+    connection: &Connection,
+    limit: usize,
+) -> std::io::Result<Vec<u8>> {
+    let (reader, writer) = std::io::pipe()?;
     offer.receive(mime, writer.as_fd());
     drop(writer);
     connection
         .flush()
         .map_err(|err| std::io::Error::other(err.to_string()))?;
 
+    let deadline = Instant::now() + RECEIVE_TIMEOUT;
     let (tx, rx) = std_mpsc::channel();
     std::thread::Builder::new()
         .name("compass-data-control-read".to_owned())
         .spawn(move || {
-            let mut data = Vec::new();
-            let _ = tx.send(reader.read_to_end(&mut data).map(|_| data));
+            let _ = tx.send(read_within(reader, limit, deadline));
         })?;
     rx.recv_timeout(RECEIVE_TIMEOUT)
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "source did not answer"))?
+}
+
+/// Reads `source` to its end, giving up once more than `limit` bytes have
+/// arrived or `deadline` has passed. A source that keeps writing would
+/// otherwise be read for as long as it does, after the caller stopped waiting.
+fn read_within(mut source: impl Read, limit: usize, deadline: Instant) -> std::io::Result<Vec<u8>> {
+    let mut data = Vec::new();
+    let mut chunk = vec![0; 64 << 10];
+    loop {
+        match source.read(&mut chunk) {
+            Ok(0) => return Ok(data),
+            Ok(count) if data.len() + count > limit => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::FileTooLarge,
+                    "larger than a selection may be",
+                ));
+            }
+            Ok(count) => data.extend_from_slice(&chunk[..count]),
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(err) => return Err(err),
+        }
+        if Instant::now() >= deadline {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "source did not finish",
+            ));
+        }
+    }
 }
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Watch {
@@ -519,11 +576,11 @@ pub fn read(mime_type: &str) -> Result<Option<Vec<u8>>, ClipboardError> {
         paste::Seat::Unspecified,
         wanted,
     ) {
-        Ok((mut pipe, _)) => {
-            let mut data = Vec::new();
-            pipe.read_to_end(&mut data)?;
-            Ok(Some(data))
-        }
+        Ok((pipe, _)) => Ok(Some(read_within(
+            pipe,
+            MAX_SELECTION_SIZE,
+            Instant::now() + RECEIVE_TIMEOUT,
+        )?)),
         Err(paste::Error::ClipboardEmpty | paste::Error::NoMimeType | paste::Error::NoSeats) => {
             Ok(None)
         }
@@ -546,9 +603,8 @@ pub fn read_primary_text() -> Result<Option<String>, ClipboardError> {
         paste::Seat::Unspecified,
         paste::MimeType::Text,
     ) {
-        Ok((mut pipe, _)) => {
-            let mut data = Vec::new();
-            pipe.read_to_end(&mut data)?;
+        Ok((pipe, _)) => {
+            let data = read_within(pipe, MAX_SELECTION_SIZE, Instant::now() + RECEIVE_TIMEOUT)?;
             Ok(Some(String::from_utf8_lossy(&data).into_owned()).filter(|text| !text.is_empty()))
         }
         Err(
@@ -621,6 +677,108 @@ mod tests {
             };
             assert!(flagged.concealed(), "{flag}");
         }
+    }
+
+    /// A source that writes `total` bytes, a chunk at a time, and counts them.
+    struct Source {
+        total: usize,
+        written: usize,
+        pause: Duration,
+    }
+
+    impl Source {
+        fn of(total: usize) -> Self {
+            Self {
+                total,
+                written: 0,
+                pause: Duration::ZERO,
+            }
+        }
+    }
+
+    impl Read for Source {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            std::thread::sleep(self.pause);
+            let count = buf.len().min(self.total - self.written).min(1 << 10);
+            buf[..count].fill(b'x');
+            self.written += count;
+            Ok(count)
+        }
+    }
+
+    fn far() -> Instant {
+        Instant::now() + Duration::from_secs(60)
+    }
+
+    #[test]
+    fn a_source_is_read_whole_up_to_the_limit() {
+        let limit = 8 << 10;
+        assert_eq!(read_within(Source::of(0), limit, far()).unwrap(), b"");
+        assert_eq!(
+            read_within(Source::of(limit), limit, far()).unwrap().len(),
+            limit
+        );
+    }
+
+    #[test]
+    fn a_source_over_the_limit_is_refused_and_not_read_further() {
+        let limit = 8 << 10;
+        let mut source = Source::of(100 * limit);
+        let err = read_within(&mut source, limit, far()).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::FileTooLarge);
+        assert!(source.written <= limit + (1 << 10), "{}", source.written);
+
+        let mut one_over = Source::of(limit + 1);
+        assert!(read_within(&mut one_over, limit, far()).is_err());
+    }
+
+    #[test]
+    fn a_source_still_writing_at_the_deadline_is_left() {
+        let mut source = Source {
+            pause: Duration::from_millis(5),
+            ..Source::of(1 << 20)
+        };
+        let deadline = Instant::now() + Duration::from_millis(50);
+        let err = read_within(&mut source, 1 << 20, deadline).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+        assert!(source.written < 1 << 20, "{}", source.written);
+    }
+
+    #[test]
+    fn the_types_of_one_selection_share_the_limit() {
+        let limit = 8 << 10;
+        let sizes = [
+            ("application/a", 6 << 10),
+            ("application/b", 100 * limit),
+            ("text/html", 3 << 10),
+            ("text/plain", 2 << 10),
+        ];
+        let kept: BTreeSet<String> = sizes.iter().map(|(mime, _)| (*mime).to_owned()).collect();
+        let mut asked = Vec::new();
+        let selection = read_types(&kept, limit, |mime, left| {
+            asked.push((mime.to_owned(), left));
+            let size = sizes.iter().find(|(name, _)| *name == mime).unwrap().1;
+            read_within(Source::of(size), left, far())
+        });
+        let got: Vec<(&str, usize)> = selection
+            .offers
+            .iter()
+            .map(|offer| (offer.mime_type.as_str(), offer.data.len()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("application/a", 6 << 10),
+                ("application/b", 0),
+                ("text/html", 0),
+                ("text/plain", 2 << 10),
+            ]
+        );
+        assert_eq!(asked.last().unwrap(), &("text/plain".to_owned(), 2 << 10));
+        assert_eq!(
+            selection.offers.iter().map(|o| o.data.len()).sum::<usize>(),
+            limit
+        );
     }
 
     #[test]

@@ -1,0 +1,1 @@
+On wlroots compositors Compass now reads at most 128 MiB of one copy and stops reading from a program that is still writing after five seconds. Before, a program that kept writing to the clipboard could use up the memory of the machine through Compass.
