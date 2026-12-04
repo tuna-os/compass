@@ -167,14 +167,13 @@ fn read_provider(id: &str, path: &Path) -> Result<ProviderInfo, Error> {
 }
 
 /// The providers whose id is not in `disabled`.
-#[must_use]
 pub fn enabled<'a>(
     providers: &'a [ProviderInfo],
     disabled: &'a [String],
 ) -> impl Iterator<Item = &'a ProviderInfo> {
     providers
         .iter()
-        .filter(|provider| !disabled.iter().any(|id| *id == provider.id))
+        .filter(|provider| !disabled.contains(&provider.id))
 }
 
 /// How a result looks, from `GetResultMetas`.

@@ -65,8 +65,8 @@ impl Drop for TestBus {
 /// The environment variable that turns a skip into a failure.
 ///
 /// A skip is the right behaviour on a developer machine without `dbus-daemon`
-/// and the wrong behaviour in CI, where 21 tests quietly not running looks
-/// exactly like 21 tests passing. The GitHub Actions Ubuntu image ships
+/// and the wrong behaviour in CI, where tests quietly not running look
+/// exactly like tests passing. The GitHub Actions Ubuntu image ships
 /// `dbus-daemon` today — checked in the log of a real run, not assumed — and
 /// nothing guaranteed it would keep doing so. The Rust workflow sets this, so
 /// an image change fails the build instead of hollowing out the suite.
