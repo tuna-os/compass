@@ -19,7 +19,7 @@
 
   extensionManagerDeps = fetchNpmDeps {
     src = "${src}/src/typescript/extension-manager";
-    hash = "sha256-EpRcnFSEHoa6kDKOrEmpXKAb9RqGUraN4LUx0KJJ9uM=";
+    hash = "sha256-kdWXnTgG22wV7rTdT4Ot1Cmr9OmfHOPCabalwm2oN8k=";
   };
 in
   stdenv.mkDerivation {
