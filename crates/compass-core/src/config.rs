@@ -100,6 +100,15 @@ pub const DEFAULT_QUICK_LAUNCH: bool = true;
 /// the person who does not want the request a way to refuse it.
 pub const DEFAULT_CHECK_FOR_UPDATES: bool = true;
 
+/// Default for `launcher.ai_enabled`.
+///
+/// Off: an agent is an external process with the person's own credentials, so
+/// the launcher must not start one until the person opts in.
+pub const DEFAULT_AI_ENABLED: bool = false;
+
+/// Default for `launcher.ai_provider`: the first provider Compass supports.
+pub const DEFAULT_AI_PROVIDER: &str = "opencode";
+
 /// Default for `launcher.pop_to_root_on_close`.
 ///
 /// Off, as Vicinae's `pop_to_root_on_close` (v0.29.0's default file): the
@@ -292,6 +301,14 @@ pub struct LauncherConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("default" = DEFAULT_CHECK_FOR_UPDATES))]
     check_for_updates: Option<bool>,
+    /// Whether the launcher offers agent-backed AI conversations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("default" = DEFAULT_AI_ENABLED))]
+    ai_enabled: Option<bool>,
+    /// ACP command used by the AI page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("default" = DEFAULT_AI_PROVIDER))]
+    ai_provider: Option<String>,
     /// Whether hiding the launcher clears the search, so it always opens empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("default" = DEFAULT_POP_TO_ROOT_ON_CLOSE))]
@@ -579,6 +596,22 @@ impl LauncherConfig {
         self.check_for_updates.unwrap_or(DEFAULT_CHECK_FOR_UPDATES)
     }
 
+    /// Whether the agent-backed AI mode is available.
+    ///
+    /// Defaults to [`DEFAULT_AI_ENABLED`].
+    #[must_use]
+    pub fn ai_enabled(&self) -> bool {
+        self.ai_enabled.unwrap_or(DEFAULT_AI_ENABLED)
+    }
+
+    /// ACP command used for AI turns.
+    ///
+    /// Defaults to [`DEFAULT_AI_PROVIDER`].
+    #[must_use]
+    pub fn ai_provider(&self) -> &str {
+        self.ai_provider.as_deref().unwrap_or(DEFAULT_AI_PROVIDER)
+    }
+
     /// Whether hiding the launcher clears the search.
     ///
     /// Defaults to [`DEFAULT_POP_TO_ROOT_ON_CLOSE`].
@@ -657,6 +690,8 @@ impl LauncherConfig {
             wrap_navigation,
             quick_launch,
             check_for_updates,
+            ai_enabled,
+            ai_provider,
             pop_to_root_on_close,
             appearance,
             clock,
@@ -669,6 +704,8 @@ impl LauncherConfig {
             && wrap_navigation.is_none()
             && quick_launch.is_none()
             && check_for_updates.is_none()
+            && ai_enabled.is_none()
+            && ai_provider.is_none()
             && pop_to_root_on_close.is_none()
             && appearance.is_empty()
             && clock.is_empty()

@@ -40,7 +40,7 @@ use iced::{
 };
 
 use compass_core::{AppIndex, AppItem};
-use compass_platform::{AppLauncher, NullLauncher};
+use compass_platform::{AppInstaller, AppLauncher, NullInstaller, NullLauncher};
 
 use crate::action_panel::{self, Action, PanelSection, Row, RowKind, Step};
 use crate::design::{self, Appearance, GEOMETRY, TINT_ALPHA};
@@ -49,6 +49,7 @@ use crate::resident::{EngineLink, UiCommand, UiOutcome};
 use crate::scroll::scrollable;
 
 mod a11y;
+mod ai;
 mod apps;
 mod calculator;
 mod clipboard;
@@ -310,6 +311,8 @@ enum Page {
     Apps(crate::apps_page::AppsPage),
     /// Calculator History.
     Calculator(crate::calculator_page::CalculatorPage),
+    /// The AI assistant, when the person opted in.
+    Ai(crate::ai_page::AiPage),
     /// An extension command's view.
     Extension(Box<crate::extension_page::ExtensionPage>),
     /// The form an extension command's preferences are set in.
@@ -381,6 +384,12 @@ pub struct LauncherApp {
     error_for_summon: Option<String>,
     /// How to launch. See [`AppFlags::launcher`].
     launcher: Arc<dyn AppLauncher>,
+    /// How to install an app an AI result suggests. See [`AppFlags::installer`].
+    installer: Arc<dyn AppInstaller>,
+    /// The file last picked in Search Files, offered as AI context.
+    last_file: Option<(String, String)>,
+    /// Whether the person opted in to the AI assistant.
+    ai_enabled: bool,
     backend: Option<Arc<dyn crate::backend::ApplicationBackend>>,
     search_generation: u64,
     search_task: Option<iced::task::Handle>,
@@ -762,6 +771,9 @@ impl LauncherApp {
             error: None,
             error_for_summon: None,
             launcher: Arc::new(NullLauncher),
+            installer: Arc::new(NullInstaller),
+            last_file: None,
+            ai_enabled: false,
             backend: None,
             search_generation: 0,
             search_task: None,
@@ -985,6 +997,7 @@ impl LauncherApp {
             | Message::ThemeCommit
             | Message::ThemeCancel => self.appearance_message(message),
             Message::ConfigReloaded(config) => self.apply_reloaded_config(&config),
+            Message::Ai(_) => self.ai_message(message),
             Message::QueryChanged(_)
             | Message::ClockTick
             | Message::SearchCompleted { .. }

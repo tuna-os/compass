@@ -367,6 +367,12 @@ impl LauncherApp {
                 iced::time::every(std::time::Duration::from_secs(1)).map(|_| Message::ClockTick),
             );
         }
+        if matches!(self.page, Page::Ai(_)) {
+            streams.push(
+                iced::time::every(std::time::Duration::from_millis(80))
+                    .map(|_| Message::Ai(crate::ai_page::AiMessage::Tick)),
+            );
+        }
         streams.extend(self.hud_subscription());
         if crate::accessibility::installed() {
             streams.push(crate::accessibility::subscription());

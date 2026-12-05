@@ -658,6 +658,7 @@ impl LauncherApp {
             "launcher.close_on_focus_loss",
             "launcher.pop_to_root_on_close",
             "launcher.hotkey",
+            "launcher.ai_enabled",
             "launcher.clock.enabled",
             "launcher.appearance.preset",
             "launcher.appearance.color_scheme",
@@ -700,6 +701,12 @@ impl LauncherApp {
                 self.close_on_focus_loss = launcher.close_on_focus_loss();
             }
             "launcher.hotkey" => self.launcher_hotkey = launcher.hotkey().to_owned(),
+            "launcher.ai_enabled" => {
+                self.ai_enabled = launcher.ai_enabled();
+                if !self.ai_enabled && matches!(self.page, Page::Ai(_)) {
+                    self.page = Page::Root;
+                }
+            }
             "launcher.clock.enabled" | "launcher.clock.format" | "launcher.clock.interval" => {
                 let clock = launcher.clock();
                 self.clock = clock.enabled().then(|| super::ClockSettings {

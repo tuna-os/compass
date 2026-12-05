@@ -283,6 +283,8 @@ pub enum Message {
     DefaultAppsLoaded(Result<Vec<crate::backend::DefaultAppRow>, String>),
     /// A default picker's choice was written, or could not be.
     DefaultAppSet(Result<(), String>),
+    /// The AI conversation, when the person opted in.
+    Ai(crate::ai_page::AiMessage),
     /// The engine's catalog generation, asked on every summon: when it moved,
     /// applications or extensions were installed or removed.
     CatalogGeneration(Result<u64, String>),

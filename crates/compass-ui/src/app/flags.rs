@@ -26,6 +26,11 @@ pub struct AppFlags {
     /// is on Linux. `compass` supplies `compass-platform-linux`'s launcher;
     /// tests supply their own. See ADR-0013.
     pub launcher: Arc<dyn AppLauncher>,
+    /// How to install an app suggested by the AI assistant. Injected for the
+    /// same reason as [`Self::launcher`]; tests use the null installer.
+    pub installer: Arc<dyn compass_platform::AppInstaller>,
+    /// Whether the person opted in to the AI assistant.
+    pub ai_enabled: bool,
     /// Shared ranking/history service when attached to an engine.
     pub backend: Option<Arc<dyn crate::backend::ApplicationBackend>>,
     /// Clipboard history, which only an attached engine has.
@@ -224,6 +229,8 @@ impl Default for AppFlags {
             // invisible at the call site, which is the arrangement ADR-0013
             // exists to end. `compass` sets this explicitly.
             launcher: Arc::new(NullLauncher),
+            installer: Arc::new(compass_platform::NullInstaller),
+            ai_enabled: false,
             backend: None,
             clipboard: None,
             windows: None,
@@ -258,6 +265,8 @@ impl LauncherApp {
     pub(super) fn apply(&mut self, flags: AppFlags) {
         let app = self;
         app.launcher = flags.launcher;
+        app.installer = flags.installer;
+        app.ai_enabled = flags.ai_enabled;
         app.backend = flags.backend;
         app.clipboard = flags.clipboard;
         app.windows = flags.windows;
