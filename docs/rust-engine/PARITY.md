@@ -4139,3 +4139,13 @@ socket (`on_sway_with_a_hyprland_socket_windows_learn_their_pid_and_workspace`).
 7. **Flatpak.** Nothing beyond `--socket=wayland` is needed, and nothing can add more: a compositor
    that honours `wp_security_context_v1` may hide data-control and foreign-toplevel from a
    sandboxed client, and the features above then degrade as if the compositor lacked them.
+8. **AI mode.** Upstream Vicinae has no AI launcher mode. Compass adds an opt-in one: an ACP
+   agent on this machine, using its own login, answers a prompt that contains only the selected
+   file's metadata or clipboard text. It proposes a reader app, a wallpaper change or an itinerary;
+   nothing runs until the person confirms that action. Threads are stored locally, and remote
+   access, coding worktrees and a bundled model are out of scope. A turn has a 60-second
+   limit and can be cancelled from the prompt row; the agent's own tool permissions still apply.
+   The AI page detects installed ACP CLIs (`opencode`, `claude-agent-acp`, `codex-acp`), offers a
+   custom command, keeps a browsable thread list with deletion, and asks for consent before the
+   first turn. The notice states that the agent's own tool permissions still apply: Compass denies
+   ACP permission requests but cannot rewrite the agent's configuration.

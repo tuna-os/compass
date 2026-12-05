@@ -4,6 +4,8 @@
 //! Each page's body is drawn by that page's module; this module lays them
 //! out in the card and holds the row and heading helpers they share.
 
+mod ai;
+
 use super::icons::shortcut_url;
 use super::{
     Alignment, AppItem, Border, Color, Element, Fallback, LauncherApp, Length, Message, Padding,
@@ -164,6 +166,7 @@ impl LauncherApp {
     #[allow(clippy::too_many_lines)]
     pub(super) fn search_field(&self) -> (&str, &str, Option<OnInput>) {
         match &self.page {
+            Page::Ai(_) => ("Ask Compass to do something…", "", None),
             Page::Root => (
                 self.provider_scope
                     .as_ref()
@@ -467,6 +470,8 @@ impl LauncherApp {
             self.store_body(page)
         } else if let Page::StoreDetail(page) = &self.page {
             self.store_detail_body(page)
+        } else if let Page::Ai(page) = &self.page {
+            self.ai_body(page)
         } else if let Page::Clipboard(page) = &self.page {
             self.clipboard_body(page)
         } else if let Some(err) = &self.error {

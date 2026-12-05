@@ -115,6 +115,7 @@ impl LauncherApp {
                             self.apply_fallbacks();
                             self.apply_favorites();
                             self.apply_update();
+                            self.apply_ai_command();
                             self.warm_icons();
                         } else {
                             self.error = Some(
@@ -318,6 +319,7 @@ impl LauncherApp {
             self.selected = 0;
             self.apply_favorites();
             self.apply_update();
+            self.apply_ai_command();
             return;
         }
 
@@ -365,6 +367,7 @@ impl LauncherApp {
         if self.provider_scope.is_none() {
             self.apply_calculator();
             self.apply_fallbacks();
+            self.apply_ai_command();
         }
         self.warm_icons();
     }
@@ -467,6 +470,36 @@ impl LauncherApp {
         self.calculator = compass_core::calculator::evaluate(&self.query, !self.results.is_empty());
         if self.calculator.is_some() {
             self.results.insert(0, RootRow::Calculator);
+        }
+    }
+
+    /// Offers the assistant row only when opted in. It is injected here, not
+    /// registered in `compass_core`, so the opt-out creates no agent work.
+    fn apply_ai_command(&mut self) {
+        if !self.ai_enabled || self.provider_scope.is_some() {
+            return;
+        }
+        if self
+            .results
+            .iter()
+            .any(|row| matches!(row, RootRow::Command(command) if command.entrypoint == "ai"))
+        {
+            return;
+        }
+        let command = &crate::ai_page::AI_COMMAND;
+        let haystack = format!(
+            "{} {} {}",
+            command.title,
+            command.subtitle,
+            command.keywords.join(" ")
+        );
+        let matches = compass_search::Matcher::with_thread_local(|matcher| {
+            matcher.score(&haystack, &self.query).is_some()
+        });
+        if matches {
+            self.results
+                .insert(0, RootRow::Command(&crate::ai_page::AI_COMMAND));
+            self.selected = 0;
         }
     }
 

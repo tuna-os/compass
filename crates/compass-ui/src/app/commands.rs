@@ -29,6 +29,7 @@ impl LauncherApp {
             None => Task::none(),
         };
         match command.kind {
+            CommandKind::AiChat => Task::batch([record, self.open_ai()]),
             CommandKind::ClipboardHistory => Task::batch([record, self.open_clipboard_history()]),
             CommandKind::Power(id) => {
                 let Some(power) = compass_core::power_commands::command(id) else {

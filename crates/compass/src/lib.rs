@@ -279,6 +279,7 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
             favicon_service,
             close_on_focus_loss,
             launcher_hotkey,
+            ai_enabled,
         ) = match compass_core::Config::load() {
             Ok(config) => {
                 let appearance = config.launcher().appearance();
@@ -314,6 +315,7 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
                     compass_core::favicon::Service::from_config(config.favicon_service()),
                     config.launcher().close_on_focus_loss(),
                     config.launcher().hotkey().to_owned(),
+                    config.launcher().ai_enabled(),
                 )
             }
             Err(error) => {
@@ -340,6 +342,7 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
                     compass_core::favicon::Service::default(),
                     compass_core::config::DEFAULT_CLOSE_ON_FOCUS_LOSS,
                     compass_core::config::DEFAULT_HOTKEY.to_owned(),
+                    compass_core::config::DEFAULT_AI_ENABLED,
                 )
             }
         };
@@ -431,6 +434,8 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
             config_link,
             theme: theme_choice,
             launcher: std::sync::Arc::new(compass_platform_linux::LinuxLauncher),
+            installer: std::sync::Arc::new(compass_platform_linux::LinuxInstaller),
+            ai_enabled,
             backend,
             clipboard,
             windows,
