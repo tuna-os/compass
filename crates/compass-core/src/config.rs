@@ -1813,9 +1813,32 @@ fn close_sections(node: &mut Value) {
 /// [`json_schema`] as the pretty-printed, newline-terminated text that is committed.
 #[must_use]
 pub fn json_schema_pretty() -> String {
-    let mut out = serde_json::to_string_pretty(&json_schema()).unwrap_or_default();
+    let mut schema = json_schema();
+    canonicalize(&mut schema);
+    let mut out = serde_json::to_string_pretty(&schema).unwrap_or_default();
     out.push('\n');
     out
+}
+
+/// Serialize objects in key order, so this text does not depend on whether
+/// `serde_json` was built with `preserve_order` in a given binary.
+fn canonicalize(node: &mut Value) {
+    match node {
+        Value::Object(map) => {
+            let mut entries: Vec<(String, Value)> = map
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect();
+            entries.sort_by(|left, right| left.0.cmp(&right.0));
+            map.clear();
+            for (key, mut value) in entries {
+                canonicalize(&mut value);
+                map.insert(key, value);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(canonicalize),
+        _ => {}
+    }
 }
 
 /// The configuration every unset key amounts to, as `compass config default`
