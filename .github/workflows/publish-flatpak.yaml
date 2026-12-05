@@ -69,12 +69,18 @@ jobs:
         run: |
           run="${EVENT_RUN:-$INPUT_RUN}"
           if [ -z "$run" ]; then
-            run="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow flatpak.yaml \
-                     --branch main --status success --limit 1 \
-                     --json databaseId --jq '.[0].databaseId')"
+            run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/flatpak.yaml/runs?branch=main&status=success&per_page=50" \
+                     --jq '[.workflow_runs[] | select(.head_repository.full_name == env.GITHUB_REPOSITORY and (.event == "push" or .event == "workflow_dispatch"))][0].id // empty')"
           fi
           test -n "$run" || { echo "::error::no successful Flatpak run on main to publish"; exit 1; }
-          sha="${EVENT_SHA:-$(gh run view "$run" --repo "$GITHUB_REPOSITORY" --json headSha --jq .headSha)}"
+          case "$run" in *[!0-9]*) echo "::error::run-id must be a number"; exit 1 ;; esac
+          # Whatever named the run -- the event, the input or the search above --
+          # it must be a green Flatpak build of main from this repository,
+          # started by a push or a manual run.
+          ok="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" \
+                  --jq '.path == ".github/workflows/flatpak.yaml" and .conclusion == "success" and .head_branch == "main" and .head_repository.full_name == env.GITHUB_REPOSITORY and (.event == "push" or .event == "workflow_dispatch")')"
+          test "$ok" = true || { echo "::error::run $run is not a successful push or manual Flatpak run of main in this repository; not publishing it"; exit 1; }
+          sha="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .head_sha)"
           test -n "$sha" || { echo "::error::could not tell which commit run $run built"; exit 1; }
           echo "id=$run" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
