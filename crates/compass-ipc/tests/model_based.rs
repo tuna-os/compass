@@ -157,11 +157,7 @@ fn plan(state: &State, command: &Command) -> (Vec<Action>, State, Expected) {
                 payload: Payload::Ping,
             },
         ),
-        Command::MalformedFrame => (
-            Action::FeedMalformed,
-            State::Failed,
-            Expected::DecodeError,
-        ),
+        Command::MalformedFrame => (Action::FeedMalformed, State::Failed, Expected::DecodeError),
         Command::OversizedPrefix => (
             Action::FeedOversized,
             State::Failed,
