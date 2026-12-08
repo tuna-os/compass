@@ -57,7 +57,7 @@ jobs:
           persist-credentials: false
 
       - name: Test the ledger gate
-        run: python3 -m unittest discover -s scripts/suite1 -p 'test_*.py'
+        run: python3 -m unittest scripts.suite1.test_check
 
       # gnome-keyring because preferences are stored under a key from the
       # login keyring, and the engine refuses a command whose required
