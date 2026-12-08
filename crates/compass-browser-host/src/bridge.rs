@@ -26,18 +26,20 @@ pub struct IpcBridge {
     tabs_client: Mutex<Option<Client>>,
     focus_client: Mutex<Option<Client>>,
     path: PathBuf,
-    browser_id: String,
+    /// The browser identity accepted at handshake, before any tab is relayed.
+    browser_id: Mutex<Option<String>>,
     /// Browsers that have reported tabs through this host.
     reported: Mutex<HashSet<String>>,
 }
 
 impl IpcBridge {
-    /// Builds a bridge without requiring the engine to be up yet.
+    /// Builds a bridge without requiring the engine to be up yet. The browser
+    /// identity is supplied by the extension's `connect` message.
     ///
     /// # Errors
     ///
     /// A sentence when no async runtime can be made.
-    pub fn new(browser_id: String) -> Result<Self, String> {
+    pub fn new() -> Result<Self, String> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -50,9 +52,42 @@ impl IpcBridge {
             tabs_client: Mutex::new(None),
             focus_client: Mutex::new(None),
             path,
-            browser_id,
+            browser_id: Mutex::new(None),
             reported: Mutex::new(HashSet::new()),
         })
+    }
+
+    /// Accepts the browser id from the handshake as this host's one identity.
+    ///
+    /// # Errors
+    ///
+    /// A sentence when the id is empty or a different id was already accepted.
+    pub fn set_identity(&self, browser_id: &str) -> Result<(), String> {
+        if browser_id.trim().is_empty() {
+            return Err("the browser id must not be empty".to_owned());
+        }
+        let mut guard = self
+            .browser_id
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match guard.as_deref() {
+            Some(existing) if existing != browser_id => Err(format!(
+                "browser id already established as {existing}; a host speaks for one browser"
+            )),
+            _ => {
+                *guard = Some(browser_id.to_owned());
+                Ok(())
+            }
+        }
+    }
+
+    /// The browser id accepted at handshake, if there has been one.
+    #[must_use]
+    pub fn browser_id(&self) -> Option<String> {
+        self.browser_id
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     fn connect_one(&self) -> Result<Client, String> {
@@ -104,11 +139,16 @@ impl IpcBridge {
 
     /// Reports the browser's tab list to the engine. An empty list means the
     /// browser disconnected; other extensions then see no tabs and no access.
+    /// The browser id comes only from the handshake.
     ///
     /// # Errors
     ///
-    /// A sentence from the engine or the transport after one reconnect retry.
-    pub fn push_tabs(&self, browser_id: &str, tabs: Vec<Tab>) -> Result<(), String> {
+    /// A sentence when there is no handshake yet, or the engine or transport
+    /// fails after one reconnect retry.
+    pub fn push_tabs(&self, tabs: Vec<Tab>) -> Result<(), String> {
+        let id = self.browser_id().ok_or_else(|| {
+            "no browser identity established; connect before reporting tabs".to_owned()
+        })?;
         let empty = tabs.is_empty();
         let payload: Vec<BrowserTab> = tabs
             .into_iter()
@@ -119,11 +159,6 @@ impl IpcBridge {
                 active: tab.active,
             })
             .collect();
-        let id = if browser_id.trim().is_empty() {
-            self.browser_id.clone()
-        } else {
-            browser_id.to_owned()
-        };
         if !empty {
             self.reported
                 .lock()
@@ -157,12 +192,11 @@ impl IpcBridge {
         unreachable!("the loop returns on the second attempt")
     }
 
-    /// Reports a disconnect for every browser that used this host, without
+    /// Reports a disconnect for the browser that used this host, without
     /// clearing another browser's tabs.
     pub fn disconnect_all(&self) {
-        let ids = self.reported_ids();
-        for id in ids {
-            let _ = self.push_tabs(&id, Vec::new());
+        if self.browser_id().is_some() {
+            let _ = self.push_tabs(Vec::new());
         }
     }
 
