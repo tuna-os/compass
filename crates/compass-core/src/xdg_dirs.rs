@@ -93,7 +93,6 @@ pub use compass_xdg::xdg_dirs::current_desktops;
 /// their name; see that function for why an inferred name is emitted in both casings.
 pub use compass_xdg::xdg_dirs::desktops_from;
 
-
 /// The directories in `$PATH`.
 #[must_use]
 pub fn exec_search_path() -> Vec<PathBuf> {
@@ -188,6 +187,9 @@ mod tests {
             compass_xdg::xdg_dirs::desktops_from(Some("GNOME"), None, None)
         );
         let current_from_core: fn() -> Vec<String> = crate::xdg_dirs::current_desktops;
-        assert_eq!(current_from_core(), compass_xdg::xdg_dirs::current_desktops());
+        assert_eq!(
+            current_from_core(),
+            compass_xdg::xdg_dirs::current_desktops()
+        );
     }
 }

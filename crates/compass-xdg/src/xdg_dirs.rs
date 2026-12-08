@@ -300,8 +300,14 @@ mod tests {
 
     #[test]
     fn the_first_source_that_says_anything_wins_outright() {
-        assert_eq!(desktops_from(None, Some("gnome"), Some("plasma")), ["GNOME", "gnome"]);
-        assert_eq!(desktops_from(Some(""), Some("gnome"), None), ["GNOME", "gnome"]);
+        assert_eq!(
+            desktops_from(None, Some("gnome"), Some("plasma")),
+            ["GNOME", "gnome"]
+        );
+        assert_eq!(
+            desktops_from(Some(""), Some("gnome"), None),
+            ["GNOME", "gnome"]
+        );
         assert!(desktops_from(None, None, None).is_empty());
     }
 
