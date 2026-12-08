@@ -357,6 +357,18 @@ impl LauncherApp {
                     done,
                 )
             }
+            SuggestionKind::OpenApp { app_id } => match open_installed_app(self, &app_id) {
+                Some(task) => task,
+                None => Task::done(done(Err("That app is not installed.".to_owned()))),
+            },
+            SuggestionKind::FindFile { query } => self.open_search_files(query),
+            SuggestionKind::OpenSettings { page } => {
+                let tab = page
+                    .as_deref()
+                    .and_then(compass_core::settings_catalog::CorePage::from_tab)
+                    .map(compass_core::settings_catalog::CorePage::id);
+                self.open_settings(tab)
+            }
         }
     }
 
@@ -411,6 +423,7 @@ pub(super) fn open_installed_app(app: &LauncherApp, app_id: &str) -> Option<Task
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::test_support::task_messages;
     use compass_ai::{Suggestion, SuggestionKind, Thread, ThreadStore};
     use compass_core::AppIndex;
     use std::path::PathBuf;
@@ -573,5 +586,92 @@ mod tests {
         assert_ne!(page.thread.id, id);
         assert!(page.turns.is_empty());
         assert!(store.get(&id).expect("store").is_none());
+    }
+
+    fn arm(app: &mut LauncherApp, kind: SuggestionKind) {
+        let Page::Ai(page) = &mut app.page else {
+            panic!("AI page");
+        };
+        page.suggestion = Some(Suggestion {
+            title: "Suggested".to_owned(),
+            detail: "why".to_owned(),
+            provenance: vec!["Suggested by AI".to_owned()],
+            kind: kind.clone(),
+        });
+        let _ = app.update(Message::Ai(AiMessage::AskConfirm(kind)));
+    }
+
+    #[test]
+    fn every_task_has_its_own_confirm_question() {
+        let questions = [
+            AiPage::confirm_question(&SuggestionKind::InstallAndOpen {
+                app_id: "org.example.Reader".to_owned(),
+                path: PathBuf::from("/tmp/book.epub"),
+            }),
+            AiPage::confirm_question(&SuggestionKind::OpenApp {
+                app_id: "org.example.Reader".to_owned(),
+            }),
+            AiPage::confirm_question(&SuggestionKind::FindFile {
+                query: "invoice".to_owned(),
+            }),
+            AiPage::confirm_question(&SuggestionKind::OpenSettings {
+                page: Some("appearance".to_owned()),
+            }),
+        ];
+        for (index, question) in questions.iter().enumerate() {
+            assert!(!question.is_empty());
+            assert!(questions[index + 1..].iter().all(|other| other != question));
+        }
+    }
+
+    #[test]
+    fn a_file_search_and_a_settings_page_open_only_after_the_click() {
+        let mut app = ai_app();
+        app.page = Page::Ai(AiPage::new(ThreadStore::with_root(std::env::temp_dir())));
+        arm(
+            &mut app,
+            SuggestionKind::FindFile {
+                query: "invoice 2026".to_owned(),
+            },
+        );
+        assert!(matches!(app.page, Page::Ai(_)));
+        let _ = app.update(Message::Ai(AiMessage::Confirm));
+        let Page::Files(files) = &app.page else {
+            panic!("file search page");
+        };
+        assert_eq!(files.query, "invoice 2026");
+
+        app.page = Page::Ai(AiPage::new(ThreadStore::with_root(std::env::temp_dir())));
+        arm(
+            &mut app,
+            SuggestionKind::OpenSettings {
+                page: Some("appearance".to_owned()),
+            },
+        );
+        assert!(matches!(app.page, Page::Ai(_)));
+        let _ = app.update(Message::Ai(AiMessage::Confirm));
+        let Page::Settings(settings) = &app.page else {
+            panic!("settings page");
+        };
+        assert_eq!(settings.selected_key(), "appearance");
+    }
+
+    #[test]
+    fn opening_a_missing_app_reports_it_without_installing() {
+        let mut app = ai_app();
+        app.page = Page::Ai(AiPage::new(ThreadStore::with_root(std::env::temp_dir())));
+        arm(
+            &mut app,
+            SuggestionKind::OpenApp {
+                app_id: "org.example.Missing".to_owned(),
+            },
+        );
+        for message in task_messages(app.update(Message::Ai(AiMessage::Confirm))) {
+            let _ = app.update(message);
+        }
+        let Page::Ai(page) = &app.page else {
+            panic!("AI page");
+        };
+        assert_eq!(page.status.as_deref(), Some("That app is not installed."));
     }
 }
