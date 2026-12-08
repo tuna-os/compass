@@ -6170,9 +6170,11 @@ fn app_launch_and_cmd_launch_start_the_application_with_its_arguments() {
 
     // No window manager here, so nothing to focus: it launches, as the C++
     // does with its dummy provider.
+    // An argument that starts with `-` is dropped (the exec parser never lets a
+    // field code become an option), so only the path reaches the program.
     let out = daemon.client(&["app", "launch", "recorder.desktop", "/tmp/a b", "--", "-x"]);
     assert_eq!(out, "", "nothing was focused, so nothing is said");
-    assert_eq!(launched_with(&log), ["launched", "/tmp/a b", "-x"]);
+    assert_eq!(launched_with(&log), ["launched", "/tmp/a b"]);
 
     // The root id works too, and so does `cmd launch` on an application.
     daemon.client(&["cmd", "launch", "applications:other"]);
