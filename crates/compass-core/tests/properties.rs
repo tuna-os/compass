@@ -77,7 +77,10 @@ fn assert_only_documented_keys(schema: &Value, root: &Value, document: &Value, p
         return;
     };
     for (key, value) in object {
-        assert!(properties.contains_key(key), "{key} at {path:?} is not in json_schema");
+        assert!(
+            properties.contains_key(key),
+            "{key} at {path:?} is not in json_schema"
+        );
         let mut child_path = path.to_vec();
         child_path.push(key.clone());
         if let Some(child_schema) = properties.get(key) {

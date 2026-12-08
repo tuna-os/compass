@@ -44,8 +44,7 @@ fn base_path() -> impl Strategy<Value = PathBuf> {
 /// Four XDG bases plus repeats: six entries are enough to exercise deduplication.
 fn surveyed_bases() -> impl Strategy<Value = Vec<(Base, PathBuf)>> {
     prop::collection::vec(
-        (0u8..4, base_path())
-            .prop_map(|(index, path)| (Base::ALL[index as usize], path)),
+        (0u8..4, base_path()).prop_map(|(index, path)| (Base::ALL[index as usize], path)),
         0..=6,
     )
 }
