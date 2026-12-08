@@ -31,6 +31,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use compass_core::process_start::arg_after_options;
 use compass_core::raycast_overrides::Manifest;
 use compass_worker_host::host_command_service::{self as service, Outcome, Request};
 use compass_worker_host::session::SessionEvents;
@@ -275,7 +276,8 @@ impl Runner {
                 command.arg(format!("{name}={value}"));
             }
         }
-        command.arg(&request.program).args(&request.args);
+        arg_after_options(&mut command, &request.program);
+        command.args(&request.args);
         command
     }
 
@@ -655,6 +657,24 @@ mod tests {
             Runner::direct(path),
             Manifest::shipped(),
         )
+    }
+
+    #[test]
+    fn a_host_command_program_that_looks_like_an_option_is_after_the_separator() {
+        use compass_core::process_start::HOSTILE_VALUES;
+
+        let runner = Runner::direct("/usr/bin:/bin");
+        for value in HOSTILE_VALUES {
+            let mut hostile = request(&[]);
+            hostile.program = (*value).to_owned();
+            let command = runner.command(&hostile);
+            let args: Vec<_> = command.get_args().map(|arg| arg.to_string_lossy()).collect();
+            let separator = args
+                .iter()
+                .position(|arg| arg.as_ref() == "--")
+                .expect("env gets the end-of-options marker");
+            assert_eq!(args[separator + 1].as_ref(), *value);
+        }
     }
 
     #[test]

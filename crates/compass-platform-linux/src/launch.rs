@@ -20,6 +20,7 @@ use std::fs::File;
 use std::path::Path;
 
 use ashpd::flatpak::Development;
+use compass_core::process_start::arg_after_options;
 use compass_platform::{AppLauncher, LaunchError, LaunchFuture, LaunchMethod};
 use compass_portals::OpenOutcome;
 use compass_xdg::DesktopEntry;
@@ -193,12 +194,19 @@ fn log_host_command(argv: &[String]) {
 #[must_use]
 pub fn host_command(program: &str) -> std::process::Command {
     if is_flatpak() {
-        let mut command = std::process::Command::new("flatpak-spawn");
-        command.args(["--host", program]);
-        command
+        flatpak_command_after_options(program)
     } else {
         std::process::Command::new(program)
     }
+}
+
+/// `flatpak-spawn --host` followed by a program whose name may come from
+/// outside the app, after the end of options when it looks like one.
+fn flatpak_command_after_options(program: &str) -> std::process::Command {
+    let mut command = std::process::Command::new("flatpak-spawn");
+    command.arg("--host");
+    arg_after_options(&mut command, program);
+    command
 }
 
 /// Check if we're running inside a Flatpak.
@@ -283,6 +291,17 @@ async fn launch_direct(exec: &[String]) -> Result<(), LaunchError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_host_program_that_looks_like_an_option_is_after_the_separator() {
+        for value in compass_core::process_start::HOSTILE_VALUES {
+            let command = flatpak_command_after_options(value);
+            let args: Vec<_> = command.get_args().map(|arg| arg.to_string_lossy()).collect();
+            assert_eq!(args[0].as_ref(), "--host");
+            assert_eq!(args[1].as_ref(), "--");
+            assert_eq!(args[2].as_ref(), *value);
+        }
+    }
 
     #[test]
     fn desktop_links_use_native_uri_dispatch_not_exec_or_a_shell() {

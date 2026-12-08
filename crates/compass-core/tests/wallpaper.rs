@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use compass_core::process_start::HOSTILE_VALUES;
 use compass_core::wallpaper::{
     Backend, CANDIDATE_ORDER, CINNAMON_SCHEMA, GNOME_SCHEMA, MATE_SCHEMA, PLASMA_SERVICE,
     SWWW_BINARIES, UNSUPPORTED_MESSAGE, WallpaperEnvironment, WallpaperFit, WallpaperRequest,
@@ -396,4 +397,53 @@ fn desktops_are_recognised_as_the_cpp_environment_helpers_do() {
     assert_eq!(desktop_matches(Backend::Mate, "MATEY", ""), Some(false));
     assert_eq!(desktop_matches(Backend::Swww, "GNOME", ""), None);
     assert_eq!(desktop_matches(Backend::Kde, "KDE", ""), None);
+}
+
+#[test]
+fn a_wallpaper_name_that_looks_like_an_option_is_after_the_separator() {
+    for value in HOSTILE_VALUES {
+        let mut hostile = request(WallpaperFit::Cover);
+        hostile.path = (*value).to_owned();
+
+        let mate = mate_commands(&hostile);
+        let separator = mate[0]
+            .args
+            .iter()
+            .position(|arg| arg == "--")
+            .expect("MATE puts the path after the end of options");
+        assert_eq!(mate[0].args[separator + 1], *value);
+
+        let swww = swww_command("swww", &hostile);
+        let separator = swww
+            .args
+            .iter()
+            .position(|arg| arg == "--")
+            .expect("swww puts the path after the end of options");
+        assert_eq!(swww.args.last().map(String::as_str), Some(*value));
+        assert_eq!(swww.args[separator + 1], *value);
+
+        let hyprpaper = hyprpaper_command(&hostile);
+        let separator = hyprpaper
+            .args
+            .iter()
+            .position(|arg| arg == "--")
+            .expect("hyprctl puts the spec after the end of options");
+        assert_eq!(hyprpaper.args[separator + 1], hyprpaper_spec(&hostile));
+    }
+}
+
+#[test]
+fn a_screen_name_that_looks_like_an_option_is_after_the_separator() {
+    for value in HOSTILE_VALUES {
+        let mut hostile = request(WallpaperFit::Cover);
+        hostile.screen = Some((*value).to_owned());
+
+        let command = swww_command("swww", &hostile);
+        let separator = command
+            .args
+            .iter()
+            .position(|arg| arg == "--")
+            .expect("swww puts outside text after the end of options");
+        assert_eq!(command.args[separator + 1], *value);
+    }
 }
