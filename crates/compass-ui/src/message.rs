@@ -157,6 +157,8 @@ pub enum Message {
     WindowsQueryChanged(String),
     /// The engine answered a power or media command.
     BuiltinCommandDone(Result<(), String>),
+    /// A first-run hint in the root list was dismissed.
+    HintDismissed,
     /// Now Playing's players arrived.
     NowPlayingLoaded(Result<Vec<crate::backend::MediaPlayerRow>, String>),
     /// Now Playing's filter changed.

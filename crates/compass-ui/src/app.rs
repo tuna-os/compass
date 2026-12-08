@@ -19,7 +19,7 @@
 //!   and `icons`;
 //! - the root search: `search` (ranking, selection, launching), `root` (its
 //!   favourites, aliases and history), `panel` (the action panel) and
-//!   `commands` (opening a builtin command);
+//!   `commands` (opening a builtin command) and `hints` (first-run tips);
 //! - one module per view a command opens: `clipboard`, `files`, `windows`,
 //!   `emoji`, `extension`, `preferences`, `settings_view` and the rest;
 //! - `state_line`, the log line every message leaves, and `flags`, what the
@@ -65,6 +65,7 @@ mod flags;
 mod fonts;
 mod global_shortcuts;
 mod grants;
+mod hints;
 mod hud;
 mod icons;
 mod keyboard;
@@ -443,6 +444,8 @@ pub struct LauncherApp {
     /// The first-run flow, when it is due but the launcher started hidden:
     /// it opens with the first summon rather than at login.
     pending_onboarding: Option<std::path::PathBuf>,
+    /// Whether the root shows the first-run hints. See [`AppFlags::onboarding_hints`].
+    onboarding_hints: bool,
     /// Where `compass.json` arrives after a change. See [`AppFlags::config_link`].
     config_link: Option<crate::config_link::ConfigLink>,
     /// Whether the selection wraps at the ends. See
@@ -799,6 +802,7 @@ impl LauncherApp {
             remote_icons: false,
             favicon_service: compass_core::favicon::Service::default(),
             pending_onboarding: None,
+            onboarding_hints: false,
             config_link: None,
             keybinding: compass_core::keybinding::Scheme::default(),
             wrap_navigation: compass_core::config::DEFAULT_WRAP_NAVIGATION,
@@ -1010,6 +1014,10 @@ impl LauncherApp {
             | Message::CatalogGeneration(_) => self.search_message(message),
             Message::RootItemEdited(result) => self.root_item_edited(result),
             Message::Dismiss => self.conceal(),
+            Message::HintDismissed => {
+                self.dismiss_hint();
+                Task::none()
+            }
             Message::ShortcutActivated(_) => Task::none(),
             Message::FocusChanged(_) => Task::none(),
             Message::WindowClosed => self.conceal(),
