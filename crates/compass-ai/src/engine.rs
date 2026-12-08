@@ -663,7 +663,8 @@ mod tests {
             }
         );
 
-        let answer = "{\"kind\":\"open_settings\",\"title\":\"Open settings\",\"detail\":\"ready\"}";
+        let answer =
+            "{\"kind\":\"open_settings\",\"title\":\"Open settings\",\"detail\":\"ready\"}";
         let suggestion = parse_answer(answer, &thread).unwrap();
         assert_eq!(
             suggestion.kind,
