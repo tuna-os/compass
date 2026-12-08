@@ -142,7 +142,9 @@ fn run(seed: u64) -> Replay {
                     Err(err) => panic!("read committed store: {err}"),
                 };
                 let before = store.record(key);
-                store.record_launch(key).expect("launch before losing the write");
+                store
+                    .record_launch(key)
+                    .expect("launch before losing the write");
                 std::fs::write(&path, &committed).expect("restore committed bytes");
                 drop(store);
                 store = JsonFrecencyStore::open_with_clock(&path, clock.clone())
