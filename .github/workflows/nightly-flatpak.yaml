@@ -25,7 +25,7 @@ jobs:
   build:
     # flatpak.yaml checks out this ref in both of its jobs, so scheduled and
     # manually dispatched runs build testing rather than the default branch.
-    uses: ./.github/workflows/flatpak.yaml
+    uses: $/.github/workflows/flatpak.yaml
     with:
       archs: '["x86_64", "aarch64"]'
       ref: testing
@@ -76,7 +76,7 @@ jobs:
           if-no-files-found: error
 
       - name: Create the nightly prerelease
-        uses: softprops/action-gh-release@v2.6.2
+        uses: softprops/action-gh-release@v2.6.2  # zizmor: ignore[superfluous-actions] keep the nightly release identical to the stable lane
         with:
           tag_name: ${{ steps.nightly.outputs.tag }}
           name: Nightly ${{ steps.nightly.outputs.tag }}
