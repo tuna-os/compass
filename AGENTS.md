@@ -50,6 +50,12 @@ Read [`docs/rust-engine/RENDER-HARNESSES.md`](docs/rust-engine/RENDER-HARNESSES.
 
 `make check-rust` runs what Rust CI runs: formatting, Clippy and the workspace tests.
 
+### Rigorous testing
+
+Read [`.claude/skills/compass-testing/SKILL.md`](.claude/skills/compass-testing/SKILL.md) before adding or changing logic in a parser, normaliser, ranking path, stateful component with clocks or retries, protocol or state machine, or small high-leverage invariant. Choose the technique the skill names — properties, deterministic simulation, model-based tests or a proof — and add a **named test in the same change** that states the property it holds. "Add tests" is not a plan.
+
+CI enforces the floor with `scripts/ci/check-testing-coverage.py`: a crate that declares a parser dependency and has none of `tests/properties.rs`, `tests/proptests.rs`, `tests/model_based.rs` or `tests/deterministic_sim.rs` fails the check. Crates already on main are listed as legacy exceptions in that script; do not add to that list for new work.
+
 ## Formatting and linting
 
 - Rust: `cargo fmt --all` (`.rustfmt.toml`: edition 2024, width 100). CI checks it with `cargo fmt --all -- --check`.

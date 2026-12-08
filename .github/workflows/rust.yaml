@@ -97,6 +97,12 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+      # Rigorous testing: the skill names the technique and requires a named
+      # test with a stated property; this check enforces its mechanical floor.
+      # See .claude/skills/compass-testing/SKILL.md.
+      - name: Testing coverage rule
+        run: python3 scripts/ci/check-testing-coverage.py
+
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
