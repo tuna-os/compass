@@ -154,13 +154,18 @@ pub fn serve(
 mod tests {
     use super::*;
 
+    fn frame(request: &HostRequest) -> Vec<u8> {
+        let mut framed = Vec::new();
+        write_frame(&mut framed, &serde_json::to_vec(request).unwrap()).unwrap();
+        framed
+    }
+
     fn connect(browser_id: &str) -> Vec<u8> {
-        serde_json::to_vec(&HostRequest::Connect {
+        frame(&HostRequest::Connect {
             version: PROTOCOL_VERSION,
             browser_id: browser_id.into(),
             native_host_name: "org.tunaos.compass.browser".into(),
         })
-        .unwrap()
     }
 
     fn next_reply(replies: &mut &[u8]) -> HostResponse {
@@ -188,11 +193,10 @@ mod tests {
         let mut input = std::io::Cursor::new(
             [
                 connect("firefox"),
-                serde_json::to_vec(&HostRequest::TabsChanged {
+                frame(&HostRequest::TabsChanged {
                     browser_id: "chromium".into(),
                     tabs: Vec::new(),
-                })
-                .unwrap(),
+                }),
             ]
             .concat(),
         );
@@ -213,12 +217,11 @@ mod tests {
     fn a_bad_version_does_not_kill_the_host() {
         let mut input = std::io::Cursor::new(
             [
-                serde_json::to_vec(&HostRequest::Connect {
+                frame(&HostRequest::Connect {
                     version: 99,
                     browser_id: "firefox".into(),
                     native_host_name: "org.tunaos.compass.browser".into(),
-                })
-                .unwrap(),
+                }),
                 connect("firefox"),
             ]
             .concat(),
