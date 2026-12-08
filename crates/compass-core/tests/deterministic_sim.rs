@@ -175,7 +175,7 @@ proptest! {
         let first = run(seed);
         let second = run(seed);
 
-        prop_assert_eq!(&first, &second, "seed {seed}: replay diverged");
+        prop_assert_eq!(&first, &second, "seed {}: replay diverged", seed);
         prop_assert_eq!(first.0.len(), ACTIONS.len() * STEPS_PER_ACTION);
         prop_assert!(first.0.iter().any(|line| line.contains(" launch ")), "seed {seed}: no launch");
         prop_assert!(first.0.iter().any(|line| line.contains(" query ")), "seed {seed}: no query");
