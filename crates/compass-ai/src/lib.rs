@@ -89,18 +89,32 @@ pub struct Turn {
     pub text: String,
     /// Milliseconds since the Unix epoch.
     pub created_at: u64,
+    /// File selected for this turn, when there was one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<std::path::PathBuf>,
 }
 
 impl Turn {
     /// Make a message with the current time.
     #[must_use]
     pub fn new(role: Role, text: impl Into<String>) -> Self {
+        Self::with_path(role, text, None)
+    }
+
+    /// Make a message that remembers the file it was about.
+    #[must_use]
+    pub fn with_path(
+        role: Role,
+        text: impl Into<String>,
+        path: Option<std::path::PathBuf>,
+    ) -> Self {
         Self {
             role,
             text: text.into(),
             created_at: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |duration| duration.as_millis() as u64),
+            path,
         }
     }
 }

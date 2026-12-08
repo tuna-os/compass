@@ -231,9 +231,13 @@ async fn run_prompt(
             if let Some(session) = session_id {
                 thread.session_id = Some(session);
             }
+            let path = match context.as_ref() {
+                Some(ContextChip::File { path, .. }) => Some(path.clone()),
+                _ => None,
+            };
             thread
                 .turns
-                .push(crate::Turn::new(crate::Role::User, &text));
+                .push(crate::Turn::with_path(crate::Role::User, &text, path));
             thread
                 .turns
                 .push(crate::Turn::new(crate::Role::Assistant, &answer));
@@ -384,16 +388,12 @@ fn file_context(thread: &Thread) -> Option<PathBuf> {
         .iter()
         .rev()
         .find(|turn| turn.role == crate::Role::User)
-        .and_then(|turn| {
-            turn.text
-                .lines()
-                .find_map(|line| line.strip_prefix("Selected file: "))
-        })
-        .map(PathBuf::from)
+        .and_then(|turn| turn.path.clone())
 }
 
 fn ics_escape(text: &str) -> String {
-    text.replace('\\', "\\\\")
+    text.replace('\r', "")
+        .replace('\\', "\\\\")
         .replace(',', "\\,")
         .replace(';', "\\;")
         .replace('\n', "\\n")
@@ -426,7 +426,33 @@ fn make_ics(summary: &str, when: &str, events: &[CalendarEvent]) -> String {
 }
 
 fn stamp() -> String {
-    "20260101T000000Z".to_owned()
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let days = seconds.div_euclid(86_400);
+    let time = seconds.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    format!(
+        "{year:04}{month:02}{day:02}T{:02}{:02}{:02}Z",
+        time / 3600,
+        time % 3600 / 60,
+        time % 60
+    )
+}
+
+/// Days since the Unix epoch to a proleptic Gregorian date.
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    (year + i64::from(month <= 2), month, day)
 }
 
 #[cfg(test)]
@@ -436,11 +462,28 @@ mod tests {
 
     fn thread_with_file() -> Thread {
         let mut thread = Thread::new("Reader");
-        thread.turns.push(Turn::new(
+        thread.turns.push(Turn::with_path(
             Role::User,
-            "Selected file: book.epub\nPath: /home/me/book.epub\nI need a reader",
+            "I need a reader",
+            Some("/home/me/book.epub".into()),
         ));
         thread
+    }
+
+    #[test]
+    fn reader_works_with_only_typed_text_in_the_turn() {
+        let mut thread = Thread::new("Reader");
+        thread.turns.push(Turn::with_path(
+            Role::User,
+            "I need a reader",
+            Some("/tmp/book.epub".into()),
+        ));
+        let answer = "{\"kind\":\"reader\",\"title\":\"Readers for book.epub\",\"detail\":\"good fit\",\"app_id\":\"com.github.johnfactotum.Foliate\"}";
+        let suggestion = parse_answer(answer, &thread).unwrap();
+        let super::SuggestionKind::InstallAndOpen { path, .. } = suggestion.kind else {
+            panic!("expected reader suggestion")
+        };
+        assert_eq!(path, std::path::PathBuf::from("/tmp/book.epub"));
     }
 
     #[test]
@@ -484,6 +527,24 @@ mod tests {
         );
         assert!(ics.contains("SUMMARY:A\\, B"));
         assert!(ics.contains("SUMMARY:Shop\\; buy milk"));
+    }
+
+    #[test]
+    fn strips_carriage_returns_from_calendar_text() {
+        let ics = make_ics("Trip\rSUMMARY:injected", "20261205T090000Z", &[]);
+        assert!(
+            ics.lines()
+                .all(|line| !line.starts_with("SUMMARY:injected"))
+        );
+        assert!(ics.contains("SUMMARY:TripSUMMARY:injected"));
+    }
+
+    #[test]
+    fn stamp_has_the_current_utc_shape() {
+        let stamp = super::stamp();
+        assert_eq!(stamp.len(), 16);
+        assert!(stamp.ends_with('Z'));
+        assert!(stamp.contains('T'));
     }
 
     #[test]
