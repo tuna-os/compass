@@ -4,9 +4,12 @@
 //! overrides, half-written files from a crashed installer. None of it may panic the launcher.
 
 use std::collections::HashSet;
+use std::path::Path;
 
+use compass_core::config::{self, ConfigError, default_document};
 use compass_core::{AppIndex, Config, FrecencyRecord, JsonFrecencyStore};
 use proptest::prelude::*;
+use serde_json::{Map, Value};
 
 /// Where a counterexample gets written so it can be replayed.
 ///
@@ -23,6 +26,63 @@ fn regressions(cases: u32, file: &'static str) -> ProptestConfig {
             proptest::test_runner::FileFailurePersistence::Direct(file),
         )),
         ..ProptestConfig::default()
+    }
+}
+
+/// JSON that cannot be a config: every non-object top-level type, plus truncated syntax.
+/// Arrays are short so a counterexample is a small document.
+fn invalid_json_text() -> impl Strategy<Value = String> {
+    prop_oneof![
+        Just("null".to_owned()),
+        any::<bool>().prop_map(|value| value.to_string()),
+        any::<i64>().prop_map(|value| value.to_string()),
+        any::<String>().prop_map(|value| serde_json::to_string(&value).unwrap()),
+        proptest::collection::vec(any::<i32>(), 0..=4)
+            .prop_map(|values| serde_json::to_string(&values).unwrap()),
+        any::<String>().prop_map(|value| format!("{value}{{")),
+    ]
+}
+
+/// Every subset of the schema-derived defaults: all of them are valid configs.
+/// One keep/drop decision per top-level key keeps counterexamples to a dozen lines.
+fn documented_subset() -> impl Strategy<Value = Value> {
+    let defaults = default_document();
+    let key_count = defaults.as_object().map_or(0, Map::len);
+    proptest::collection::vec(any::<bool>(), 0..=key_count).prop_map(move |keep| {
+        let mut document = Map::new();
+        for (index, (key, value)) in defaults.as_object().unwrap().iter().enumerate() {
+            if keep.get(index).copied().unwrap_or(false) {
+                document.insert(key.clone(), value.clone());
+            }
+        }
+        Value::Object(document)
+    })
+}
+
+/// The generated schema puts nested sections behind `$ref`s; follow them to the properties.
+fn schema_properties<'a>(node: &'a Value, root: &'a Value) -> Option<&'a Map<String, Value>> {
+    let mut node = node;
+    for _ in 0..8 {
+        let Some(reference) = node.get("$ref").and_then(Value::as_str) else {
+            break;
+        };
+        node = root.get("$defs")?.get(reference.rsplit('/').next()?)?;
+    }
+    node.get("properties")?.as_object()
+}
+
+fn assert_only_documented_keys(schema: &Value, root: &Value, document: &Value, path: &[String]) {
+    let (Some(object), Some(properties)) = (document.as_object(), schema_properties(schema, root))
+    else {
+        return;
+    };
+    for (key, value) in object {
+        assert!(properties.contains_key(key), "{key} at {path:?} is not in json_schema");
+        let mut child_path = path.to_vec();
+        child_path.push(key.clone());
+        if let Some(child_schema) = properties.get(key) {
+            assert_only_documented_keys(child_schema, root, value, &child_path);
+        }
     }
 }
 
@@ -135,6 +195,43 @@ proptest! {
         prop_assert_eq!(&config.launcher().unknown_fields()[&extra_key], &serde_json::json!(extra_value));
     }
 
+    /// A non-object JSON document cannot be a config: reject it rather than unwind.
+    /// Field-level type errors are deliberately tolerated (see `Config::parse_checked`),
+    /// so the input here is the shape the parser does reject.
+    #[test]
+    fn invalid_json_is_rejected_without_panicking(text in invalid_json_text()) {
+        let error = Config::parse(&text, Path::new("/test/compass.json"))
+            .expect_err("a JSON value that is not an object is not a config");
+        prop_assert!(matches!(error, ConfigError::Parse { .. }), "{error}");
+    }
+
+    /// Anything built from the schema's own defaults is a valid config whose keys
+    /// the published schema still documents.
+    #[test]
+    fn valid_configs_use_only_documented_keys(document in documented_subset()) {
+        let text = serde_json::to_string(&document).unwrap();
+        let (config, issues) = Config::parse_layered(&text, Path::new("/x"), None)
+            .expect("a subset of the documented defaults is valid");
+        prop_assert!(issues.is_empty(), "defaults must not produce issues: {issues:?}");
+
+        let schema = config::json_schema();
+        let rewritten: Value = serde_json::from_str(&config.to_json_pretty().unwrap()).unwrap();
+        assert_only_documented_keys(&schema, &schema, &rewritten, &[]);
+    }
+
+    /// Writing a valid config and reading it back twice reaches a fixed point.
+    #[test]
+    fn a_valid_config_serialize_deserialize_cycle_is_stable(document in documented_subset()) {
+        let text = serde_json::to_string(&document).unwrap();
+        let (first, issues) = Config::parse_layered(&text, Path::new("/x"), None).unwrap();
+        prop_assert!(issues.is_empty(), "defaults must not produce issues: {issues:?}");
+
+        let once = first.to_json_pretty().unwrap();
+        let (second, issues) = Config::parse_layered(&once, Path::new("/x"), None).unwrap();
+        prop_assert!(issues.is_empty(), "serialized config must not produce issues: {issues:?}");
+        prop_assert_eq!(once, second.to_json_pretty().unwrap());
+    }
+
     /// Frecency is bounded and monotone in time for any record.
     #[test]
     fn frecency_is_bounded_and_decays(
@@ -156,4 +253,15 @@ proptest! {
         };
         prop_assert!(older.score_at(now) <= score + f64::EPSILON);
     }
+}
+
+/// The default document is a fixed point of the JSON round trip.
+#[test]
+fn default_config_survives_serialize_deserialize() {
+    let original = Config::default();
+    let text = original.to_json_pretty().unwrap();
+    let (read_back, issues) = Config::parse_layered(&text, Path::new("/x"), None).unwrap();
+    assert!(issues.is_empty(), "{issues:?}");
+    assert_eq!(original, read_back);
+    assert_eq!(text, read_back.to_json_pretty().unwrap());
 }
