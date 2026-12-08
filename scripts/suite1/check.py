@@ -15,6 +15,11 @@ because the ledger was recorded on one machine and CI runs on another: a
 runner with a system bus fails a D-Bus extension differently from a
 container without one, and neither is the host's doing.
 
+An entry may also accept alternative verdicts in `also`, for a command whose
+content is live data: rodalies:departures only draws an empty frame before the
+first train of the day. Any verdict listed there is accepted rather than being
+a regression. Entries without `also` stay strict.
+
 An entry may carry per-environment overrides, for a command whose result
 is decided by what the environment has rather than by the host: gnome-dnd
 reads GSettings schemas the Flatpak's runtime ships and the runner does not.
@@ -78,6 +83,9 @@ def main():
         got = outcomes.get(k)
         if got is None:
             missing.append(k)
+            continue
+        if got["verdict"] in want.get("also", []):
+            # Live data can legitimately land on an alternative verdict.
             continue
         want_pass = want["verdict"] in ("rendered", "ran")
         if want_pass and not got["pass"]:
