@@ -66,7 +66,7 @@ def main():
         ledger = {
             k: {"verdict": o["verdict"], **({"why": first_line(o.get("detail"))}
                                             if not o["pass"] else {}),
-                **{env: previous[k][env] for env in ("flatpak",)
+                **{env: previous[k][env] for env in ("flatpak", "also")
                    if env in previous.get(k, {})}}
             for k, o in sorted(outcomes.items())
         }

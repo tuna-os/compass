@@ -70,6 +70,25 @@ class AlternateVerdictTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("::error::Suite 1 regression", result.stdout)
 
+    def test_regeneration_keeps_alternate_verdicts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            expected = pathlib.Path(tmp) / "expected.json"
+            report = pathlib.Path(tmp) / "report.json"
+            expected.write_text(json.dumps({LIVE_KEY: LEDGER[LIVE_KEY]}))
+            report.write_text(json.dumps({
+                "total": 1,
+                "passed": 1,
+                "outcomes": [outcome(LIVE_KEY, "rendered")],
+            }))
+            result = subprocess.run(
+                [sys.executable, str(CHECK), str(report), "--expected", str(expected),
+                 "--write-expected"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(json.loads(expected.read_text())[LIVE_KEY]["also"],
+                             LEDGER[LIVE_KEY]["also"])
+
 
 if __name__ == "__main__":
     unittest.main()
