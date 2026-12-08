@@ -1,0 +1,1 @@
+Added the Bluefin browser validation matrix in `docs/rust-engine/BROWSER-VALIDATION.md`, with the supported combinations, distribution decisions and the retained regression notice for Flatpak Chromium and Chrome.
