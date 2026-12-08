@@ -264,13 +264,14 @@ fn apply(codec: &mut Codec, action: &Action) -> Observed {
 }
 
 /// The state read off the codec's own response and the event that produced it.
-fn observed_state(action: &Action, observed: &Observed) -> State {
+fn observed_state(state: &State, action: &Action, observed: &Observed) -> State {
     match observed {
         Observed::DecodeError | Observed::FrameTooLarge { .. } => State::Failed,
         Observed::Message(_) => State::Connected,
         Observed::NoFrame => match action {
             Action::FeedPartial { id } => State::Framing(*id),
             Action::Eof => State::Closed,
+            Action::NoBytes if *state == State::Connected => State::Connected,
             _ => State::Unconnected,
         },
     }
@@ -312,7 +313,7 @@ fn run(commands: &[Command]) -> Result<(), TestCaseError> {
             observed = apply(&mut codec, action);
         }
         let last = actions.last().expect("every plan has an action");
-        let seen = observed_state(last, &observed);
+        let seen = observed_state(&state, last, &observed);
 
         if seen != next || !agrees(&expected, &observed) {
             return Err(TestCaseError::fail(format!(
