@@ -398,14 +398,12 @@ fn find_icon_in_theme_dir(
 /// Get the default icon theme name from the environment.
 pub fn default_theme() -> String {
     // Check $XDG_CURRENT_DESKTOP for known desktop-specific themes
-    if let Ok(desktops) = std::env::var("XDG_CURRENT_DESKTOP") {
-        for desktop in desktops.split(':') {
-            match desktop.to_ascii_lowercase().as_str() {
-                "gnome" | "gnome-classic" => return "Adwaita".to_owned(),
-                "kde" => return "breeze".to_owned(),
-                "xfce" => return "elementary-xfce".to_owned(),
-                _ => {}
-            }
+    for desktop in crate::xdg_dirs::current_desktops() {
+        match desktop.to_ascii_lowercase().as_str() {
+            "gnome" | "gnome-classic" => return "Adwaita".to_owned(),
+            "kde" => return "breeze".to_owned(),
+            "xfce" => return "elementary-xfce".to_owned(),
+            _ => {}
         }
     }
 

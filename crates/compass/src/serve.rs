@@ -781,16 +781,13 @@ pub async fn run(socket: &SocketPath, hotkey: bool) -> Result<()> {
     // no session bus at all; an absent extension is reported per request.
     {
         let state = Arc::clone(&state);
+        let desktop = compass_xdg::xdg_dirs::current_desktops().join(":");
         tokio::spawn(async move {
             match compass_shell::ShellClient::connect_session().await {
                 Ok(client) => state.write().await.set_shell(Arc::new(client)),
                 // Only GNOME switches windows through the Shell extension; the
                 // wlroots compositors and KWin list them without the bus.
-                Err(err)
-                    if compass_wayland::compositor::desktop_is_gnome(
-                        std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref(),
-                    ) =>
-                {
+                Err(err) if compass_wayland::compositor::desktop_is_gnome(Some(&desktop)) => {
                     tracing::warn!(error = %err,
                         "no session bus, so the GNOME Shell extension cannot be reached; window switching is unavailable")
                 }

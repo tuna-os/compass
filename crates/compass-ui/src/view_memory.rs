@@ -31,11 +31,7 @@ pub struct ViewMemory {
 /// `~/.local/state`.
 #[must_use]
 pub fn default_path() -> Option<PathBuf> {
-    let state = match std::env::var_os("XDG_STATE_HOME") {
-        Some(value) if !value.is_empty() => PathBuf::from(value),
-        _ => compass_core::xdg_dirs::home_dir()?.join(".local/state"),
-    };
-    Some(state.join("compass").join(FILE_NAME))
+    compass_xdg::brand::state_home().map(|state| state.join("compass").join(FILE_NAME))
 }
 
 impl ViewMemory {
