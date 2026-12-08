@@ -143,6 +143,21 @@ pub const DEFAULT_DENYLIST: &[Denied] = &[
         number: libc::SYS_request_key,
         reason: "reads from the kernel keyring, where other things keep secrets",
     },
+    Denied {
+        name: "io_uring_setup",
+        number: libc::SYS_io_uring_setup,
+        reason: "makes a ring whose operations no syscall filter sees",
+    },
+    Denied {
+        name: "io_uring_enter",
+        number: libc::SYS_io_uring_enter,
+        reason: "submits to a ring; refused with io_uring_setup so an inherited ring is no use",
+    },
+    Denied {
+        name: "io_uring_register",
+        number: libc::SYS_io_uring_register,
+        reason: "configures a ring; refused with io_uring_setup",
+    },
 ];
 
 /// Why a filter could not be built or installed.
@@ -379,5 +394,12 @@ mod tests {
         // not SeccompAction::Log, so a real violation is refused, not recorded.
         // The shape is compile-time (ENFORCE const) rather than runtime probe;
         // the probe would require forking a child and triggering ptrace.
+    }
+
+    #[test]
+    fn io_uring_is_denied() {
+        for name in ["io_uring_setup", "io_uring_enter", "io_uring_register"] {
+            assert!(number_for(name).is_ok(), "{name} is not on the denylist");
+        }
     }
 }

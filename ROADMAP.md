@@ -14,7 +14,7 @@ ecosystems.
 The latest release is on the [releases page](https://github.com/tuna-os/compass/releases). The Rust engine has replaced the C++ one
 ([ADR-0021](docs/rust-engine/adr/0021-remove-the-cpp-engine.md)), the
 [parity ledger](docs/rust-engine/PARITY.md) tracks what remains against upstream
-Vicinae, and Compass is published as a Flatpak in the TunaOS remote and as a
+Vicinae, and Compass is published as a Flatpak on FlatPark and as a
 Homebrew bottle in `ublue-os/experimental-tap`. Since v0.28.4 the launcher exposes an accessibility tree on AT-SPI
 ([#118](https://github.com/tuna-os/compass/issues/118)). An Orca check runs in
 `tier2.yaml`; it reports only and does not yet gate a merge.
