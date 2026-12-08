@@ -189,7 +189,10 @@ fn a_bad_version_does_not_kill_the_host() {
         },
     );
     assert!(matches!(bad, HostResponse::Error { .. }));
-    assert!(matches!(ask(&mut child, &connect()), HostResponse::Connected { .. }));
+    assert!(matches!(
+        ask(&mut child, &connect()),
+        HostResponse::Connected { .. }
+    ));
 
     drop(child.stdin.take());
     assert!(child.wait().unwrap().success());

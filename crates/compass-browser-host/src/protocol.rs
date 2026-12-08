@@ -17,7 +17,11 @@ pub const PROTOCOL_VERSION: u32 = 2;
 
 /// A message from the WebExtension to the native host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum HostRequest {
     /// The first message on the channel. The extension names the browser it is
     /// running in and the native host name it chose to connect to.
@@ -40,7 +44,11 @@ pub enum HostRequest {
 
 /// A message from the native host back to the WebExtension.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum HostResponse {
     /// The handshake succeeded and the host accepted the extension's identity.
     Connected {
