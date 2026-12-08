@@ -154,7 +154,7 @@ pub fn suggest<'a>(word: &str, candidates: impl IntoIterator<Item = &'a str>) ->
 #[must_use]
 pub fn parse_value(mut document: Value) -> (Config, Vec<ConfigIssue>) {
     let mut set_aside: Vec<(Vec<String>, Value)> = Vec::new();
-    let mut issues = Vec::new();
+    let mut issues: Vec<ConfigIssue> = Vec::new();
     // Each pass removes one value, so this ends; the bound is a backstop
     // against a deserialiser that reports a path it does not then accept.
     for _ in 0..512 {
@@ -163,6 +163,8 @@ pub fn parse_value(mut document: Value) -> (Config, Vec<ConfigIssue>) {
                 for (path, value) in set_aside {
                     config.keep_invalid(&path, value);
                 }
+                // Feature unification can change the map order serde walks.
+                issues.sort_by(|a, b| a.key.cmp(&b.key));
                 return (config, issues);
             }
             Err(error) => error,
@@ -177,6 +179,7 @@ pub fn parse_value(mut document: Value) -> (Config, Vec<ConfigIssue>) {
                 key: path.join("."),
                 problem: Problem::InvalidValue { reason },
             });
+            issues.sort_by(|a, b| a.key.cmp(&b.key));
             return (Config::default(), issues);
         };
         issues.push(ConfigIssue {
@@ -242,6 +245,7 @@ pub fn unknown_keys(document: &Value) -> Vec<ConfigIssue> {
     let defs = schema.get("$defs").cloned().unwrap_or(Value::Null);
     let mut out = Vec::new();
     walk(document, &schema, &defs, &mut Vec::new(), &mut out);
+    out.sort_by(|a, b| a.key.cmp(&b.key));
     out
 }
 
