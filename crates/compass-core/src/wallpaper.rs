@@ -243,8 +243,7 @@ pub fn swww_command(binary: &str, request: &WallpaperRequest) -> Command {
         swww_resize_mode(request.fit).to_owned(),
     ];
     if let Some(screen) = &request.screen {
-        args.push("--outputs".to_owned());
-        push_after_options(&mut args, screen);
+        args.push(format!("--outputs={screen}"));
     }
     push_after_options(&mut args, &request.path);
 

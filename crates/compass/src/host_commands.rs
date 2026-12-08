@@ -276,7 +276,7 @@ impl Runner {
                 command.arg(format!("{name}={value}"));
             }
         }
-        arg_after_options(&mut command, &request.program);
+        command.arg(&request.program);
         command.args(&request.args);
         command
     }
@@ -660,7 +660,7 @@ mod tests {
     }
 
     #[test]
-    fn a_host_command_program_that_looks_like_an_option_is_after_the_separator() {
+    fn a_host_command_program_that_looks_like_an_option_is_after_the_assignments() {
         use compass_core::process_start::HOSTILE_VALUES;
 
         let runner = Runner::direct("/usr/bin:/bin");
@@ -672,11 +672,8 @@ mod tests {
                 .get_args()
                 .map(|arg| arg.to_string_lossy())
                 .collect();
-            let separator = args
-                .iter()
-                .position(|arg| arg.as_ref() == "--")
-                .expect("env gets the end-of-options marker");
-            assert_eq!(args[separator + 1].as_ref(), *value);
+            assert!(!args.iter().any(|arg| arg.as_ref() == "--"));
+            assert_eq!(args[1].as_ref(), *value);
         }
     }
 
