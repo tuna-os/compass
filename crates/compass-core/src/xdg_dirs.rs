@@ -105,6 +105,7 @@ pub fn exec_search_path() -> Vec<PathBuf> {
 mod tests {
     use super::desktops_from;
 
+    type DesktopsFrom = fn(Option<&str>, Option<&str>, Option<&str>) -> Vec<String>;
     #[test]
     fn the_specified_variable_wins_and_is_passed_through_verbatim() {
         assert_eq!(
@@ -180,8 +181,7 @@ mod tests {
 
     #[test]
     fn the_core_names_are_re_exports_of_the_compass_xdg_rule() {
-        let from_core: fn(Option<&str>, Option<&str>, Option<&str>) -> Vec<String> =
-            crate::xdg_dirs::desktops_from;
+        let from_core: DesktopsFrom = crate::xdg_dirs::desktops_from;
         assert_eq!(
             from_core(Some("GNOME"), None, None),
             compass_xdg::xdg_dirs::desktops_from(Some("GNOME"), None, None)
