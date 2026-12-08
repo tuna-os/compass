@@ -668,7 +668,10 @@ mod tests {
             let mut hostile = request(&[]);
             hostile.program = (*value).to_owned();
             let command = runner.command(&hostile);
-            let args: Vec<_> = command.get_args().map(|arg| arg.to_string_lossy()).collect();
+            let args: Vec<_> = command
+                .get_args()
+                .map(|arg| arg.to_string_lossy())
+                .collect();
             let separator = args
                 .iter()
                 .position(|arg| arg.as_ref() == "--")

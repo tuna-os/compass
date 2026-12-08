@@ -326,7 +326,12 @@ const SITES: &[Site] = &[
 ];
 
 /// How this repository starts a process, in Rust and in the extension runtime.
-const RUST_STARTS: &[&str] = &["Command::new(", "Subprocess::new(", "glib::spawn_", ".spawnv("];
+const RUST_STARTS: &[&str] = &[
+    "Command::new(",
+    "Subprocess::new(",
+    "glib::spawn_",
+    ".spawnv(",
+];
 const TS_STARTS: &[&str] = &[
     "spawnSync(",
     "spawn(",
@@ -338,7 +343,14 @@ const TS_STARTS: &[&str] = &[
     "GLib.spawn_",
 ];
 const SKIP_DIRS: &[&str] = &[
-    "node_modules", "dist", "build", "proto", "target", ".git", "test", "tests",
+    "node_modules",
+    "dist",
+    "build",
+    "proto",
+    "target",
+    ".git",
+    "test",
+    "tests",
 ];
 
 fn workspace_root() -> PathBuf {
@@ -350,12 +362,18 @@ fn collect_files(dir: &Path, rust: bool, files: &mut Vec<PathBuf>) {
         let entry = entry.expect("read a source-tree entry");
         let path = entry.path();
         if path.is_dir() {
-            let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("");
             if !SKIP_DIRS.contains(&name) {
                 collect_files(&path, rust, files);
             }
         } else {
-            let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("");
             let wanted = if rust {
                 name.ends_with(".rs")
             } else {

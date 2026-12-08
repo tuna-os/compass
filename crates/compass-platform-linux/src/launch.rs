@@ -296,7 +296,10 @@ mod tests {
     fn a_host_program_that_looks_like_an_option_is_after_the_separator() {
         for value in compass_core::process_start::HOSTILE_VALUES {
             let command = flatpak_command_after_options(value);
-            let args: Vec<_> = command.get_args().map(|arg| arg.to_string_lossy()).collect();
+            let args: Vec<_> = command
+                .get_args()
+                .map(|arg| arg.to_string_lossy())
+                .collect();
             assert_eq!(args[0].as_ref(), "--host");
             assert_eq!(args[1].as_ref(), "--");
             assert_eq!(args[2].as_ref(), *value);
