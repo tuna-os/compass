@@ -99,8 +99,14 @@ mod tests {
         let mut app = app(dir.path());
         app.onboarding_hints = true;
 
-        assert!(shown(&app, Hint::Snippets.text()), "the first hint is painted");
-        assert!(!shown(&app, Hint::Quicklinks.text()), "only one hint at a time");
+        assert!(
+            shown(&app, Hint::Snippets.text()),
+            "the first hint is painted"
+        );
+        assert!(
+            !shown(&app, Hint::Quicklinks.text()),
+            "only one hint at a time"
+        );
 
         let messages = click(&app, "Dismiss");
         assert!(
@@ -109,8 +115,14 @@ mod tests {
         );
         app.update(Message::HintDismissed);
 
-        assert!(!shown(&app, Hint::Snippets.text()), "a dismissed hint stays gone");
-        assert!(shown(&app, Hint::Quicklinks.text()), "the next hint takes its place");
+        assert!(
+            !shown(&app, Hint::Snippets.text()),
+            "a dismissed hint stays gone"
+        );
+        assert!(
+            shown(&app, Hint::Quicklinks.text()),
+            "the next hint takes its place"
+        );
     }
 
     #[test]
@@ -126,7 +138,10 @@ mod tests {
             .unwrap();
         app.open_command(command);
 
-        assert!(!shown(&app, Hint::Quicklinks.text()), "using quicklinks ends the hint");
+        assert!(
+            !shown(&app, Hint::Quicklinks.text()),
+            "using quicklinks ends the hint"
+        );
         assert!(shown(&app, Hint::Ai.text()), "the sequence moves on");
     }
 
