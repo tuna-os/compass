@@ -422,6 +422,9 @@ fn a_wallpaper_name_that_looks_like_an_option_is_after_the_separator() {
         assert_eq!(swww.args.last().map(String::as_str), Some(*value));
         assert_eq!(swww.args[separator + 1], *value);
 
+        // Without a screen the spec starts with a comma, so it is not an
+        // option; give hyprctl an option-like spec to place after `--`.
+        hostile.screen = Some((*value).to_owned());
         let hyprpaper = hyprpaper_command(&hostile);
         let separator = hyprpaper
             .args
