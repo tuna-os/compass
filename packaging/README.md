@@ -13,6 +13,8 @@ checks it (PLAN.md §8.6, Suite 5).
 | `share/applications/org.tunaos.compass.desktop`, `share/metainfo/…`, `share/icons/hicolor/scalable/apps/…` | desktop entry, AppStream data, icon |
 | `share/compass/builtin-icons/*.svg` | the `Icon.*` set extensions draw with |
 | `lib/systemd/user/compass.service` | an opt-in user unit (`systemctl --user enable --now compass`); inert in the Flatpak, which does not export units |
+| `share/gnome-shell/search-providers/org.tunaos.compass.search-provider.ini` | tells GNOME Shell and Tuna Desktop's overview that Compass can answer searches (commands, extensions and quicklinks by name; never clipboard history, window titles or AI). `DefaultDisabled=true`: switch it on through `org.gnome.desktop.search-providers enabled` |
+| `share/dbus-1/services/org.tunaos.compass.SearchProvider.service` | lets the bus start `compass start --hidden` for a shell that searches while Compass is not running; the Flatpak exports it with no new permission |
 | `share/compass/extension-runtime.js` | the extension runtime bundle (`scripts/build-extension-runtime.sh`) |
 | `share/compass/compass.schema.json` | the `compass.json` JSON Schema |
 | `share/compass/scripts/<name>/` | the first-party Rhai scripts (`extensions/rhai-examples/`), granted what they declare |

@@ -21,6 +21,8 @@
 //! tree reads a bare key file: `freedesktop-desktop-entry` insists on a
 //! `Desktop Entry` group.
 
+pub mod serve;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;

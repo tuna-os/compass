@@ -991,6 +991,7 @@ dependencies = [
  "compass-power",
  "compass-sandbox",
  "compass-script",
+ "compass-search-provider",
  "compass-shell",
  "compass-sqlcipher-sys",
  "compass-testkit",

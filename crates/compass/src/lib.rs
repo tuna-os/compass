@@ -58,6 +58,7 @@ pub mod rhai_scripts;
 pub mod scripts;
 pub mod serve;
 pub mod session;
+pub mod shell_search;
 pub mod shortcuts;
 pub mod snippet_expansion;
 pub mod snippets;
