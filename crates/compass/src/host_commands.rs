@@ -31,7 +31,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use compass_core::process_start::arg_after_options;
 use compass_core::raycast_overrides::Manifest;
 use compass_worker_host::host_command_service::{self as service, Outcome, Request};
 use compass_worker_host::session::SessionEvents;
