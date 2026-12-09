@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use zbus::proxy::CacheProperties;
 
-use crate::proxy::{ClipboardHistoryChangedStream, ClipboardHistoryProxy};
+use crate::proxy::ClipboardHistoryProxy;
 use zbus::Connection;
 use zbus::zvariant::OwnedValue;
 
@@ -322,7 +322,7 @@ impl TunaHistory {
 }
 
 /// Stream of `Changed` generations.
-pub struct ChangedStream(ClipboardHistoryChangedStream);
+pub struct ChangedStream(crate::proxy::ChangedStream);
 
 impl ChangedStream {
     /// Next generation, or `None` when the connection closes.
