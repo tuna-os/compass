@@ -517,6 +517,10 @@ pub struct LauncherApp {
     /// relative to GNOME's 11 pt default, so an unset size keeps today's sizes.
     accent: crate::accent::AccentColor,
     font_scale: f32,
+    /// The interface font size and text scaling factor `font_scale` is made
+    /// from, kept so a live change to one recomputes it with the other.
+    font_points: Option<f32>,
+    text_scale: Option<f32>,
     /// Whether a rule separates the field from the results. See
     /// [`crate::preset::Preset::field_rule`].
     field_rule: bool,
@@ -829,6 +833,8 @@ impl LauncherApp {
             geometry: design::GEOMETRY,
             accent: crate::accent::AccentColor::default(),
             font_scale: 1.0,
+            font_points: None,
+            text_scale: None,
             field_rule: false,
             tint: false,
             subtitles: true,
@@ -981,6 +987,7 @@ impl LauncherApp {
             | Message::BackdropPressed => self.lifecycle_message(message),
             Message::AppearanceChanged(_)
             | Message::TypographyChanged(_)
+            | Message::InterfaceChanged(_)
             | Message::ThemePreview(_)
             | Message::ThemeCommit
             | Message::ThemeCancel => self.appearance_message(message),

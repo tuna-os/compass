@@ -107,7 +107,7 @@ pub use background::{BackgroundOutcome, BackgroundPortal};
 pub use error::{PortalError, Result};
 pub use file_chooser::{FileChooserOutcome, FileChooserPortal, FileChooserRequest};
 pub use open_uri::{OpenOutcome, OpenUriPortal};
-pub use settings::{ColorScheme, SettingsPortal};
+pub use settings::{ColorScheme, DesktopAccent, SettingsPortal};
 pub use shortcuts::{
     BoundShortcut, GlobalShortcutsSession, Modifiers, ShortcutBinder, ShortcutDescriptor,
     ShortcutEvent, ShortcutEvents, ShortcutsOutcome, Trigger, TriggerParseError,
