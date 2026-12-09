@@ -18,9 +18,13 @@ fn the_ini_names_what_the_engine_serves_and_is_default_disabled() {
     assert_eq!(info.bus_name, BUS_NAME);
     assert_eq!(info.object_path, OBJECT_PATH);
     assert_eq!(info.version, compass_search_provider::SUPPORTED_VERSION);
-    assert_eq!(info.desktop_id.as_deref(), Some("org.tunaos.compass.desktop"));
+    assert_eq!(
+        info.desktop_id.as_deref(),
+        Some("org.tunaos.compass.desktop")
+    );
     assert!(
-        ini.lines().any(|line| line.trim() == "DefaultDisabled=true"),
+        ini.lines()
+            .any(|line| line.trim() == "DefaultDisabled=true"),
         "the provider must ship switched off"
     );
 }

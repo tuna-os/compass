@@ -111,7 +111,8 @@ async fn it_serves_results_and_runs_only_what_it_served() {
 
 #[tokio::test]
 async fn a_slow_backend_is_answered_empty_before_the_shells_deadline() {
-    let Some(bus) = bus::start_or_skip("a_slow_backend_is_answered_empty_before_the_shells_deadline")
+    let Some(bus) =
+        bus::start_or_skip("a_slow_backend_is_answered_empty_before_the_shells_deadline")
     else {
         return;
     };

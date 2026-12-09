@@ -132,7 +132,10 @@ impl<B: Backend> Provider<B> {
                 let mut meta = HashMap::new();
                 meta.insert("id".to_owned(), Value::from(item.id.clone()));
                 meta.insert("name".to_owned(), Value::from(item.name.clone()));
-                meta.insert("gicon".to_owned(), Value::from(format!(". GThemedIcon {}", self.icon)));
+                meta.insert(
+                    "gicon".to_owned(),
+                    Value::from(format!(". GThemedIcon {}", self.icon)),
+                );
                 if let Some(description) = &item.description {
                     meta.insert("description".to_owned(), Value::from(description.clone()));
                 }

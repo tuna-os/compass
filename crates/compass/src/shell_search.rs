@@ -78,7 +78,10 @@ impl Backend for EngineBackend {
         // The window cannot be given a query to show yet, so it opens empty.
         let response = crate::serve::handle(&self.state, Request::Show).await;
         if let compass_ipc::Response::Error(error) = response {
-            tracing::warn!(?error, "the overview asked for the launcher and it would not open");
+            tracing::warn!(
+                ?error,
+                "the overview asked for the launcher and it would not open"
+            );
         }
     }
 }
