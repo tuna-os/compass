@@ -37,8 +37,8 @@ LINUXDEPLOY_SHA256=c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270
 APPIMAGETOOL_VERSION=1.9.1
 APPIMAGETOOL_SHA256=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
 # The Flatpak ships node22 from the SDK extension; this is the same line.
-NODE_VERSION=v22.23.5
-NODE_SHA256=cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8
+NODE_VERSION=v22.24.0
+NODE_SHA256=d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2
 
 bin_dir="${BIN_DIR:-$repo_root/target/release}"
 tools="${TOOLS_DIR:-$repo_root/.build/appimage-tools}"
