@@ -95,6 +95,19 @@ if ! grep -q "^ExecStart=$prefix/bin/compass " "$root/lib/systemd/user/compass.s
   exit 1
 fi
 
+# The overview search provider: the .ini tells GNOME Shell (and Tuna Desktop's
+# overview) that Compass can answer, ships DefaultDisabled=true so nothing is
+# shown until the user or the distribution enables it, and the service file
+# lets the bus start Compass for a shell that asks while it is not running.
+# Flatpak exports both under the app id with no new permission.
+install -Dm644 "$repo_root/packaging/gnome-shell/$app_id.search-provider.ini" \
+  "$share/gnome-shell/search-providers/$app_id.search-provider.ini"
+install -d "$share/dbus-1/services"
+sed "s|^Exec=compass |Exec=$prefix/bin/compass |" \
+  "$repo_root/packaging/dbus/$app_id.SearchProvider.service" \
+  >"$share/dbus-1/services/$app_id.SearchProvider.service"
+chmod 644 "$share/dbus-1/services/$app_id.SearchProvider.service"
+
 # The Icon.* set extensions draw with, found through $XDG_DATA_DIRS as
 # compass/builtin-icons (compass_core::builtin_icon).
 install -Dm644 -t "$share/compass/builtin-icons" "$repo_root"/extra/builtin-icons/*.svg
