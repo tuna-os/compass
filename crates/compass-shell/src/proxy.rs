@@ -82,3 +82,24 @@ pub trait Clipboard {
         source_app: String,
     ) -> zbus::Result<()>;
 }
+
+/// Proxy for `org.tuna.Shell.ClipboardHistory1`.
+#[zbus::proxy(
+    interface = "org.tuna.Shell.ClipboardHistory1",
+    default_service = "org.tuna.Shell.ClipboardHistory",
+    default_path = "/org/tuna/Shell/ClipboardHistory"
+)]
+pub trait ClipboardHistory {
+    #[zbus(property(emits_changed_signal = "false"))]
+    fn version(&self) -> zbus::Result<u32>;
+    #[zbus(property(emits_changed_signal = "false"))]
+    fn enabled(&self) -> zbus::Result<bool>;
+    fn list(&self, offset: u32, limit: u32) -> zbus::Result<Vec<crate::history::WireItem>>;
+    fn get(&self, id: u64, mime: &str) -> zbus::Result<Vec<u8>>;
+    fn select(&self, id: u64) -> zbus::Result<()>;
+    fn paste(&self, id: u64, shift_app_ids: &[&str]) -> zbus::Result<()>;
+    fn delete(&self, id: u64) -> zbus::Result<()>;
+    fn clear(&self) -> zbus::Result<()>;
+    #[zbus(signal)]
+    fn changed(&self, generation: u64) -> zbus::Result<()>;
+}
