@@ -552,4 +552,73 @@ mod tests {
         assert_eq!(built.identity, "mpv Media Player");
         assert_eq!(built.app_id, "mpv");
     }
+
+    /// A `Metadata` property as `GetAll` delivers it: a variant holding an
+    /// `a{sv}` dict whose values are themselves variants.
+    fn metadata(entries: Vec<(&str, Value<'static>)>) -> OwnedValue {
+        let dict: HashMap<String, Value<'static>> = entries
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), Value::Value(Box::new(value))))
+            .collect();
+        OwnedValue::try_from(Value::Value(Box::new(Value::Dict(dict.into()))))
+            .expect("a metadata dict")
+    }
+
+    fn flag(on: bool) -> OwnedValue {
+        OwnedValue::try_from(Value::Value(Box::new(Value::Bool(on)))).expect("a bool value")
+    }
+
+    #[test]
+    fn a_player_is_read_out_of_its_property_map() {
+        let mut player = HashMap::new();
+        player.insert("PlaybackStatus".to_owned(), value("Playing"));
+        player.insert("CanGoNext".to_owned(), flag(true));
+        player.insert("CanGoPrevious".to_owned(), flag(false));
+        player.insert(
+            "Metadata".to_owned(),
+            metadata(vec![
+                ("xesam:title", Value::from("Song")),
+                (
+                    "xesam:artist",
+                    Value::from(vec!["A".to_owned(), "B".to_owned()]),
+                ),
+            ]),
+        );
+
+        let built = player_from_properties("org.mpris.MediaPlayer2.mpv", &player, None);
+
+        assert_eq!(built.id, "org.mpris.MediaPlayer2.mpv");
+        assert_eq!(built.status, PlaybackStatus::Playing);
+        assert_eq!(built.title, "Song");
+        assert_eq!(built.artist, "A, B");
+        assert!(built.can_go_next);
+        assert!(!built.can_go_previous);
+    }
+
+    #[test]
+    fn a_player_with_no_properties_is_stopped_and_cannot_skip() {
+        let built = player_from_properties("org.mpris.MediaPlayer2.mpv", &HashMap::new(), None);
+
+        assert_eq!(built.status, PlaybackStatus::Stopped);
+        assert_eq!(built.title, "");
+        assert_eq!(built.artist, "");
+        assert!(!built.can_go_next);
+        assert!(!built.can_go_previous);
+    }
+
+    #[test]
+    fn a_metadata_property_that_is_not_a_dict_reads_as_no_track() {
+        let mut player = HashMap::new();
+        player.insert("Metadata".to_owned(), value("not a dict"));
+        player.insert("CanGoNext".to_owned(), value("true"));
+
+        let built = player_from_properties("org.mpris.MediaPlayer2.mpv", &player, None);
+
+        assert_eq!(built.title, "");
+        assert_eq!(built.artist, "");
+        assert!(
+            !built.can_go_next,
+            "only a boolean true allows skipping; the string \"true\" does not"
+        );
+    }
 }
