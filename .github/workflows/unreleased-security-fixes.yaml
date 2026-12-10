@@ -1,0 +1,68 @@
+# Fails when a security fix has been on main for more than 7 days and no
+# release carries it.
+#
+# auto-release.yaml cuts a release every day, but only when main's Rust CI
+# passed on the commit it would release, and only when it runs at all. While
+# main is red, or while no workflow starts, a merged security fix waits and
+# nothing says so: the AppImage, the Flatpak and the Homebrew formula all come
+# from a release. This check is the reminder. It reads commit titles and tags,
+# and it does not release anything.
+#
+# The script and its tests live in tuna-os/gtk-office-suite (tools/release),
+# where the check was accepted for every publishing repository
+# (tuna-os/gtk-office-suite#2808). It is fetched at a pinned commit; move the
+# pin by hand when the script changes there.
+name: unreleased-fixes
+
+on:
+  schedule:
+    # After the day's Auto release (04:00 UTC, up to 90 minutes).
+    - cron: "47 6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  unreleased-fixes:
+    name: security fixes waiting for a release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          # The check reads the history and the tags; it refuses a shallow
+          # clone.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch the release check
+        uses: actions/checkout@v4.4.0
+        with:
+          repository: tuna-os/gtk-office-suite
+          ref: b0bff11b87e0166f70fcdc1d56ae620f90258675
+          path: .release-check
+          sparse-checkout: tools/release
+          persist-credentials: false
+
+      - name: Fail when a merged security fix has waited over 7 days for a release
+        # A fix counts when its title starts with `fix(security)` or
+        # `fix(sandbox)`, or starts with `fix` or `deps` and names an advisory
+        # (RUSTSEC-, GHSA-, CVE-). An ignore added to deny.toml changes no
+        # shipped code and does not count.
+        #
+        # Only commits that change what a release ships count, because
+        # nothing else makes Auto release cut one. The paths are those of
+        # SHIPPED_PREFIXES and SHIPPED_FILES in scripts/ci/release-due.py,
+        # without the Homebrew formula; keep the two in step.
+        run: |
+          python3 .release-check/tools/release/check_unreleased_security_fixes.py \
+            --subject '^(fix\((security|sandbox)\)|(fix|deps)(\([a-z0-9-]+\))?: .*(RUSTSEC|GHSA|CVE)-[0-9a-z])' \
+            --path crates --path src/typescript --path extensions --path figura \
+            --path packaging --path extra \
+            --path Cargo.toml --path Cargo.lock --path rust-toolchain.toml \
+            --path ':(exclude)packaging/homebrew'
