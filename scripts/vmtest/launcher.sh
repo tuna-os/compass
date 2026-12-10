@@ -638,6 +638,12 @@ await_still launcher-00a-bare-desktop.png "the bare desktop" \
   -- --max-percent 0.1 --ignore-box 0 0 1279 139 --ignore-box 0 700 1279 799
 
 echo
+echo "=== 0a3. unlock the login keyring, so the engine does not prompt (#414) ==="
+# Fedora 45 Bluefin ships oo7-daemon; on an autologin session its login keyring
+# is locked and the engine's first keyring read puts a modal over the screen.
+guest "$checks" keyring-unlock
+
+echo
 echo "=== 0b. start the engine, so the launcher has something to attach to ==="
 # ADR-0015 made the window resident and driven: `compass ui` connects to
 # `compass serve` and waits to be told to show. Order matters -- a launcher
