@@ -21,6 +21,11 @@ reads GSettings schemas the Flatpak's runtime ships and the runner does not.
 `--environment flatpak` judges against `entry["flatpak"]` where there is
 one, and against the entry itself where there is not.
 
+An entry that renders only when an external service answers sensibly may carry
+`"network_dependent": "<text>"`. If it fails and its detail contains that
+text (the service returned an HTML error page where JSON was expected), that
+is reported as a warning, not a regression. Any other failure still is one.
+
 The summary goes to stdout and, in GitHub Actions, to the job summary.
 """
 
@@ -73,14 +78,18 @@ def main():
         k: want.get(args.environment, want)
         for k, want in json.loads(args.expected.read_text()).items()
     }
-    regressions, moved, improved, missing = [], [], [], []
+    regressions, moved, improved, missing, flaky = [], [], [], [], []
     for k, want in expected.items():
         got = outcomes.get(k)
         if got is None:
             missing.append(k)
             continue
         want_pass = want["verdict"] in ("rendered", "ran")
-        if want_pass and not got["pass"]:
+        tolerated = want.get("network_dependent")
+        if (want_pass and not got["pass"] and tolerated
+                and tolerated in (got.get("detail") or "")):
+            flaky.append((k, want["verdict"], got["verdict"], first_line(got.get("detail"))))
+        elif want_pass and not got["pass"]:
             regressions.append((k, want["verdict"], got["verdict"], first_line(got.get("detail"))))
         elif not want_pass and got["pass"]:
             improved.append((k, want["verdict"], got["verdict"]))
@@ -102,6 +111,7 @@ def main():
         lines.append(f"| {mark} | `{k}` | {o['verdict']} | {first_line(o.get('detail'))} |")
     for title, rows in (
         ("Regressions (expected to pass)", regressions),
+        ("Network-dependent, upstream answered badly (not a regression)", flaky),
         ("Failing differently from the ledger", moved),
         ("Now passing: tighten the ledger", improved),
     ):
@@ -122,6 +132,8 @@ def main():
         print(f"::error::Suite 1 regression: {row[0]} was {row[1]}, is {row[2]}: {row[3]}")
     for row in moved:
         print(f"::warning::Suite 1 ledger out of date: {row[0]} was {row[1]}, is {row[2]}: {row[3]}")
+    for row in flaky:
+        print(f"::warning::Suite 1 network-dependent: {row[0]} was {row[1]}, is {row[2]}: {row[3]}")
     for k in missing:
         print(f"::warning::Suite 1: {k} is in the ledger and was not run")
     return 1 if failed else 0
