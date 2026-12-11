@@ -1,5 +1,6 @@
 //! The flags the launcher starts with, and copying them onto its state.
 
+use super::hints::Hint;
 use super::icons::IconLookup;
 use super::{
     AppLauncher, Appearance, Arc, ClockSettings, EngineLink, GEOMETRY, LauncherApp, NullLauncher,
@@ -26,6 +27,11 @@ pub struct AppFlags {
     /// is on Linux. `compass` supplies `compass-platform-linux`'s launcher;
     /// tests supply their own. See ADR-0013.
     pub launcher: Arc<dyn AppLauncher>,
+    /// How to install an app suggested by the AI assistant. Injected for the
+    /// same reason as [`Self::launcher`]; tests use the null installer.
+    pub installer: Arc<dyn compass_platform::AppInstaller>,
+    /// Whether the person opted in to the AI assistant.
+    pub ai_enabled: bool,
     /// Shared ranking/history service when attached to an engine.
     pub backend: Option<Arc<dyn crate::backend::ApplicationBackend>>,
     /// Clipboard history, which only an attached engine has.
@@ -153,6 +159,9 @@ pub struct AppFlags {
     /// on it, even when started hidden, as the C++ shows its onboarding
     /// window at server start. `None` when it is not due.
     pub onboarding: Option<std::path::PathBuf>,
+    /// Whether the root shows the first-run hints. The binary leaves this off
+    /// when onboarding is disabled, so the harnesses still see a bare launcher.
+    pub onboarding_hints: bool,
     /// The desktop's interface font family, as `org.gnome.desktop.interface font-name`.
     ///
     /// `None` is the historic hard-coded `Cantarell` path; `Some` means the
@@ -229,6 +238,8 @@ impl Default for AppFlags {
             // invisible at the call site, which is the arrangement ADR-0013
             // exists to end. `compass` sets this explicitly.
             launcher: Arc::new(NullLauncher),
+            installer: Arc::new(compass_platform::NullInstaller),
+            ai_enabled: false,
             backend: None,
             clipboard: None,
             windows: None,
@@ -241,6 +252,7 @@ impl Default for AppFlags {
             exit_on_engine_disconnect: false,
             start_hidden: false,
             onboarding: None,
+            onboarding_hints: false,
             // Light, until a desktop says otherwise. This is Adwaita's
             // documented no-preference fallback; `compass` replaces it with
             // the portal's native choice before the first frame when possible.
@@ -265,6 +277,9 @@ impl LauncherApp {
     pub(super) fn apply(&mut self, flags: AppFlags) {
         let app = self;
         app.launcher = flags.launcher;
+        app.installer = flags.installer;
+        app.ai_enabled = flags.ai_enabled;
+        app.onboarding_hints = flags.onboarding_hints;
         app.backend = flags.backend;
         app.clipboard = flags.clipboard;
         app.windows = flags.windows;
@@ -324,6 +339,9 @@ impl LauncherApp {
         app.view.theme_choice = flags.theme;
         app.view.theme_dirs = flags.theme_dirs;
         app.view.view_memory = crate::view_memory::ViewMemory::load(flags.view_state_path);
+        if app.ai_enabled {
+            app.finish_hint(Hint::Ai);
+        }
         app.view.appearance = flags.appearance;
         app.view.appearance_link = flags.appearance_link;
         app.view.font_family = flags.font_family;

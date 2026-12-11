@@ -16,6 +16,7 @@ pub mod accent;
 pub mod accessibility;
 pub mod action_panel;
 pub mod adwaita;
+pub mod ai_page;
 pub mod app;
 pub mod appearance;
 pub mod apps_page;

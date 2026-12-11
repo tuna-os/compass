@@ -19,7 +19,7 @@
 //!   and `icons`;
 //! - the root search: `search` (ranking, selection, launching), `root` (its
 //!   favourites, aliases and history), `panel` (the action panel) and
-//!   `commands` (opening a builtin command);
+//!   `commands` (opening a builtin command) and `hints` (first-run tips);
 //! - one module per view a command opens: `clipboard`, `files`, `windows`,
 //!   `emoji`, `extension`, `preferences`, `settings_view` and the rest;
 //! - `state_line`, the log line every message leaves, and `flags`, what the
@@ -40,7 +40,7 @@ use iced::{
 };
 
 use compass_core::{AppIndex, AppItem};
-use compass_platform::{AppLauncher, NullLauncher};
+use compass_platform::{AppInstaller, AppLauncher, NullInstaller, NullLauncher};
 
 use crate::action_panel::{self, Action, PanelSection, Row, RowKind, Step};
 use crate::design::{self, Appearance, GEOMETRY, TINT_ALPHA};
@@ -49,6 +49,7 @@ use crate::resident::{EngineLink, UiCommand, UiOutcome};
 use crate::scroll::scrollable;
 
 mod a11y;
+mod ai;
 mod apps;
 mod calculator;
 mod clipboard;
@@ -64,6 +65,7 @@ mod flags;
 mod fonts;
 mod global_shortcuts;
 mod grants;
+mod hints;
 mod hud;
 mod icons;
 mod keyboard;
@@ -310,6 +312,8 @@ enum Page {
     Apps(crate::apps_page::AppsPage),
     /// Calculator History.
     Calculator(crate::calculator_page::CalculatorPage),
+    /// The AI assistant, when the person opted in.
+    Ai(crate::ai_page::AiPage),
     /// An extension command's view.
     Extension(Box<crate::extension_page::ExtensionPage>),
     /// The form an extension command's preferences are set in.
@@ -381,6 +385,12 @@ pub struct LauncherApp {
     error_for_summon: Option<String>,
     /// How to launch. See [`AppFlags::launcher`].
     launcher: Arc<dyn AppLauncher>,
+    /// How to install an app an AI result suggests. See [`AppFlags::installer`].
+    installer: Arc<dyn AppInstaller>,
+    /// The file last picked in Search Files, offered as AI context.
+    last_file: Option<(String, String)>,
+    /// Whether the person opted in to the AI assistant.
+    ai_enabled: bool,
     backend: Option<Arc<dyn crate::backend::ApplicationBackend>>,
     search_generation: u64,
     search_task: Option<iced::task::Handle>,
@@ -437,6 +447,8 @@ pub struct LauncherApp {
     /// The first-run flow, when it is due but the launcher started hidden:
     /// it opens with the first summon rather than at login.
     pending_onboarding: Option<std::path::PathBuf>,
+    /// Whether the root shows the first-run hints. See [`AppFlags::onboarding_hints`].
+    onboarding_hints: bool,
     /// Where `compass.json` arrives after a change. See [`AppFlags::config_link`].
     config_link: Option<crate::config_link::ConfigLink>,
     /// Whether the selection wraps at the ends. See
@@ -769,6 +781,9 @@ impl LauncherApp {
             error: None,
             error_for_summon: None,
             launcher: Arc::new(NullLauncher),
+            installer: Arc::new(NullInstaller),
+            last_file: None,
+            ai_enabled: false,
             backend: None,
             search_generation: 0,
             search_task: None,
@@ -795,6 +810,7 @@ impl LauncherApp {
             remote_icons: false,
             favicon_service: compass_core::favicon::Service::default(),
             pending_onboarding: None,
+            onboarding_hints: false,
             config_link: None,
             keybinding: compass_core::keybinding::Scheme::default(),
             wrap_navigation: compass_core::config::DEFAULT_WRAP_NAVIGATION,
@@ -996,6 +1012,7 @@ impl LauncherApp {
             | Message::ThemeCommit
             | Message::ThemeCancel => self.appearance_message(message),
             Message::ConfigReloaded(config) => self.apply_reloaded_config(&config),
+            Message::Ai(_) => self.ai_message(message),
             Message::QueryChanged(_)
             | Message::ClockTick
             | Message::SearchCompleted { .. }
@@ -1008,6 +1025,10 @@ impl LauncherApp {
             | Message::CatalogGeneration(_) => self.search_message(message),
             Message::RootItemEdited(result) => self.root_item_edited(result),
             Message::Dismiss => self.conceal(),
+            Message::HintDismissed => {
+                self.dismiss_hint();
+                Task::none()
+            }
             Message::ShortcutActivated(_) => Task::none(),
             Message::FocusChanged(_) => Task::none(),
             Message::WindowClosed => self.conceal(),

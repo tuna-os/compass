@@ -14,10 +14,12 @@
 
 pub mod compositor;
 pub mod dir_watcher;
+mod install;
 pub mod keyboard;
 mod launch;
 mod login_start;
 pub mod tuna;
 
+pub use install::LinuxInstaller;
 pub use launch::{LinuxLauncher, host_command, run_command};
 pub use login_start::{DIALOG_TIMEOUT as LOGIN_START_DIALOG_TIMEOUT, LinuxLoginStart};

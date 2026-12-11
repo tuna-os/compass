@@ -225,3 +225,10 @@ ADR-0022 §1 chose the route; these are the crates under it. All are MIT OR Apac
 | Serving it on AT-SPI | `accesskit_unix` 0.24, with `accesskit_atspi_common` and `atspi` 0.29 under it; hand-written AT-SPI over zbus | **`accesskit_unix` used** (`compass-a11y-linux`), with its `tokio` feature rather than the default `async-io`: the workspace's zbus 5.19 has `tokio`, which then drives zbus's executor in every crate sharing it, and the adapter's `async-io` thread would have no tokio runtime for it. It shares the workspace's zbus and zvariant; new in the tree are `accesskit_consumer`, `atspi`'s three crates, `zbus_xml`, `zbus-lockstep`, `phf` 0.14 and `tokio-stream`. The protocol is not hand-written (AGENTS.md). |
 | A text field's characters, as a screen reader moves through them | `unicode-segmentation` 1 (already in the tree under Iced's text stack) | **Used**: AccessKit wants each character's length, and a character is a grapheme cluster, not a byte or a `char`. |
 | Reading the tree back in a test, as Orca would | `atspi` 0.29's client proxies (dev only, already under `accesskit_unix`); `pyatspi` | **`atspi` used** (`compass-a11y-linux/tests/private_bus.rs`) under `dbus-run-session`, with the system's `at-spi-bus-launcher` and `at-spi2-registryd`. `pyatspi` would make a Rust test depend on Python bindings. |
+
+
+## Agent Client Protocol (2026-12-04)
+
+| Job | Candidate | Decision |
+| --- | --- | --- |
+| Driving a local agent CLI from the launcher | `agent-client-protocol` 5.6.1 with its `process` feature and schema crate | **Used** in `compass-ai::acp`. It owns spawning, JSON-RPC framing and the v1 request types; `opencode acp` is the first provider. Its `rust-version` is 1.88, under the workspace's 1.89. No hand-rolled framing. One connection per turn avoids a long-lived child and still resumes via `session/load`; the cost is one spawn per prompt. |
