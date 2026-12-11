@@ -61,7 +61,7 @@ impl ThreadStore {
     fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, StoreError> {
         use std::io::Read as _;
 
-        let mut file = match std::fs::File::options().read(true).open(path) {
+        let file = match std::fs::File::options().read(true).open(path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),

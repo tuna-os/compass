@@ -374,10 +374,10 @@ fn parse_answer(answer: &str, thread: &Thread) -> Result<Suggestion, String> {
     let json = &answer[start..=end];
     let value: serde_json::Value = serde_json::from_str(json)
         .map_err(|error| format!("Could not read the answer: {error}"))?;
-    if let Some(kind) = value.get("kind").and_then(serde_json::Value::as_str) {
-        if !SUPPORTED_KINDS.contains(&kind) {
-            return Err("The agent suggested an action Compass does not support.".to_owned());
-        }
+    if let Some(kind) = value.get("kind").and_then(serde_json::Value::as_str)
+        && !SUPPORTED_KINDS.contains(&kind)
+    {
+        return Err("The agent suggested an action Compass does not support.".to_owned());
     }
     let reply: AgentReply = serde_json::from_value(value)
         .map_err(|error| format!("Could not read the answer: {error}"))?;
