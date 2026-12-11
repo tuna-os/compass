@@ -414,6 +414,9 @@ pub struct LauncherApp {
     rhai_icons: std::collections::HashMap<String, crate::extension_page::RowIcon>,
     /// Each script command's icon, as the engine resolved it, by script id.
     script_icons: std::collections::HashMap<String, compass_core::image_url::ImageUrl>,
+    /// Tray items' own icon files, read through the bounded reader by item
+    /// key; `None` when the file is not an ordinary file or is too large.
+    tray_icons: std::collections::HashMap<String, (String, Option<crate::icons::IconArt>)>,
     /// Root rows' `ImageURL`s resolved to what is drawn, by URL, warmed
     /// from `update`; `None` is a miss (or a remote image not yet here).
     url_glyphs: std::collections::HashMap<String, Option<crate::icons::Glyph>>,
@@ -783,6 +786,7 @@ impl LauncherApp {
             provider_scope: None,
             rhai_icons: std::collections::HashMap::new(),
             script_icons: std::collections::HashMap::new(),
+            tray_icons: std::collections::HashMap::new(),
             url_glyphs: std::collections::HashMap::new(),
             remote_files: std::collections::HashMap::new(),
             remote_requested: std::collections::BTreeSet::new(),

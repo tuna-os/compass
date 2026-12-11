@@ -98,6 +98,8 @@ iced = { version = "0.14", features = ["tokio"] }
 iced_winit = "0.14"
 compass-testkit.workspace = true
 tempfile = "3"
+# The tray theme-path test makes a named pipe to assert that it is not a candidate.
+rustix = { version = "1.1", default-features = false, features = ["std", "fs"] }
 tiny_http.workspace = true
 zip.workspace = true
 # The headless-Sway harness shared with compass-wayland (tests/wlroots_engine.rs).

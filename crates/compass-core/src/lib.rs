@@ -67,6 +67,7 @@ pub mod favicon;
 pub mod fetch_queue;
 pub mod file_category;
 pub mod file_chooser;
+pub mod file_read;
 pub mod file_search;
 pub mod file_walk;
 pub mod font_browser;

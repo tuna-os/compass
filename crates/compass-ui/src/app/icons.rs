@@ -81,6 +81,20 @@ impl LauncherApp {
                     .height(Length::Fixed(f32::from(geometry.icon_size)))
                     .into()
             }
+            Some(crate::icons::IconArt::RasterBytes(_, handle)) => container(
+                image(handle.clone())
+                    .width(Length::Fill)
+                    .height(Length::Fill),
+            )
+            .width(Length::Fixed(f32::from(geometry.icon_size)))
+            .height(Length::Fixed(f32::from(geometry.icon_size)))
+            .into(),
+            Some(crate::icons::IconArt::VectorBytes(_, handle)) => {
+                container(svg(handle.clone()).width(Length::Fill).height(Length::Fill))
+                    .width(Length::Fixed(f32::from(geometry.icon_size)))
+                    .height(Length::Fixed(f32::from(geometry.icon_size)))
+                    .into()
+            }
             None => self.initial_badge(item.name(), selected),
         }
     }
@@ -178,6 +192,25 @@ impl LauncherApp {
             } => {
                 let color = tint.or(monochrome.then_some(text_color));
                 svg(path)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .style(move |_: &Theme, _| iced::widget::svg::Style { color })
+                    .into()
+            }
+            RowIcon::Art {
+                art: crate::icons::IconArt::RasterBytes(_, handle),
+                ..
+            } => image(handle.clone())
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into(),
+            RowIcon::Art {
+                art: crate::icons::IconArt::VectorBytes(_, handle),
+                monochrome,
+                tint,
+            } => {
+                let color = tint.or(monochrome.then_some(text_color));
+                svg(handle.clone())
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .style(move |_: &Theme, _| iced::widget::svg::Style { color })
@@ -298,6 +331,14 @@ impl LauncherApp {
                         .height(Length::Fill)
                         .into(),
                     crate::icons::IconArt::Vector(path) => svg(path.clone())
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .into(),
+                    crate::icons::IconArt::RasterBytes(_, handle) => image(handle.clone())
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .into(),
+                    crate::icons::IconArt::VectorBytes(_, handle) => svg(handle.clone())
                         .width(Length::Fill)
                         .height(Length::Fill)
                         .into(),
