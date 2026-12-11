@@ -30,6 +30,9 @@ heaptrack*
 
 .claude/*
 !.claude/CLAUDE.md
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/compass-testing/
 
 # you can symlink AGENTS.md yourself
 /CLAUDE.md
