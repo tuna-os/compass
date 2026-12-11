@@ -25,7 +25,7 @@ jobs:
   build:
     # flatpak.yaml checks out this ref in both of its jobs, so scheduled and
     # manually dispatched runs build testing rather than the default branch.
-    uses: $/.github/workflows/flatpak.yaml
+    uses: ./.github/workflows/flatpak.yaml  # zizmor: ignore[self-repository] same-repo reusable workflow, per Hive review
     with:
       archs: '["x86_64", "aarch64"]'
       ref: testing

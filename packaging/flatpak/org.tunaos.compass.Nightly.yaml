@@ -51,10 +51,10 @@ finish-args:
   - --device=dri
 
   # --- Our own bus names ---------------------------------------------------
-  # org.tunaos.compass and the names under it (org.tunaos.compass.WindowTracker, ...): single
-  # instance, CLI activation and the services the engine exports. Flatpak already lets an app
-  # own its ID and its subnames; the grant is written out so review sees it.
-  - --own-name=org.tunaos.compass.*
+  # The nightly app id and its subnames: single instance, CLI activation and the services the
+  # engine exports. Flatpak already lets an app own its ID and its subnames; the narrow grant
+  # keeps the nightly from claiming the stable org.tunaos.compass bus name.
+  - --own-name=org.tunaos.compass.Nightly.*
 
   # --- Portals -------------------------------------------------------------
   # GlobalShortcuts is the hotkey mechanism on GNOME and the one part of the original spec that
