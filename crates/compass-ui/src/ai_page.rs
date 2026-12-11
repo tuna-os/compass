@@ -254,6 +254,9 @@ impl AiPage {
             SuggestionKind::InstallAndOpen { .. } => "Install and open this app",
             SuggestionKind::SetWallpaper { .. } => "Set this wallpaper",
             SuggestionKind::CreateCalendarEntry { .. } => "Create this calendar entry",
+            SuggestionKind::OpenApp { .. } => "Open this app",
+            SuggestionKind::FindFile { .. } => "Search for this file",
+            SuggestionKind::OpenSettings { .. } => "Open Settings",
         }
     }
 
@@ -267,6 +270,12 @@ impl AiPage {
             SuggestionKind::CreateCalendarEntry { file_name, .. } => {
                 format!("Create the calendar entry {file_name}?")
             }
+            SuggestionKind::OpenApp { app_id } => format!("Open {app_id}?"),
+            SuggestionKind::FindFile { query } => format!("Open the file search for {query}?"),
+            SuggestionKind::OpenSettings { page } => match page {
+                Some(page) => format!("Open Settings at {page}?"),
+                None => "Open Settings?".to_owned(),
+            },
         }
     }
 }

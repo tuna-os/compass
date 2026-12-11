@@ -30,6 +30,21 @@ pub enum SuggestionKind {
         /// RFC 5545 content.
         ics: String,
     },
+    /// Launch an app that is already installed; never install it.
+    OpenApp {
+        /// App id from `AppIndex`.
+        app_id: String,
+    },
+    /// Open Search Files with the agent's query already typed.
+    FindFile {
+        /// Query to pre-fill.
+        query: String,
+    },
+    /// Open Settings, optionally on a named settings page.
+    OpenSettings {
+        /// Page id understood by the settings view.
+        page: Option<String>,
+    },
 }
 
 /// One result card shown after an agent answer.
@@ -270,7 +285,7 @@ async fn run_prompt(
 }
 
 fn instructions() -> &'static str {
-    "You help with desktop tasks in the Compass launcher. Reply with one JSON object and no other text. Reader suggestions must pick an id from the available reader apps. Shapes: reader: {\"kind\":\"reader\",\"title\":\"Readers for FILE\",\"detail\":\"why\",\"app_id\":\"...\"}; wallpaper: {\"kind\":\"wallpaper\",\"title\":\"Set wallpaper\",\"detail\":\"why\"}; calendar: {\"kind\":\"calendar\",\"title\":\"Trip plan\",\"detail\":\"summary\",\"summary\":\"title\",\"when\":\"2026-12-05T09:00:00\",\"events\":[{\"title\":\"stop\",\"start\":\"2026-12-05T09:00:00\"}]}."
+    "You help with desktop tasks in the Compass launcher. Reply with one JSON object and no other text. Reader suggestions must pick an id from the available reader apps. Shapes: reader: {\"kind\":\"reader\",\"title\":\"Readers for FILE\",\"detail\":\"why\",\"app_id\":\"...\"}; wallpaper: {\"kind\":\"wallpaper\",\"title\":\"Set wallpaper\",\"detail\":\"why\"}; calendar: {\"kind\":\"calendar\",\"title\":\"Trip plan\",\"detail\":\"summary\",\"summary\":\"title\",\"when\":\"2026-12-05T09:00:00\",\"events\":[{\"title\":\"stop\",\"start\":\"2026-12-05T09:00:00\"}]}; open_app: {\"kind\":\"open_app\",\"title\":\"Open Mail\",\"detail\":\"why\",\"app_id\":\"org.example.Mail\"}; find_file: {\"kind\":\"find_file\",\"title\":\"Find invoices\",\"detail\":\"why\",\"query\":\"invoice\"}; open_settings: {\"kind\":\"open_settings\",\"title\":\"Open settings\",\"detail\":\"why\",\"page\":\"appearance\"}. open_app must name an installed app id; Compass never installs apps for it. The page on open_settings is optional."
 }
 
 fn build_prompt(text: &str, context: Option<&ContextChip>) -> String {
@@ -322,7 +337,32 @@ enum AgentReply {
         #[serde(default)]
         events: Vec<CalendarEvent>,
     },
+    OpenApp {
+        title: String,
+        detail: String,
+        app_id: String,
+    },
+    FindFile {
+        title: String,
+        detail: String,
+        query: String,
+    },
+    OpenSettings {
+        title: String,
+        detail: String,
+        #[serde(default)]
+        page: Option<String>,
+    },
 }
+
+const SUPPORTED_KINDS: [&str; 6] = [
+    "reader",
+    "wallpaper",
+    "calendar",
+    "open_app",
+    "find_file",
+    "open_settings",
+];
 
 fn parse_answer(answer: &str, thread: &Thread) -> Result<Suggestion, String> {
     let start = answer
@@ -332,7 +372,14 @@ fn parse_answer(answer: &str, thread: &Thread) -> Result<Suggestion, String> {
         .rfind('}')
         .ok_or("The agent did not return a suggestion.")?;
     let json = &answer[start..=end];
-    let reply: AgentReply = serde_json::from_str(json)
+    let value: serde_json::Value = serde_json::from_str(json)
+        .map_err(|error| format!("Could not read the answer: {error}"))?;
+    if let Some(kind) = value.get("kind").and_then(serde_json::Value::as_str) {
+        if !SUPPORTED_KINDS.contains(&kind) {
+            return Err("The agent suggested an action Compass does not support.".to_owned());
+        }
+    }
+    let reply: AgentReply = serde_json::from_value(value)
         .map_err(|error| format!("Could not read the answer: {error}"))?;
 
     match reply {
@@ -379,6 +426,36 @@ fn parse_answer(answer: &str, thread: &Thread) -> Result<Suggestion, String> {
                 kind: SuggestionKind::CreateCalendarEntry { file_name, ics },
             })
         }
+        AgentReply::OpenApp {
+            title,
+            detail,
+            app_id,
+        } => Ok(Suggestion {
+            title,
+            detail,
+            provenance: vec!["Suggested by AI".to_owned(), format!("Id: {}", app_id)],
+            kind: SuggestionKind::OpenApp { app_id },
+        }),
+        AgentReply::FindFile {
+            title,
+            detail,
+            query,
+        } => Ok(Suggestion {
+            title,
+            detail,
+            provenance: vec!["Suggested by AI".to_owned()],
+            kind: SuggestionKind::FindFile { query },
+        }),
+        AgentReply::OpenSettings {
+            title,
+            detail,
+            page,
+        } => Ok(Suggestion {
+            title,
+            detail,
+            provenance: vec!["Suggested by AI".to_owned()],
+            kind: SuggestionKind::OpenSettings { page },
+        }),
     }
 }
 
@@ -554,5 +631,51 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(reply, AgentReply::Wallpaper { .. }));
+    }
+
+    #[test]
+    fn the_three_general_tasks_parse_from_their_named_kinds() {
+        let thread = Thread::new("AI conversation");
+        let answer = "{\"kind\":\"open_app\",\"title\":\"Open Mail\",\"detail\":\"installed\",\"app_id\":\"org.example.Mail\"}";
+        let suggestion = parse_answer(answer, &thread).unwrap();
+        assert_eq!(
+            suggestion.kind,
+            super::SuggestionKind::OpenApp {
+                app_id: "org.example.Mail".to_owned(),
+            }
+        );
+
+        let answer = "{\"kind\":\"find_file\",\"title\":\"Find invoices\",\"detail\":\"ready\",\"query\":\"invoice 2026\"}";
+        let suggestion = parse_answer(answer, &thread).unwrap();
+        assert_eq!(
+            suggestion.kind,
+            super::SuggestionKind::FindFile {
+                query: "invoice 2026".to_owned(),
+            }
+        );
+
+        let answer = "{\"kind\":\"open_settings\",\"title\":\"Open settings\",\"detail\":\"ready\",\"page\":\"appearance\"}";
+        let suggestion = parse_answer(answer, &thread).unwrap();
+        assert_eq!(
+            suggestion.kind,
+            super::SuggestionKind::OpenSettings {
+                page: Some("appearance".to_owned()),
+            }
+        );
+
+        let answer =
+            "{\"kind\":\"open_settings\",\"title\":\"Open settings\",\"detail\":\"ready\"}";
+        let suggestion = parse_answer(answer, &thread).unwrap();
+        assert_eq!(
+            suggestion.kind,
+            super::SuggestionKind::OpenSettings { page: None }
+        );
+    }
+
+    #[test]
+    fn an_unknown_kind_is_refused() {
+        let thread = Thread::new("AI conversation");
+        let answer = "{\"kind\":\"delete_everything\",\"title\":\"No\",\"detail\":\"no\"}";
+        assert!(parse_answer(answer, &thread).is_err());
     }
 }

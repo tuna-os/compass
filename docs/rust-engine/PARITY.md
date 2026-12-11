@@ -4149,3 +4149,9 @@ socket (`on_sway_with_a_hyprland_socket_windows_learn_their_pid_and_workspace`).
    custom command, keeps a browsable thread list with deletion, and asks for consent before the
    first turn. The notice states that the agent's own tool permissions still apply: Compass denies
    ACP permission requests but cannot rewrite the agent's configuration.
+   AI suggestions also cover opening an already-installed app by its `AppIndex` id, opening Search
+   Files with the agent's query pre-filled, and opening Settings, optionally at a named page through
+   the existing settings router. Each kind has its own confirm question and runs only after the
+   click; nothing is installed, unknown kinds are refused with an error card, and the trust
+   boundary is unchanged: explicit context only, deny-all ACP tool permissions, and no
+   Compass-stored credentials.
