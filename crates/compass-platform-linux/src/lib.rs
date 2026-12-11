@@ -18,6 +18,7 @@ mod install;
 pub mod keyboard;
 mod launch;
 mod login_start;
+pub mod tuna;
 
 pub use install::LinuxInstaller;
 pub use launch::{LinuxLauncher, host_command, run_command};

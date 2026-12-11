@@ -40,6 +40,7 @@ pub mod fonts_page;
 pub mod grants_page;
 pub mod hud;
 pub mod icons;
+pub mod interface;
 mod labelled;
 mod material;
 pub mod media_page;
@@ -74,6 +75,7 @@ pub mod workspaces_page;
 
 pub use app::{AppFlags, ClockSettings, Dismissal, LauncherApp, next_selection};
 pub use appearance::{AppearanceLink, AppearanceSender};
+pub use interface::{InterfaceChange, InterfaceLink, InterfaceSender};
 pub use typography::{TypographyLink, TypographySender};
 
 /// Opens the launcher window and runs until it closes.

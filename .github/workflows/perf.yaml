@@ -27,10 +27,12 @@ on:
   workflow_dispatch:
 
 # The event is part of the group, so a scheduled run never cancels the run of a
-# push to `main`. Only pull requests cancel: every push to `main` is judged.
+# push to `main`. Pull requests cancel, and so do scheduled runs: a scheduled
+# run that never starts would otherwise hold the group and starve every later
+# one (#479). Every push to `main` is still judged.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'schedule' }}
 
 env:
   CARGO_TERM_COLOR: always

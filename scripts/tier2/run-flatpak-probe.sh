@@ -42,7 +42,19 @@ bwrap --ro-bind / / --dev /dev --unshare-user --unshare-pid true \
 echo "ok: bubblewrap made a sandbox"
 
 log "installing the bundle"
-flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+# The app is in the bundle, but its runtime is not: Flatpak pulls it from
+# flathub, so the remote has to be reachable. `remote-add` fetches the
+# .flatpakrepo over the network, and flathub's CDN answers the occasional
+# request with a redirect loop (curl 47), which failed this suite once on
+# GNOME 50 while the same script passed on 51. Not a finding about the
+# bundle, so retry before treating it as one.
+for attempt in 1 2 3; do
+  flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo \
+    && break
+  [ "$attempt" -lt 3 ] || fail "flathub could not be added after ${attempt} attempts — read the error above"
+  echo "flathub remote-add failed (attempt ${attempt}), retrying"
+  sleep 5
+done
 flatpak --user install -y --bundle "$bundle" \
   || fail "the bundle would not install — read the error above; a missing runtime is a different problem from a broken sandbox"
 

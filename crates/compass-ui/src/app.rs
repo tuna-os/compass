@@ -424,6 +424,9 @@ pub struct LauncherApp {
     rhai_icons: std::collections::HashMap<String, crate::extension_page::RowIcon>,
     /// Each script command's icon, as the engine resolved it, by script id.
     script_icons: std::collections::HashMap<String, compass_core::image_url::ImageUrl>,
+    /// Tray items' own icon files, read through the bounded reader by item
+    /// key; `None` when the file is not an ordinary file or is too large.
+    tray_icons: std::collections::HashMap<String, (String, Option<crate::icons::IconArt>)>,
     /// Root rows' `ImageURL`s resolved to what is drawn, by URL, warmed
     /// from `update`; `None` is a miss (or a remote image not yet here).
     url_glyphs: std::collections::HashMap<String, Option<crate::icons::Glyph>>,
@@ -529,6 +532,10 @@ pub struct LauncherApp {
     /// relative to GNOME's 11 pt default, so an unset size keeps today's sizes.
     accent: crate::accent::AccentColor,
     font_scale: f32,
+    /// The interface font size and text scaling factor `font_scale` is made
+    /// from, kept so a live change to one recomputes it with the other.
+    font_points: Option<f32>,
+    text_scale: Option<f32>,
     /// Whether a rule separates the field from the results. See
     /// [`crate::preset::Preset::field_rule`].
     field_rule: bool,
@@ -794,6 +801,7 @@ impl LauncherApp {
             provider_scope: None,
             rhai_icons: std::collections::HashMap::new(),
             script_icons: std::collections::HashMap::new(),
+            tray_icons: std::collections::HashMap::new(),
             url_glyphs: std::collections::HashMap::new(),
             remote_files: std::collections::HashMap::new(),
             remote_requested: std::collections::BTreeSet::new(),
@@ -845,6 +853,8 @@ impl LauncherApp {
             geometry: design::GEOMETRY,
             accent: crate::accent::AccentColor::default(),
             font_scale: 1.0,
+            font_points: None,
+            text_scale: None,
             field_rule: false,
             tint: false,
             subtitles: true,
@@ -997,6 +1007,7 @@ impl LauncherApp {
             | Message::BackdropPressed => self.lifecycle_message(message),
             Message::AppearanceChanged(_)
             | Message::TypographyChanged(_)
+            | Message::InterfaceChanged(_)
             | Message::ThemePreview(_)
             | Message::ThemeCommit
             | Message::ThemeCancel => self.appearance_message(message),

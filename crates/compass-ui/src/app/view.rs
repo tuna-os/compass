@@ -45,6 +45,15 @@ impl LauncherApp {
                 }
                 Task::none()
             }
+            Message::InterfaceChanged(crate::interface::InterfaceChange::Accent(accent)) => {
+                self.accent = accent;
+                Task::none()
+            }
+            Message::InterfaceChanged(crate::interface::InterfaceChange::TextScale(factor)) => {
+                self.text_scale = Some(factor);
+                self.font_scale = crate::interface::font_scale(self.font_points, self.text_scale);
+                Task::none()
+            }
             Message::ThemePreview(theme) => {
                 if self.view.theme_preview.is_none() {
                     self.view.theme_preview = Some(self.view.theme_choice);
@@ -85,7 +94,11 @@ impl LauncherApp {
     /// for the window's whole life.
     pub(super) fn palette(&self) -> design::Palette {
         let mut palette = self.view.theme_choice.palette(self.view.appearance);
-        if self.accent != crate::accent::AccentColor::Blue {
+        // Only the default (Adwaita) theme follows the desktop's accent: a
+        // theme the user picked keeps its own colours.
+        if self.view.theme_choice == crate::theme::Theme::System
+            && self.accent != crate::accent::AccentColor::Blue
+        {
             // The darkened standalone value keeps white text on a selected row
             // legible; on a dark surface the lighter one is used for rings.
             let fill = self.accent.standalone(false);
@@ -1008,6 +1021,42 @@ mod tests {
         assert!(
             app.geometry.scaled_text(app.font_scale).title_size > app.geometry.title_size,
             "a larger desktop font makes the launcher's text larger"
+        );
+    }
+
+    #[test]
+    fn a_live_accent_or_text_scaling_change_reaches_the_window() {
+        use crate::interface::InterfaceChange;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = LauncherApp::with_index(index(dir.path()));
+        app.apply(AppFlags {
+            font_size: Some(11.0),
+            ..AppFlags::default()
+        });
+        let _ = app.update(Message::InterfaceChanged(InterfaceChange::Accent(
+            crate::accent::AccentColor::Purple,
+        )));
+        assert_eq!(
+            app.palette().selection,
+            crate::accent::AccentColor::Purple.standalone(false)
+        );
+        let _ = app.update(Message::InterfaceChanged(InterfaceChange::TextScale(1.25)));
+        assert_eq!(app.font_scale, 1.25, "Large Text scales the launcher");
+    }
+
+    #[test]
+    fn a_chosen_theme_keeps_its_own_colours_over_the_desktop_accent() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = LauncherApp::with_index(index(dir.path()));
+        app.apply(AppFlags {
+            theme: crate::theme::Theme::Nord,
+            accent: crate::accent::AccentColor::Green,
+            ..AppFlags::default()
+        });
+        assert_eq!(
+            app.palette(),
+            crate::theme::Theme::Nord.palette(app.view.appearance)
         );
     }
 

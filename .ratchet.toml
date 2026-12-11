@@ -40,3 +40,11 @@ budget = 4
 description = "deny.toml advisory ignores without a dated reason ('; review by YYYY-MM-DD')"
 command = 'python3 "$RATCHET_ACTION_PATH/checks/deny_review_dates.py" deny.toml'
 budget = 0
+
+# Reading a file another program names: open it without blocking, check it is
+# an ordinary file and cap the bytes (compass_core::file_read). This counts
+# the unbounded readers the gate keeps out of new code.
+[metrics.unbounded-file-reads]
+description = "fs::read(, fs::read_to_string( and File::open( in non-test Rust"
+pattern = 'fs::read\(|fs::read_to_string\(|File::open\('
+budget = 82

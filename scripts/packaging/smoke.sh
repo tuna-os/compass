@@ -74,6 +74,8 @@ if [ -n "$prefix" ]; then
   expect_file "$prefix/share/icons/hicolor/scalable/apps/org.tunaos.compass.svg"
   expect_file "$prefix/share/compass/builtin-icons/question-mark-circle.svg"
   expect_file "$prefix/lib/systemd/user/compass.service"
+  expect_file "$prefix/share/gnome-shell/search-providers/org.tunaos.compass.search-provider.ini"
+  expect_file "$prefix/share/dbus-1/services/org.tunaos.compass.SearchProvider.service"
   expect_file "$prefix/share/compass/compass.schema.json"
   for script in web-search unit-converter epoch-converter generators quick-notes; do
     expect_file "$prefix/share/compass/scripts/$script/script.toml"
