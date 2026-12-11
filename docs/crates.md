@@ -49,6 +49,7 @@ has the full rules.
 | `compass-sandbox` | The Landlock filesystem boundary and seccomp filter a worker runs behind, and `compass-sandbox-exec`, which applies them. |
 | `compass-script` | Rhai scripts, the in-process extension tier ([RHAI-SCRIPTS.md](rust-engine/RHAI-SCRIPTS.md)). |
 | `compass-ipc` | The engine's Unix-socket protocol, used by the CLI and the launcher window. |
+| `compass-browser-host` | The native messaging host a browser spawns for the browser tab extension. It relays the browser's tabs to the engine over `compass-ipc` and writes focus requests back to the browser ([BROWSER-HOST-PROTOTYPE.md](rust-engine/BROWSER-HOST-PROTOTYPE.md)). |
 | `compass-figura` | Generates the TypeScript bindings for the extension runtime's protocol from `figura/*.fig` (`make figen`). |
 
 ## Platform
@@ -61,10 +62,10 @@ has the full rules.
 | `compass-wayland-protocols` | Generated bindings for Wayland protocols no published crate carries yet. Allowed `unsafe` in the generated interface tables only. Linux-bound. |
 | `compass-wayland-foreign` | Turns the toolkit window's raw Wayland handles into proxies. The third crate allowed `unsafe`. Linux-bound. |
 | `compass-portals` | The XDG desktop portals Compass uses, such as GlobalShortcuts. Linux-bound. |
-| `compass-shell` | The client for the Compass GNOME Shell extension (`extensions/gnome-shell`). Linux-bound. |
+| `compass-shell` | The client for the Compass GNOME Shell extension (`extensions/gnome-shell`), and the client for Tuna Desktop's clipboard history (`org.tuna.Shell.ClipboardHistory1`), an optional backend. Linux-bound. |
 | `compass-power` | Power actions over systemd-logind. Linux-bound. |
 | `compass-media` | Media players over MPRIS. Linux-bound. |
-| `compass-search-provider` | Other applications' search results: discovers GNOME Shell `SearchProvider2` providers from their `.search-provider.ini` files and queries them over D-Bus. Linux-bound. |
+| `compass-search-provider` | GNOME Shell `SearchProvider2` in both directions. It discovers other applications' providers from their `.search-provider.ini` files and queries them over D-Bus. It also serves Compass's own results to GNOME Shell and Tuna Desktop overviews. Linux-bound. |
 | `compass-input-server` | The small privileged helper behind snippet keyword expansion. Linux-bound. |
 | `compass-a11y-linux` | The launcher window's accessibility tree on AT-SPI, through AccessKit's Unix adapter (ADR-0022). Linux-bound. |
 
