@@ -130,7 +130,7 @@ impl ThreadStore {
 
 #[cfg(test)]
 mod tests {
-    use super::{StoreError, ThreadStore};
+    use super::{MAX_THREAD_BYTES, StoreError, ThreadStore};
     use crate::{Role, Thread, ThreadId, Turn};
 
     #[test]
