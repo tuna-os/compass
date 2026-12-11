@@ -46,6 +46,7 @@ pub mod indexer_client;
 pub mod indexer_service;
 pub mod indexer_watch;
 pub mod input_server;
+pub(crate) mod interface;
 pub mod ipc;
 pub mod login_start_cmd;
 pub mod logs;
@@ -58,6 +59,7 @@ pub mod rhai_scripts;
 pub mod scripts;
 pub mod serve;
 pub mod session;
+pub mod shell_search;
 pub mod shortcuts;
 pub mod snippet_expansion;
 pub mod snippets;
@@ -379,11 +381,10 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
             Some(family) => (Some(family), None),
             None => typography::follow(),
         };
-        // #396: follow the desktop's accent and interface font size too. A
+        // #396: follow the desktop's accent, text scaling and interface font
+        // size too, the first two live through the Settings portal. A
         // configured Compass font wins over the desktop's, including its size.
-        let accent = typography::interface_accent()
-            .map(|name| compass_ui::accent::AccentColor::from_name(&name))
-            .unwrap_or_default();
+        let (interface, interface_link) = interface::follow();
         let font_size = if has_configured_font {
             None
         } else {
@@ -456,7 +457,9 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
             appearance_link,
             font_family,
             font_size,
-            accent,
+            accent: interface.accent,
+            text_scale: interface.text_scale,
+            interface_link,
             typography_link,
             theme_dirs: compass_core::theme_file::default_search_dirs(),
             view_state_path: compass_ui::view_memory::default_path(),

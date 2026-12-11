@@ -499,6 +499,8 @@ pub enum Message {
     AppearanceChanged(crate::design::Appearance),
     /// The desktop's interface font family changed.
     TypographyChanged(String),
+    /// The desktop's accent or text scaling changed.
+    InterfaceChanged(crate::interface::InterfaceChange),
     /// `compass.json` changed on disk and was read again.
     ConfigReloaded(std::sync::Arc<compass_core::Config>),
     /// Preview a theme without persisting it (#153 live preview).

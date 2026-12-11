@@ -1704,6 +1704,92 @@ PY
     cat "$UI_ERR"
     ;;
 
+  # Give the session an unlocked login keyring, so the engine can reach it
+  # without asking (#414).
+  #
+  # Bluefin stable moved to Fedora 45 on 2026-11-20 and swapped gnome-keyring
+  # for oo7-daemon (the Secret portal's backend). The session is a GDM
+  # autologin for a user with no password, so nothing unlocks the login
+  # keyring the way a password login's PAM would, and the first thing the
+  # engine does with it -- fetching its master key -- raised a full-screen
+  # "Authentication required" modal. Step 0d correctly failed on it (100% of
+  # pixels changed): a user on an autologin Bluefin 45 session would see the
+  # same prompt. This does not hide that; it gives the VM's throwaway session
+  # the unlocked keyring a password login would have left.
+  #
+  # Run BEFORE engine-start. The daemon is killed and restarted with a known
+  # password on a fresh login keyring (the old one was created locked, with a
+  # password nobody knows), through whichever daemon the image ships. The
+  # roundtrip at the end is the ground truth, and a failure prints the state
+  # needed to see why, because this was written without a way to run it.
+  keyring-unlock)
+    u="$(uid)"
+    user_home="$(getent passwd "$SESSION_USER" | cut -d: -f6)"
+    as_user() {
+      runuser -u "$SESSION_USER" -- env \
+        HOME="$user_home" \
+        XDG_RUNTIME_DIR="/run/user/$u" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$u/bus" \
+        "$@"
+    }
+    export -f as_user
+    export SESSION_USER u user_home
+    kr_pass=compass-vmtest-keyring
+    kr_probe() {
+      printf %s probe | timeout 60 bash -c 'as_user secret-tool store --label=compass-vmtest compass-vmtest probe' || return 1
+      [ "$(timeout 60 bash -c 'as_user secret-tool lookup compass-vmtest probe' </dev/null)" = "probe" ] || return 1
+      timeout 60 bash -c 'as_user secret-tool clear compass-vmtest probe' </dev/null >/dev/null || true
+    }
+    kr_daemons='[o]o7-daemon|[g]nome-keyring-daemon'
+    kr_gone() { ! as_user pgrep -f "$kr_daemons" >/dev/null; }
+    kr_up() {
+      as_user gdbus introspect --session --dest org.freedesktop.secrets \
+        --object-path /org/freedesktop/secrets 2>/dev/null | grep -q org.freedesktop.Secret.Service
+    }
+    if ! as_user command -v secret-tool >/dev/null; then
+      echo "no secret-tool in the image; cannot verify the keyring" >&2
+      exit 1
+    fi
+    if as_user command -v oo7-daemon >/dev/null || [ -x /usr/libexec/oo7-daemon ]; then
+      daemon=oo7
+      oo7_bin="$(as_user sh -c 'command -v oo7-daemon' || echo /usr/libexec/oo7-daemon)"
+    else
+      daemon=gnome-keyring
+    fi
+    echo "keyring daemon in this image: $daemon"
+
+    # Stop socket/bus activation resurrecting a daemon with the old keyring.
+    timeout 60 bash -c 'as_user systemctl --user stop oo7-daemon.service gnome-keyring-daemon.service gnome-keyring-daemon.socket' >/dev/null 2>&1 || true
+    ok=0
+    for attempt in 1 2 3; do
+      echo "keyring reset attempt $attempt/3..."
+      as_user pkill -f "$kr_daemons" || true
+      wait_for "all keyring daemons to exit" 30 kr_gone || continue
+      # The login keyring that autologin created is locked under a password
+      # nobody holds; a fresh one is created with ours.
+      as_user sh -c 'rm -rf "$HOME"/.local/share/keyrings/login.keyring "$HOME"/.local/share/keyrings/v1/login.keyring "$HOME"/.local/share/keyrings/default' || true
+      if [ "$daemon" = oo7 ]; then
+        # --login reads the password from stdin and unlocks the login keyring.
+        setsid bash -c 'printf %s "$1" | as_user "$2" --login --replace >/tmp/compass-oo7.log 2>&1' _ "$kr_pass" "$oo7_bin" </dev/null >/dev/null 2>&1 &
+      else
+        printf %s "$kr_pass" | timeout 60 bash -c 'as_user gnome-keyring-daemon --daemonize --unlock --components=secrets' || true
+      fi
+      wait_for "the fresh daemon to answer" 60 kr_up || continue
+      if kr_probe; then ok=1; break; fi
+      echo "roundtrip failed on attempt $attempt" >&2
+    done
+    if [ "$ok" != 1 ]; then
+      echo "the login keyring is still unusable; state:" >&2
+      as_user sh -c 'ps -eo pid,args | grep -E "oo7|keyring" | grep -v grep' >&2 2>&1 || true
+      as_user sh -c 'ls -la "$HOME"/.local/share/keyrings "$HOME"/.local/share/keyrings/v1' >&2 2>&1 || true
+      cat /tmp/compass-oo7.log >&2 2>/dev/null || true
+      timeout 30 bash -c 'as_user "$(command -v oo7-daemon || echo /usr/libexec/oo7-daemon)" --help' >&2 2>&1 || true
+      timeout 30 bash -c 'as_user busctl --user status org.freedesktop.secrets' >&2 2>&1 || true
+      exit 1
+    fi
+    echo "login keyring unlocked; secret service roundtrip ok"
+    ;;
+
   # Start the engine, so the launcher has something to attach to.
   #
   # ADR-0015 made the launcher window resident and driven: `compass ui` connects

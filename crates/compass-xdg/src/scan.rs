@@ -1,7 +1,7 @@
 //! Discovery of desktop entry files below an XDG applications directory.
 
 use std::ops::Deref;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::{DesktopEntry, Error, ParseOptions};
 
@@ -185,7 +185,10 @@ pub fn desktop_file_id(root: &Path, path: &Path) -> Option<String> {
     let relative = path.strip_prefix(root).ok()?;
     let mut id = String::new();
     for component in relative.components() {
-        let part = component.as_os_str().to_str()?;
+        let Component::Normal(part) = component else {
+            return None;
+        };
+        let part = part.to_str()?;
         if !id.is_empty() {
             id.push('.');
         }

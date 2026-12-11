@@ -55,7 +55,7 @@ pub use config::{ConfigFacts, config_file};
 pub use desktop::{
     EXTENSION_CONTRACT_VERSION, EXTENSION_DEGRADATION, EXTENSION_INTERFACE, EXTENSION_OBJECT_PATH,
     GNOME_SHELL_BUS_NAME, GNOME_SHELL_OBJECT_PATH, KWIN_BUS_NAME, LEGACY_WINDOWS_INTERFACE,
-    desktop_environment, is_gnome, is_kde, kwin, shell_extension,
+    TUNA_HINT, desktop_environment, is_gnome, is_kde, is_tuna, is_tuna_env, kwin, shell_extension,
 };
 pub use extensions::declared_extensions;
 pub use files::file_index;

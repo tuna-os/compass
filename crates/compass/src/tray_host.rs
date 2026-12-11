@@ -28,6 +28,16 @@ use compass_core::tray_host::{self, Category, Status, TrayItem, TrayMenuItem};
 use compass_ipc::{TrayItemInfo, TrayMenuEntry};
 use system_tray::client::{ActivateRequest, Client};
 
+/// The largest tray pixmap this host will convert, in pixels.
+///
+/// A tray icon is drawn at the launcher's icon size, and even a hidpi one is
+/// far below this. It keeps an item's declared dimensions from driving a
+/// `width * height * 4` allocation in the engine.
+const MAX_PIXMAP_PIXELS: u64 = 1024 * 1024;
+
+/// How many directory entries one `IconThemePath` search may look at.
+const MAX_THEME_ENTRIES: usize = 4096;
+
 /// The watcher's well-known name, path and interface.
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 const WATCHER_PATH: &str = "/StatusNotifierWatcher";
@@ -379,6 +389,29 @@ pub fn info(
         ..TrayItem::default()
     };
     model.resolve_theme_icons(find);
+    // A resolved path is handed to the renderer, which must not open a file
+    // another program named without checking it: keep it only when it is an
+    // ordinary file within the icon size limit. An absolute name is a path,
+    // so it is cleared with it rather than being mistaken for a theme name.
+    let keep = |path: &str| {
+        path.is_empty()
+            || compass_core::file_read::is_readable_file(
+                path,
+                compass_core::file_read::MAX_ICON_BYTES,
+            )
+    };
+    if !keep(&model.icon_path) {
+        model.icon_path.clear();
+        if model.icon_name.starts_with('/') {
+            model.icon_name.clear();
+        }
+    }
+    if !keep(&model.attention_icon_path) {
+        model.attention_icon_path.clear();
+        if model.attention_icon_name.starts_with('/') {
+            model.attention_icon_name.clear();
+        }
+    }
     let mut png = None;
     let icon = model.icon(|bytes| {
         png = Some(bytes.to_vec());
@@ -404,14 +437,28 @@ pub fn info(
 
 /// The largest usable pixmap as a PNG (`toImage`): ARGB32 in network byte
 /// order, one `u32` per pixel.
+///
+/// The item supplies the dimensions. Converting one allocates `width *
+/// height * 4` bytes and encodes the whole thing again on every `TrayItems`
+/// request, so a pixmap too large to be an icon is refused rather than
+/// converted.
 #[must_use]
 pub fn pixmap_png(pixmaps: &[system_tray::item::IconPixmap]) -> Option<Vec<u8>> {
     let best = pixmaps
         .iter()
         .filter(|p| {
+            let pixels = u64::try_from(p.width)
+                .ok()
+                .and_then(|width| {
+                    u64::try_from(p.height)
+                        .ok()
+                        .and_then(|height| width.checked_mul(height))
+                })
+                .unwrap_or(u64::MAX);
             p.width > 0
                 && p.height > 0
-                && p.pixels.len() >= usize::try_from(p.width * p.height * 4).unwrap_or(usize::MAX)
+                && pixels <= MAX_PIXMAP_PIXELS
+                && p.pixels.len() >= usize::try_from(pixels.saturating_mul(4)).unwrap_or(usize::MAX)
         })
         .max_by_key(|p| p.width)?;
     let width = u32::try_from(best.width).ok()?;
@@ -432,16 +479,31 @@ pub fn pixmap_png(pixmaps: &[system_tray::item::IconPixmap]) -> Option<Vec<u8>> 
 
 /// `findIconInThemePath`: `name` with an icon extension anywhere under
 /// `theme_path`, the best by [`tray_host::best_icon`]; empty when none.
+///
+/// `theme_path` comes from the item, so the walk is bounded: only an existing
+/// directory is searched, the depth is capped, and an entry that is not a
+/// regular file is never a candidate. A named pipe at the expected icon name
+/// therefore cannot make the request handler wait in a read.
 #[must_use]
 pub fn find_in_theme_path(theme_path: &str, name: &str) -> String {
+    let root = Path::new(theme_path);
+    if !root.is_dir() {
+        return String::new();
+    }
     let mut candidates = Vec::new();
-    collect(Path::new(theme_path), name, &mut candidates, 0);
+    collect(root, name, &mut candidates, 0, &mut 0);
     tray_host::best_icon(&candidates)
         .map(|candidate| candidate.path.clone())
         .unwrap_or_default()
 }
 
-fn collect(dir: &Path, name: &str, out: &mut Vec<tray_host::IconCandidate>, depth: u8) {
+fn collect(
+    dir: &Path,
+    name: &str,
+    out: &mut Vec<tray_host::IconCandidate>,
+    depth: u8,
+    visited: &mut usize,
+) {
     // Icon themes are `<size>/<context>/<name>`; deeper than that is not one.
     if depth > 4 {
         return;
@@ -450,12 +512,24 @@ fn collect(dir: &Path, name: &str, out: &mut Vec<tray_host::IconCandidate>, dept
         return;
     };
     for entry in entries.flatten() {
+        // An item can name any directory; stop long before its contents can
+        // hold up a `TrayItems` request.
+        *visited += 1;
+        if *visited > MAX_THEME_ENTRIES {
+            return;
+        }
         let path = entry.path();
         let Ok(kind) = entry.file_type() else {
             continue;
         };
         if kind.is_dir() {
-            collect(&path, name, out, depth + 1);
+            collect(&path, name, out, depth + 1, visited);
+            continue;
+        }
+        let is_file = entry.metadata().is_ok_and(|metadata| {
+            metadata.is_file() && metadata.len() <= compass_core::file_read::MAX_ICON_BYTES
+        });
+        if !is_file {
             continue;
         }
         if path.file_stem().and_then(|stem| stem.to_str()) != Some(name) {
@@ -504,6 +578,8 @@ fn menu_item(entry: &system_tray::menu::MenuItem) -> TrayMenuItem {
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
+
+    use compass_core::tray_host::FALLBACK_ICON_NAME;
 
     use super::*;
 
@@ -564,12 +640,92 @@ mod tests {
             height: 9,
             pixels: vec![0; 4],
         };
-        let png = pixmap_png(&[small, large, short]).expect("a usable pixmap");
+        // Its dimensions alone would ask for 4 MiB; it has no pixels anyway.
+        let empty_huge = IconPixmap {
+            width: 4096,
+            height: 4096,
+            pixels: Vec::new(),
+        };
+        let png = pixmap_png(&[small, large, short, empty_huge]).expect("a usable pixmap");
         let decoded = image::load_from_memory(&png).unwrap().to_rgba8();
         assert_eq!(decoded.dimensions(), (2, 1));
         assert_eq!(decoded.get_pixel(0, 0).0, [255, 0, 0, 255]);
         assert_eq!(decoded.get_pixel(1, 0).0, [0, 0, 255, 128]);
         assert!(pixmap_png(&[]).is_none());
+    }
+
+    #[test]
+    fn a_pixmap_too_large_to_be_an_icon_is_not_converted() {
+        use system_tray::item::IconPixmap;
+        let side = 2048;
+        let huge = IconPixmap {
+            width: side,
+            height: side,
+            pixels: vec![0; (side * side * 4) as usize],
+        };
+        assert!(pixmap_png(std::slice::from_ref(&huge)).is_none());
+    }
+
+    fn item_with_icon(
+        icon_name: Option<&str>,
+        icon_theme_path: Option<&str>,
+    ) -> system_tray::item::StatusNotifierItem {
+        system_tray::item::StatusNotifierItem {
+            id: "app".into(),
+            category: system_tray::item::Category::ApplicationStatus,
+            title: Some("App".into()),
+            status: system_tray::item::Status::Active,
+            window_id: 0,
+            icon_theme_path: icon_theme_path.map(str::to_owned),
+            icon_name: icon_name.map(str::to_owned),
+            icon_pixmap: None,
+            overlay_icon_name: None,
+            overlay_icon_pixmap: None,
+            attention_icon_name: None,
+            attention_icon_pixmap: None,
+            attention_movie_name: None,
+            tool_tip: None,
+            item_is_menu: false,
+            menu: None,
+        }
+    }
+
+    #[test]
+    fn an_item_icon_path_that_is_not_an_ordinary_file_is_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("fake.svg")).unwrap();
+        let directory = dir.path().join("fake.svg");
+        let pipe = dir.path().join("pipe.svg");
+        rustix::fs::mkfifoat(
+            rustix::fs::CWD,
+            &pipe,
+            rustix::fs::Mode::from_raw_mode(0o600),
+        )
+        .unwrap();
+        for path in [directory, pipe] {
+            let item = item_with_icon(Some(path.to_string_lossy().as_ref()), None);
+            let info = info(":1.1".into(), &item, &|_, _| String::new());
+            assert_eq!(
+                info.icon_path,
+                None,
+                "{} must not reach the renderer",
+                path.display()
+            );
+            assert_eq!(info.icon_name.as_deref(), Some(FALLBACK_ICON_NAME));
+        }
+    }
+
+    #[test]
+    fn an_item_icon_over_the_limit_is_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let huge = dir.path().join("app.svg");
+        let file = std::fs::File::create(&huge).unwrap();
+        file.set_len(compass_core::file_read::MAX_ICON_BYTES + 1)
+            .unwrap();
+        let item = item_with_icon(Some(huge.to_string_lossy().as_ref()), None);
+        let info = info(":1.1".into(), &item, &|_, _| String::new());
+        assert_eq!(info.icon_path, None);
+        assert_eq!(info.icon_name.as_deref(), Some(FALLBACK_ICON_NAME));
     }
 
     #[test]
@@ -587,5 +743,42 @@ mod tests {
         std::fs::write(sized.join("app-tray.svg"), b"<svg/>").unwrap();
         assert!(find_in_theme_path(&theme, "app-tray").ends_with(".svg"));
         assert_eq!(find_in_theme_path(&theme, "other"), "");
+    }
+
+    #[test]
+    fn a_directory_or_pipe_named_like_an_icon_is_not_a_candidate() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("app-tray.svg")).unwrap();
+        let theme = dir.path().to_string_lossy().into_owned();
+        assert_eq!(find_in_theme_path(&theme, "app-tray"), "");
+
+        let pipe = dir.path().join("app-tray.png");
+        rustix::fs::mkfifoat(
+            rustix::fs::CWD,
+            &pipe,
+            rustix::fs::Mode::from_raw_mode(0o600),
+        )
+        .unwrap();
+        assert_eq!(find_in_theme_path(&theme, "app-tray"), "");
+    }
+
+    #[test]
+    fn an_icon_over_the_read_limit_is_not_a_candidate() {
+        let dir = tempfile::tempdir().unwrap();
+        let huge = dir.path().join("app-tray.svg");
+        let file = std::fs::File::create(&huge).unwrap();
+        file.set_len(compass_core::file_read::MAX_ICON_BYTES + 1)
+            .unwrap();
+        let theme = dir.path().to_string_lossy().into_owned();
+        assert_eq!(find_in_theme_path(&theme, "app-tray"), "");
+    }
+
+    #[test]
+    fn a_theme_path_that_is_a_file_is_not_walked() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("not-a-directory");
+        std::fs::write(&file, b"x").unwrap();
+        let theme = file.to_string_lossy().into_owned();
+        assert_eq!(find_in_theme_path(&theme, "app-tray"), "");
     }
 }

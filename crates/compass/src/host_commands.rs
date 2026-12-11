@@ -275,7 +275,8 @@ impl Runner {
                 command.arg(format!("{name}={value}"));
             }
         }
-        command.arg(&request.program).args(&request.args);
+        command.arg(&request.program);
+        command.args(&request.args);
         command
     }
 
@@ -655,6 +656,24 @@ mod tests {
             Runner::direct(path),
             Manifest::shipped(),
         )
+    }
+
+    #[test]
+    fn a_host_command_program_that_looks_like_an_option_is_after_the_assignments() {
+        use compass_core::process_start::HOSTILE_VALUES;
+
+        let runner = Runner::direct("/usr/bin:/bin");
+        for value in HOSTILE_VALUES {
+            let mut hostile = request(&[]);
+            hostile.program = (*value).to_owned();
+            let command = runner.command(&hostile);
+            let args: Vec<_> = command
+                .get_args()
+                .map(|arg| arg.to_string_lossy())
+                .collect();
+            assert!(!args.iter().any(|arg| arg.as_ref() == "--"));
+            assert_eq!(args[1].as_ref(), *value);
+        }
     }
 
     #[test]
