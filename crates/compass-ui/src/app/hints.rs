@@ -113,7 +113,7 @@ mod tests {
             messages.iter().any(|m| matches!(m, Message::HintDismissed)),
             "{messages:?}"
         );
-        app.update(Message::HintDismissed);
+        let _ = app.update(Message::HintDismissed);
 
         assert!(
             !shown(&app, Hint::Snippets.text()),
@@ -136,7 +136,7 @@ mod tests {
             .iter()
             .find(|command| command.kind == CommandKind::CreateShortcut)
             .unwrap();
-        app.open_command(command);
+        let _ = app.open_command(command);
 
         assert!(
             !shown(&app, Hint::Quicklinks.text()),
