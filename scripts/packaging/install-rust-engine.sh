@@ -10,6 +10,9 @@
 #
 # Environment:
 #   PREFIX       install prefix (default /usr/local)
+#   COMPASS_APP_ID  application id for the desktop file, metainfo and icon
+#                (default org.tunaos.compass). The nightly Flatpak sets this so
+#                both channels can be installed side by side.
 #   LIBEXECDIR   internal programs go in $LIBEXECDIR/compass (default
 #                $PREFIX/libexec). Must be $PREFIX/libexec or $PREFIX/lib:
 #                the engine looks for its helpers relative to its own binary
@@ -42,7 +45,7 @@ esac
 root="$destdir$prefix"
 helpers="$destdir$libexecdir/compass"
 share="$root/share"
-app_id=org.tunaos.compass
+app_id="${COMPASS_APP_ID:-org.tunaos.compass}"
 
 for bin in compass compass-file-indexer compass-sandbox-exec compass-browser-host; do
   if [ ! -x "$bin_dir/$bin" ]; then
