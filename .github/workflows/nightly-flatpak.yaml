@@ -79,6 +79,7 @@ jobs:
         uses: softprops/action-gh-release@v2.6.2  # zizmor: ignore[superfluous-actions] keep the nightly release identical to the stable lane
         with:
           tag_name: ${{ steps.nightly.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           name: Nightly ${{ steps.nightly.outputs.tag }}
           body: |
             Nightly Flatpak built from the `testing` branch. Unstable, and not
