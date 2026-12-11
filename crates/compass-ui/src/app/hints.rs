@@ -142,7 +142,10 @@ mod tests {
             !shown(&app, Hint::Quicklinks.text()),
             "using quicklinks ends the hint"
         );
-        assert!(shown(&app, Hint::Ai.text()), "the sequence moves on");
+        assert!(
+            matches!(app.next_hint(), Some(Hint::Ai)),
+            "the sequence moves on"
+        );
     }
 
     #[test]
