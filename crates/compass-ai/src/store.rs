@@ -2,7 +2,9 @@
 
 use crate::{Thread, ThreadId};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+const MAX_THREAD_BYTES: u64 = 2 * 1024 * 1024;
 
 /// Why a thread could not be saved or loaded.
 #[derive(Debug, thiserror::Error)]
@@ -16,6 +18,9 @@ pub enum StoreError {
     /// A stored thread was malformed.
     #[error("thread store json: {0}")]
     Json(#[from] serde_json::Error),
+    /// A saved thread exceeds the size this store accepts.
+    #[error("thread store file too large")]
+    TooLarge,
     /// A thread id was not made by this crate.
     #[error("invalid thread id")]
     InvalidId,
@@ -53,6 +58,22 @@ impl ThreadStore {
         Self { root }
     }
 
+    fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, StoreError> {
+        use std::io::Read as _;
+
+        let mut file = match std::fs::File::options().read(true).open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let mut bytes = Vec::new();
+        file.take(MAX_THREAD_BYTES + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_THREAD_BYTES {
+            return Err(StoreError::TooLarge);
+        }
+        Ok(Some(bytes))
+    }
+
     /// List saved conversations, newest first.
     pub fn list(&self) -> Result<Vec<Thread>, StoreError> {
         let mut threads = Vec::new();
@@ -61,7 +82,9 @@ impl ThreadStore {
             if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
                 continue;
             }
-            let bytes = std::fs::read(&path)?;
+            let Some(bytes) = Self::read_bytes(&path)? else {
+                continue;
+            };
             let StoredThread::V1(thread) = serde_json::from_slice(&bytes)?;
             threads.push(thread);
         }
@@ -71,10 +94,8 @@ impl ThreadStore {
 
     /// Load one conversation.
     pub fn get(&self, id: &ThreadId) -> Result<Option<Thread>, StoreError> {
-        let bytes = match std::fs::read(self.path(id)?) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error.into()),
+        let Some(bytes) = Self::read_bytes(&self.path(id)?)? else {
+            return Ok(None);
         };
         let StoredThread::V1(thread) = serde_json::from_slice(&bytes)?;
         Ok(Some(thread))
@@ -125,6 +146,19 @@ mod tests {
         assert_eq!(loaded.title, thread.title);
         assert_eq!(loaded.turns[0].text, "I need a reader");
         assert_eq!(store.list().unwrap().len(), 1);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn refuses_an_oversized_saved_thread() {
+        let root = std::env::temp_dir().join(format!("compass-ai-store-{}", ThreadId::new().0));
+        std::fs::create_dir_all(&root).unwrap();
+        let store = ThreadStore::with_root(root.clone());
+        let thread = Thread::new("oversized");
+        let path = store.path(&thread.id).unwrap();
+        std::fs::write(&path, vec![b'x'; (MAX_THREAD_BYTES + 1) as usize]).unwrap();
+
+        assert!(matches!(store.get(&thread.id), Err(StoreError::TooLarge)));
         std::fs::remove_dir_all(root).unwrap();
     }
 
