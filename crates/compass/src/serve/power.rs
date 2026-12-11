@@ -60,7 +60,7 @@ pub(super) async fn run_power_command(id: &str) -> Response {
         "soft-reboot" => manager.soft_reboot().await,
         "lock" => manager.lock(uid).await,
         "logout" => {
-            let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+            let desktop = compass_xdg::xdg_dirs::current_desktops().join(":");
             match zbus::Connection::session().await {
                 Ok(session) => {
                     manager

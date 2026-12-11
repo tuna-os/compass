@@ -165,15 +165,18 @@ pub fn family(current_desktop: Option<&str>, globals: &Globals) -> Family {
     Family::Other
 }
 
-/// `$XDG_CURRENT_DESKTOP`, falling back to `$XDG_SESSION_DESKTOP`.
+/// The desktop names of this session, `:`-separated as the C++ engine's getter was.
 ///
-/// Inside the Flatpak the first can be unset (#97), and the session name is
-/// then the best remaining evidence.
+/// `compass-xdg` owns the rule: `$XDG_CURRENT_DESKTOP`, then `$XDG_SESSION_DESKTOP`,
+/// then `$DESKTOP_SESSION`, with inferred names in both casings (#97).
 #[must_use]
 pub fn current_desktop() -> Option<String> {
-    ["XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP"]
-        .into_iter()
-        .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))
+    let desktops = compass_xdg::xdg_dirs::current_desktops();
+    if desktops.is_empty() {
+        None
+    } else {
+        Some(desktops.join(":"))
+    }
 }
 
 /// What the wlroots track can use on this compositor.

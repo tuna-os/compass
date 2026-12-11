@@ -1,7 +1,8 @@
 //! The handful of XDG base-directory lookups the core needs.
 //!
-//! Everything here reads process environment variables. Nothing else in this crate does, so a
-//! test that avoids these functions cannot accidentally touch the invoking user's home directory.
+//! These names are kept so callers do not have to change; the lookups delegate to `compass-xdg`,
+//! which owns the rules. Nothing else in this crate reads the process environment, so a test that
+//! avoids these functions cannot accidentally touch the invoking user's home directory.
 
 use std::path::{Path, PathBuf};
 
@@ -35,10 +36,7 @@ pub fn sandbox_data_roots_for(in_flatpak: bool, home: Option<&Path>) -> Vec<Path
 /// `$XDG_DATA_HOME`, falling back to `~/.local/share`.
 #[must_use]
 pub fn data_home() -> Option<PathBuf> {
-    match std::env::var_os("XDG_DATA_HOME") {
-        Some(value) if !value.is_empty() => Some(PathBuf::from(value)),
-        _ => dirs::data_dir(),
-    }
+    compass_xdg::data_home()
 }
 
 /// `$XDG_STATE_HOME/compass`, falling back to `~/.local/state/compass`: the
@@ -46,11 +44,7 @@ pub fn data_home() -> Option<PathBuf> {
 /// onboarding record live.
 #[must_use]
 pub fn state_dir() -> Option<PathBuf> {
-    let state = match std::env::var_os("XDG_STATE_HOME") {
-        Some(value) if !value.is_empty() => PathBuf::from(value),
-        _ => home_dir()?.join(".local/state"),
-    };
-    Some(state.join("compass"))
+    compass_xdg::brand::state_home().map(|state| state.join("compass"))
 }
 
 /// The engine's log file's name, in [`state_dir`].
@@ -84,97 +78,20 @@ pub fn cache_home() -> Option<PathBuf> {
 /// `$XDG_DATA_DIRS`, falling back to [`DEFAULT_DATA_DIRS`].
 #[must_use]
 pub fn data_dirs() -> Vec<PathBuf> {
-    let raw = match std::env::var("XDG_DATA_DIRS") {
-        Ok(value) if !value.is_empty() => value,
-        _ => DEFAULT_DATA_DIRS.to_owned(),
-    };
-
-    raw.split(':')
-        .filter(|part| !part.is_empty())
-        .map(PathBuf::from)
-        .collect()
+    compass_xdg::data_dirs()
 }
 
 /// The desktop names `OnlyShowIn`/`NotShowIn` are matched against, e.g. `["GNOME"]`.
 ///
-/// Reads `$XDG_CURRENT_DESKTOP`, and falls back to `$XDG_SESSION_DESKTOP` and then
-/// `$DESKTOP_SESSION` when it is unset. See [`desktops_from`] for why.
-#[must_use]
-pub fn current_desktops() -> Vec<String> {
-    let read = |name: &str| std::env::var(name).ok();
-    desktops_from(
-        read("XDG_CURRENT_DESKTOP").as_deref(),
-        read("XDG_SESSION_DESKTOP").as_deref(),
-        read("DESKTOP_SESSION").as_deref(),
-    )
-}
+/// Re-exported from `compass_xdg::xdg_dirs::current_desktops`, the one owner of the rule:
+/// `$XDG_CURRENT_DESKTOP`, then `$XDG_SESSION_DESKTOP`, then `$DESKTOP_SESSION`.
+pub use compass_xdg::xdg_dirs::current_desktops;
 
-/// The desktop names, from the three variables that carry them.
+/// The desktop names from the three sources, with their inputs supplied explicitly.
 ///
-/// # Why there is a fallback at all
-///
-/// `$XDG_CURRENT_DESKTOP` is the specified source and the only one the C++ engine reads
-/// (`xdgpp::currentDesktop`). Inside our Flatpak it can be unset -- `doctor` reports it that way
-/// on the VM tier -- and an unset value is not neutral: an entry marked `OnlyShowIn=GNOME` is
-/// then hidden **on GNOME**, which is the opposite of what the key asks for (#97). `NotShowIn`
-/// fails the same way in the other direction, admitting entries meant to be excluded.
-///
-/// So when the specified variable says nothing, two conventional ones are consulted. Both are set
-/// by systemd/logind and the display manager, and neither is a guess about what the desktop *is*
-/// -- they are the session's own record of what it launched.
-///
-/// # Why an inferred name is emitted in two casings
-///
-/// The specification compares these names **case-sensitively**, and `matches_desktop` does
-/// exactly that, byte for byte as the C++ does. But `$XDG_SESSION_DESKTOP` is conventionally
-/// lowercase (`gnome`) while entries are written against the registered name (`GNOME`), so a
-/// fallback that passed the raw value through would find nothing and quietly change no behaviour
-/// at all.
-///
-/// Rather than loosen the comparison -- which would diverge from the C++ everywhere, for the sake
-/// of a case that only arises here -- an INFERRED name is contributed in both its own casing and
-/// ASCII uppercase. `$XDG_CURRENT_DESKTOP` is authoritative and is passed through untouched: when
-/// the session states its identity there is nothing to guess at, and uppercasing e.g.
-/// `X-Cinnamon` would break a name that was already correct.
-#[must_use]
-pub fn desktops_from(
-    current: Option<&str>,
-    session: Option<&str>,
-    desktop_session: Option<&str>,
-) -> Vec<String> {
-    let split = |raw: &str| -> Vec<String> {
-        raw.split(':')
-            .map(str::trim)
-            .filter(|part| !part.is_empty())
-            .map(str::to_owned)
-            .collect()
-    };
-
-    // The authoritative source, verbatim.
-    let authoritative = current.map(split).unwrap_or_default();
-    if !authoritative.is_empty() {
-        return authoritative;
-    }
-
-    // Inferred, in both casings. `first()` rather than a merge of the two: they name the same
-    // session, and a session that set only the second is not also running the first.
-    let inferred = [session, desktop_session]
-        .into_iter()
-        .flatten()
-        .map(split)
-        .find(|names| !names.is_empty())
-        .unwrap_or_default();
-
-    let mut out = Vec::with_capacity(inferred.len() * 2);
-    for name in inferred {
-        let upper = name.to_ascii_uppercase();
-        if upper != name {
-            out.push(upper);
-        }
-        out.push(name);
-    }
-    out
-}
+/// Re-exported from `compass_xdg::xdg_dirs::desktops_from` so existing callers and tests keep
+/// their name; see that function for why an inferred name is emitted in both casings.
+pub use compass_xdg::xdg_dirs::desktops_from;
 
 /// The directories in `$PATH`.
 #[must_use]
@@ -188,6 +105,7 @@ pub fn exec_search_path() -> Vec<PathBuf> {
 mod tests {
     use super::desktops_from;
 
+    type DesktopsFrom = fn(Option<&str>, Option<&str>, Option<&str>) -> Vec<String>;
     #[test]
     fn the_specified_variable_wins_and_is_passed_through_verbatim() {
         assert_eq!(
@@ -258,6 +176,20 @@ mod tests {
         assert_eq!(
             desktops_from(Some(" GNOME : Unity "), None, None),
             ["GNOME", "Unity"]
+        );
+    }
+
+    #[test]
+    fn the_core_names_are_re_exports_of_the_compass_xdg_rule() {
+        let from_core: DesktopsFrom = crate::xdg_dirs::desktops_from;
+        assert_eq!(
+            from_core(Some("GNOME"), None, None),
+            compass_xdg::xdg_dirs::desktops_from(Some("GNOME"), None, None)
+        );
+        let current_from_core: fn() -> Vec<String> = crate::xdg_dirs::current_desktops;
+        assert_eq!(
+            current_from_core(),
+            compass_xdg::xdg_dirs::current_desktops()
         );
     }
 }
