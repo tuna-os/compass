@@ -480,6 +480,9 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
             favicon_service,
             remote_icons: true,
             onboarding: onboarding_due(),
+            onboarding_hints: !compass_core::onboarding::disabled_by(
+                std::env::var_os(compass_core::onboarding::DISABLE_ENV).as_deref(),
+            ),
             ..compass_ui::AppFlags::default()
         };
 

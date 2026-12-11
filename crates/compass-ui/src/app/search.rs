@@ -199,6 +199,7 @@ impl LauncherApp {
                     return self.run_extension_command(index);
                 }
                 if let Some(RootRow::Shortcut(index)) = self.selected_row() {
+                    self.finish_hint(crate::app::hints::Hint::Quicklinks);
                     return self.open_shortcut_at(index);
                 }
                 if let Some(RootRow::Script(index)) = self.selected_row() {

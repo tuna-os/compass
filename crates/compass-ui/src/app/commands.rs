@@ -15,6 +15,7 @@ impl LauncherApp {
         command: &'static compass_core::commands::BuiltinCommand,
     ) -> Task<Message> {
         use compass_core::commands::CommandKind;
+        self.finish_hint_for(command.kind);
         self.panel = None;
         let record = match self.backend.clone() {
             Some(backend) => {
