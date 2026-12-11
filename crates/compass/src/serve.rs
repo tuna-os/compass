@@ -431,6 +431,22 @@ impl EngineState {
     pub fn query(&self, text: &str) -> Vec<QueryHit> {
         self.search.query(text, &self.extensions.launches)
     }
+
+    /// The hits a desktop shell's overview may be shown: built-in commands,
+    /// extension commands and quicklinks, by name. Applications are the
+    /// shell's own, and nothing the user has copied, opened or asked is here.
+    #[must_use]
+    pub fn shell_query(&self, text: &str) -> Vec<QueryHit> {
+        self.search
+            .query_where(text, &self.extensions.launches, |hit| {
+                matches!(
+                    hit,
+                    compass_core::RootHit::Command { .. }
+                        | compass_core::RootHit::Extension { .. }
+                        | compass_core::RootHit::Shortcut { .. }
+                )
+            })
+    }
 }
 
 /// The application database as a request sees it: the index, the
@@ -742,6 +758,10 @@ pub async fn run(socket: &SocketPath, hotkey: bool) -> Result<()> {
 
     // Rhai scripts' hot reload.
     tokio::spawn(crate::rhai_scripts::watch(Arc::clone(&state)));
+
+    // The overview's search provider. Detached: a session bus that is absent
+    // or refuses the name costs the overview results, never the socket.
+    tokio::spawn(crate::shell_search::run(Arc::clone(&state)));
 
     // Other applications' tray icons, followed from start-up as the C++
     // host does, so Search Tray lists them at once.

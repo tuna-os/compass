@@ -25,6 +25,12 @@ pub enum IconArt {
     Raster(PathBuf),
     /// An SVG: `iced::widget::svg`.
     Vector(PathBuf),
+    /// A raster already read through [`compass_core::file_read`]: the path
+    /// named a file another program controls, and the renderer must not open
+    /// it again.
+    RasterBytes(PathBuf, iced::widget::image::Handle),
+    /// An SVG already read through [`compass_core::file_read`].
+    VectorBytes(PathBuf, iced::widget::svg::Handle),
 }
 
 impl IconArt {
@@ -32,8 +38,18 @@ impl IconArt {
     #[must_use]
     pub fn path(&self) -> &Path {
         match self {
-            IconArt::Raster(path) | IconArt::Vector(path) => path,
+            IconArt::Raster(path)
+            | IconArt::Vector(path)
+            | IconArt::RasterBytes(path, _)
+            | IconArt::VectorBytes(path, _) => path,
         }
+    }
+
+    /// Whether this art carries the bytes read from its file, rather than a
+    /// path Iced has to open.
+    #[must_use]
+    pub fn is_loaded(&self) -> bool {
+        matches!(self, IconArt::RasterBytes(..) | IconArt::VectorBytes(..))
     }
 }
 
@@ -52,6 +68,30 @@ pub fn classify(path: &Path) -> Option<IconArt> {
     match extension.as_str() {
         "svg" => Some(IconArt::Vector(path.to_path_buf())),
         "png" | "jpg" | "jpeg" => Some(IconArt::Raster(path.to_path_buf())),
+        _ => None,
+    }
+}
+
+/// The icon at `path`, read as far as another program's file may be.
+///
+/// The path is checked to be an ordinary file of at most
+/// [`MAX_ICON_BYTES`](compass_core::file_read::MAX_ICON_BYTES) and read once
+/// here. The returned art carries the bytes for the renderer, so a path that
+/// changes after this call is never followed. A directory, a pipe or an
+/// oversized file is `None`.
+#[must_use]
+pub fn load(path: &Path) -> Option<IconArt> {
+    let bytes =
+        compass_core::file_read::read(path, compass_core::file_read::MAX_ICON_BYTES).ok()?;
+    match classify(path)? {
+        IconArt::Raster(path) => Some(IconArt::RasterBytes(
+            path,
+            iced::widget::image::Handle::from_bytes(bytes),
+        )),
+        IconArt::Vector(path) => Some(IconArt::VectorBytes(
+            path,
+            iced::widget::svg::Handle::from_memory(bytes),
+        )),
         _ => None,
     }
 }
@@ -622,27 +662,62 @@ pub fn rasterize(art: &IconArt, side: u32, tint: Option<[u8; 3]>) -> Option<(u32
             Some((rgba.width(), rgba.height(), rgba.into_raw()))
         }
         IconArt::Vector(path) => {
-            use resvg::{tiny_skia, usvg};
             let data = std::fs::read(path).ok()?;
-            let tree = usvg::Tree::from_data(&data, &usvg::Options::default()).ok()?;
-            let mut pixmap = tiny_skia::Pixmap::new(side, side)?;
-            let size = tree.size();
-            let full = side as f32;
-            let scale = (full / size.width()).min(full / size.height());
-            let transform = tiny_skia::Transform::from_scale(scale, scale).post_translate(
-                (full - size.width() * scale) / 2.0,
-                (full - size.height() * scale) / 2.0,
-            );
-            resvg::render(&tree, transform, &mut pixmap.as_mut());
-            let mut rgba = Vec::with_capacity((side * side * 4) as usize);
-            for pixel in pixmap.pixels() {
-                let straight = pixel.demultiply();
-                let [r, g, b] = tint.unwrap_or([straight.red(), straight.green(), straight.blue()]);
-                rgba.extend_from_slice(&[r, g, b, straight.alpha()]);
-            }
-            Some((side, side, rgba))
+            rasterize_svg(&data, side, tint)
+        }
+        IconArt::RasterBytes(_, handle) => {
+            let decoded = image::load_from_memory(image_bytes(handle)?).ok()?;
+            let fitted = if decoded.width() > side || decoded.height() > side {
+                decoded.resize(side, side, image::imageops::FilterType::Triangle)
+            } else {
+                decoded
+            };
+            let rgba = fitted.to_rgba8();
+            Some((rgba.width(), rgba.height(), rgba.into_raw()))
+        }
+        IconArt::VectorBytes(_, handle) => {
+            let data = svg_bytes(handle)?;
+            rasterize_svg(data, side, tint)
         }
     }
+}
+
+/// The encoded bytes a [`iced::widget::image::Handle`] made by
+/// [`load`] carries.
+fn image_bytes(handle: &iced::widget::image::Handle) -> Option<&[u8]> {
+    match handle {
+        iced::widget::image::Handle::Bytes(_, bytes) => Some(bytes.as_ref()),
+        _ => None,
+    }
+}
+
+/// The encoded bytes an SVG handle made by [`load`] carries.
+fn svg_bytes(handle: &iced::widget::svg::Handle) -> Option<&[u8]> {
+    match handle.data() {
+        iced_core::svg::Data::Bytes(bytes) => Some(bytes.as_ref()),
+        iced_core::svg::Data::Path(_) => None,
+    }
+}
+
+fn rasterize_svg(data: &[u8], side: u32, tint: Option<[u8; 3]>) -> Option<(u32, u32, Vec<u8>)> {
+    use resvg::{tiny_skia, usvg};
+    let tree = usvg::Tree::from_data(data, &usvg::Options::default()).ok()?;
+    let mut pixmap = tiny_skia::Pixmap::new(side, side)?;
+    let size = tree.size();
+    let full = side as f32;
+    let scale = (full / size.width()).min(full / size.height());
+    let transform = tiny_skia::Transform::from_scale(scale, scale).post_translate(
+        (full - size.width() * scale) / 2.0,
+        (full - size.height() * scale) / 2.0,
+    );
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    let mut rgba = Vec::with_capacity((side * side * 4) as usize);
+    for pixel in pixmap.pixels() {
+        let straight = pixel.demultiply();
+        let [r, g, b] = tint.unwrap_or([straight.red(), straight.green(), straight.blue()]);
+        rgba.extend_from_slice(&[r, g, b, straight.alpha()]);
+    }
+    Some((side, side, rgba))
 }
 
 /// A masked image's file, mask and tint.
@@ -1148,6 +1223,49 @@ mod tests {
                 .is_none(),
             "a file that cannot be drawn is none, and the row keeps its initial"
         );
+    }
+
+    #[test]
+    fn an_icon_read_through_the_bounded_reader_is_drawn_from_its_bytes() {
+        use compass_core::image_url::ImageMask;
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("avatar.png");
+        image::RgbaImage::from_pixel(4, 2, image::Rgba([10, 20, 30, 255]))
+            .save(&png)
+            .unwrap();
+        let svg = dir.path().join("dot.svg");
+        std::fs::write(
+            &svg,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="red"/></svg>"#,
+        )
+        .unwrap();
+        let raster = load(&png).expect("an ordinary png");
+        let vector = load(&svg).expect("an ordinary svg");
+        assert!(raster.is_loaded());
+        assert!(vector.is_loaded());
+        let (width, height, pixels) = rasterize(&raster, 8, None).expect("from bytes");
+        assert_eq!((width, height), (4, 2), "a smaller image is not enlarged");
+        assert_eq!(&pixels[..4], &[10, 20, 30, 255]);
+        assert!(rasterize(&vector, 8, None).is_some());
+        assert!(
+            MaskedCache::default()
+                .get(&raster, ImageMask::Circle, None)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn a_directory_or_an_oversized_file_is_not_an_icon() {
+        let dir = tempfile::tempdir().unwrap();
+        let masquerade = dir.path().join("icon.png");
+        std::fs::create_dir(&masquerade).unwrap();
+        assert!(load(&masquerade).is_none());
+        let huge = dir.path().join("huge.svg");
+        let file = std::fs::File::create(&huge).unwrap();
+        file.set_len(compass_core::file_read::MAX_ICON_BYTES + 1)
+            .unwrap();
+        assert!(load(&huge).is_none());
+        assert!(load(&dir.path().join("missing.png")).is_none());
     }
 
     #[test]

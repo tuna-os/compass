@@ -60,6 +60,15 @@ pub(crate) fn interface_accent() -> Option<String> {
     gsettings_string("org.gnome.desktop.interface", "accent-color")
 }
 
+/// `org.gnome.desktop.interface text-scaling-factor`, when it reads as a
+/// positive number.
+#[must_use]
+pub(crate) fn interface_text_scale() -> Option<f32> {
+    gsettings_string("org.gnome.desktop.interface", "text-scaling-factor")
+        .and_then(|raw| raw.parse::<f32>().ok())
+        .filter(|factor| factor.is_finite() && *factor > 0.0)
+}
+
 /// The family extracted from a Pango description, if non-empty.
 fn family_from_description(description: &str) -> Option<String> {
     let family = compass_ui::typography::family_from_description(description);

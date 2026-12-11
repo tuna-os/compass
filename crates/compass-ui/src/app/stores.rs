@@ -45,6 +45,12 @@ impl<'a> iced::widget::markdown::Viewer<'a, Message> for StoreMarkdown<'a> {
                 crate::icons::IconArt::Vector(path) => {
                     iced::widget::svg(path.clone()).width(Length::Fill).into()
                 }
+                crate::icons::IconArt::RasterBytes(_, handle) => {
+                    image(handle.clone()).width(Length::Shrink).into()
+                }
+                crate::icons::IconArt::VectorBytes(_, handle) => {
+                    iced::widget::svg(handle.clone()).width(Length::Fill).into()
+                }
             },
             _ => {
                 let _ = alt;
@@ -201,6 +207,14 @@ impl LauncherApp {
                     .height(Length::Fixed(18.0))
                     .into(),
                 crate::icons::IconArt::Vector(path) => iced::widget::svg(path.clone())
+                    .width(Length::Fixed(18.0))
+                    .height(Length::Fixed(18.0))
+                    .into(),
+                crate::icons::IconArt::RasterBytes(_, handle) => image(handle.clone())
+                    .width(Length::Fixed(18.0))
+                    .height(Length::Fixed(18.0))
+                    .into(),
+                crate::icons::IconArt::VectorBytes(_, handle) => iced::widget::svg(handle.clone())
                     .width(Length::Fixed(18.0))
                     .height(Length::Fixed(18.0))
                     .into(),
@@ -865,6 +879,12 @@ impl LauncherApp {
                     }
                     crate::icons::IconArt::Vector(path) => {
                         iced::widget::svg(path.clone()).width(Length::Fill).into()
+                    }
+                    crate::icons::IconArt::RasterBytes(_, handle) => {
+                        image(handle.clone()).width(Length::Fill).into()
+                    }
+                    crate::icons::IconArt::VectorBytes(_, handle) => {
+                        iced::widget::svg(handle.clone()).width(Length::Fill).into()
                     }
                 };
                 body = body.push(shot);

@@ -357,6 +357,9 @@ impl LauncherApp {
         if let Some(link) = &self.view.typography_link {
             streams.push(link.subscription().map(Message::TypographyChanged));
         }
+        if let Some(link) = &self.view.interface_link {
+            streams.push(link.subscription().map(Message::InterfaceChanged));
+        }
         if let Some(link) = &self.config_link {
             streams.push(link.subscription().map(Message::ConfigReloaded));
         }

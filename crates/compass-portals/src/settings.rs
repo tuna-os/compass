@@ -22,7 +22,8 @@
 use std::time::Duration;
 
 use ashpd::desktop::settings::{
-    APPEARANCE_NAMESPACE, COLOR_SCHEME_KEY, ColorScheme as AshpdColorScheme, Settings,
+    ACCENT_COLOR_SCHEME_KEY, APPEARANCE_NAMESPACE, COLOR_SCHEME_KEY,
+    ColorScheme as AshpdColorScheme, Settings,
 };
 use futures_util::{Stream, StreamExt};
 
@@ -99,6 +100,37 @@ pub const INTERFACE_FONT_NAMESPACE: &str = "org.gnome.desktop.interface";
 /// Key for the interface font.
 pub const INTERFACE_FONT_KEY: &str = "font-name";
 
+/// Key for GNOME's named accent (`blue`, `green`, …) in
+/// [`INTERFACE_FONT_NAMESPACE`], which older portals answer when they do not
+/// have `org.freedesktop.appearance accent-color` yet.
+pub const INTERFACE_ACCENT_KEY: &str = "accent-color";
+/// Key for GNOME's text scaling factor (a `d`, 1.0 by default, 1.25 for
+/// Large Text) in [`INTERFACE_FONT_NAMESPACE`].
+pub const TEXT_SCALING_KEY: &str = "text-scaling-factor";
+
+/// The desktop's accent, in whichever form the portal gave it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DesktopAccent {
+    /// `org.freedesktop.appearance accent-color`: any colour, as sRGB
+    /// channels from 0 to 1. libadwaita maps it to the nearest of its own.
+    Rgb([f64; 3]),
+    /// `org.gnome.desktop.interface accent-color`: one of libadwaita's names.
+    Named(String),
+}
+
+impl DesktopAccent {
+    /// From the cross-desktop key's channels. The specification says a value
+    /// outside 0 to 1 means the desktop has no accent, so that is `None`.
+    #[must_use]
+    pub fn from_rgb(red: f64, green: f64, blue: f64) -> Option<Self> {
+        let channels = [red, green, blue];
+        channels
+            .iter()
+            .all(|c| (0.0..=1.0).contains(c))
+            .then_some(Self::Rgb(channels))
+    }
+}
+
 /// Client for `org.freedesktop.portal.Settings`.
 #[derive(Debug, Clone)]
 pub struct SettingsPortal {
@@ -144,6 +176,95 @@ impl SettingsPortal {
         } else {
             Ok(Some(trimmed))
         }
+    }
+
+    /// Read the desktop's accent.
+    ///
+    /// The cross-desktop `org.freedesktop.appearance accent-color` first, as
+    /// libadwaita does; GNOME's named key when the portal does not have it.
+    /// `None` when neither is set, which a caller draws as Adwaita blue.
+    pub async fn accent(&self) -> Result<Option<DesktopAccent>> {
+        let proxy = self.proxy().await?;
+        let rgb = bounded(
+            self.timeout,
+            "Read",
+            proxy.read::<(f64, f64, f64)>(APPEARANCE_NAMESPACE, ACCENT_COLOR_SCHEME_KEY),
+        )
+        .await;
+        if let Ok((red, green, blue)) = rgb
+            && let Some(accent) = DesktopAccent::from_rgb(red, green, blue)
+        {
+            return Ok(Some(accent));
+        }
+        let named = bounded(
+            self.timeout,
+            "Read",
+            proxy.read::<String>(INTERFACE_FONT_NAMESPACE, INTERFACE_ACCENT_KEY),
+        )
+        .await?;
+        let named = named.trim();
+        Ok((!named.is_empty()).then(|| DesktopAccent::Named(named.to_owned())))
+    }
+
+    /// A stream of the accent as either key changes.
+    pub async fn watch_accent(&self) -> Result<impl Stream<Item = DesktopAccent> + use<>> {
+        let proxy = self.proxy().await?;
+        let rgb = bounded(
+            self.timeout,
+            "SettingChanged",
+            proxy.receive_setting_changed_with_args::<(f64, f64, f64)>(
+                APPEARANCE_NAMESPACE,
+                ACCENT_COLOR_SCHEME_KEY,
+            ),
+        )
+        .await?
+        .filter_map(|value| {
+            std::future::ready(
+                value
+                    .ok()
+                    .and_then(|(red, green, blue)| DesktopAccent::from_rgb(red, green, blue)),
+            )
+        });
+        let named = bounded(
+            self.timeout,
+            "SettingChanged",
+            proxy.receive_setting_changed_with_args::<String>(
+                INTERFACE_FONT_NAMESPACE,
+                INTERFACE_ACCENT_KEY,
+            ),
+        )
+        .await?
+        .filter_map(|value| std::future::ready(value.ok().map(DesktopAccent::Named)));
+        Ok(futures_util::stream::select(rgb, named))
+    }
+
+    /// Read GNOME's text scaling factor, if the portal exposes it.
+    pub async fn text_scaling_factor(&self) -> Result<Option<f64>> {
+        let proxy = self.proxy().await?;
+        let factor = bounded(
+            self.timeout,
+            "Read",
+            proxy.read::<f64>(INTERFACE_FONT_NAMESPACE, TEXT_SCALING_KEY),
+        )
+        .await?;
+        Ok((factor.is_finite() && factor > 0.0).then_some(factor))
+    }
+
+    /// A stream of the text scaling factor as it changes.
+    pub async fn watch_text_scaling_factor(&self) -> Result<impl Stream<Item = f64> + use<>> {
+        let proxy = self.proxy().await?;
+        let stream = bounded(
+            self.timeout,
+            "SettingChanged",
+            proxy.receive_setting_changed_with_args::<f64>(
+                INTERFACE_FONT_NAMESPACE,
+                TEXT_SCALING_KEY,
+            ),
+        )
+        .await?;
+        Ok(stream.filter_map(|value| {
+            std::future::ready(value.ok().filter(|f| f.is_finite() && *f > 0.0))
+        }))
     }
 
     async fn proxy(&self) -> Result<Settings> {

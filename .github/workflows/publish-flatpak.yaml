@@ -1,19 +1,22 @@
-# Publishes the Flatpak to the TunaOS remote (https://tunaos.org/flatpak/).
+# Pushes the tested Flatpak to ghcr.io/tuna-os/compass.
 #
 # It does not build anything. flatpak.yaml is the one definition of how the
 # Flatpak is built, and it already builds, installs and smoke-tests it on every
 # push to main that touches the engine, once per architecture on a native
 # runner. This takes the single-file bundles that run uploaded (x86_64 and
-# aarch64), turns each into the OCI image the remote serves, pushes them to
-# ghcr.io/tuna-os/compass, and records their digests in the remote's index,
-# which lives in tuna-os/docs (static/flatpak/index/static).
+# aarch64), turns each into an OCI image and pushes them to
+# ghcr.io/tuna-os/compass.
+#
+# It no longer records them in the tuna-os Flatpak remote's index
+# (tunaos.org/flatpak, static/flatpak/index/static in tuna-os/docs): that
+# remote is retired, and Compass ships on FlatPark (org.tunaos.compass).
 #
 # Rebuilding here instead would mean a second copy of the build — the
 # extension runtime step, the runtime cache, the SDK versions — that drifts
 # from the first. Publishing what was tested is also the point.
 #
 # The app ID is org.tunaos.compass (ADR-0020); the registry path is
-# tuna-os/compass. The index keys on the registry path, so they need not match.
+# tuna-os/compass.
 name: Publish Flatpak
 
 on:
@@ -170,22 +173,6 @@ jobs:
           done
           skopeo copy oci:oci-x86_64 "docker://$IMAGE:latest"
 
-      # The org's shared step: clones tuna-os/docs, updates this app's entry in
-      # static/flatpak/index/static and pushes, retrying when another app's
-      # publish lands first. Once per architecture, as the reusable workflow
-      # does: the index keeps one image per architecture under a repo name.
-      - name: Update the remote's index (tuna-os/docs), x86_64
-        uses: tuna-os/.github/.github/actions/publish-flatpak-index@main
-        with:
-          oci-dir: oci-x86_64
-          repo-name: tuna-os/compass
-          tags: latest
-          ssh-key: ${{ secrets.FLATPAK_INDEX_DEPLOY_KEY }}
-
-      - name: Update the remote's index (tuna-os/docs), aarch64
-        uses: tuna-os/.github/.github/actions/publish-flatpak-index@main
-        with:
-          oci-dir: oci-aarch64
-          repo-name: tuna-os/compass
-          tags: latest
-          ssh-key: ${{ secrets.FLATPAK_INDEX_DEPLOY_KEY }}
+      # No index update: the tuna-os Flatpak remote (tunaos.org/flatpak, its
+      # index in tuna-os/docs) is retired. Users install Compass from
+      # FlatPark (org.tunaos.compass), which repackages the release download.

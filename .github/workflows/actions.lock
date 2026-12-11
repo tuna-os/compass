@@ -59,7 +59,6 @@ workflows:
     '.github/workflows/publish-flatpak.yaml':
         - 'actions/checkout@v4.4.0'
         - 'actions/download-artifact@v4.3.0'
-        - 'tuna-os/.github@main'
     '.github/workflows/ratchet.yaml':
         - 'actions/checkout@v4.4.0'
         - 'tuna-os/.github@8ecf20e5800fd80bde03d572ab1e3bbcb5b2cf17'
@@ -84,6 +83,8 @@ workflows:
         - 'actions/checkout@v4.4.0'
         - 'actions/download-artifact@v4.3.0'
         - 'actions/upload-artifact@v4.6.2'
+    '.github/workflows/unreleased-security-fixes.yaml':
+        - 'actions/checkout@v4.4.0'
     '.github/workflows/vm-tier.yaml':
         - 'actions/checkout@v4.4.0'
         - 'actions/download-artifact@v4.3.0'
@@ -192,11 +193,6 @@ dependencies:
     'tuna-os/.github@8ecf20e5800fd80bde03d572ab1e3bbcb5b2cf17':
         ref: 'main'
         commit: 'sha1-8ecf20e5800fd80bde03d572ab1e3bbcb5b2cf17'
-        owner_id: 223733964
-        repo_id: 1187761922
-    'tuna-os/.github@main':
-        ref: 'main'
-        commit: 'sha1-4078f531ac74703f203bde835ef6c25e9321b97b'
         owner_id: 223733964
         repo_id: 1187761922
     'zizmorcore/zizmor-action@v0.8.1':
