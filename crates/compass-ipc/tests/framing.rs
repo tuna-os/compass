@@ -509,6 +509,19 @@ fn all_requests() -> Vec<Request> {
         Request::BrowserFocusWait {
             browser_id: "org.mozilla.firefox".into(),
         },
+        Request::ListSearchProviders,
+        Request::SearchProviders {
+            query: "quarterly report".into(),
+        },
+        Request::ActivateSearchProviderResult {
+            provider_id: "org.tunaos.letters".into(),
+            result_id: "doc-1".into(),
+            terms: vec!["quarterly".into(), "report".into()],
+        },
+        Request::LaunchSearchProvider {
+            provider_id: "org.tunaos.letters".into(),
+            terms: vec!["quarterly".into()],
+        },
     ]
 }
 
@@ -1135,6 +1148,27 @@ fn all_responses() -> Vec<Response> {
         }),
         Response::BrowserFocus { tab_id: Some(7) },
         Response::BrowserFocus { tab_id: None },
+        Response::SearchProviders {
+            providers: vec![compass_ipc::SearchProviderSummary {
+                id: "org.tunaos.letters".into(),
+                desktop_id: Some("org.tunaos.letters.desktop".into()),
+                enabled: true,
+            }],
+        },
+        Response::SearchProviderResults {
+            groups: vec![compass_ipc::SearchProviderGroup {
+                provider_id: "org.tunaos.letters".into(),
+                desktop_id: Some("org.tunaos.letters.desktop".into()),
+                results: vec![compass_ipc::SearchProviderHit {
+                    id: "doc-1".into(),
+                    name: "Quarterly Report".into(),
+                    description: Some("~/Documents/report.odt".into()),
+                    icon: Some(compass_ipc::SearchProviderIcon::Themed(
+                        "x-office-document".into(),
+                    )),
+                }],
+            }],
+        },
     ]
 }
 
@@ -1271,6 +1305,10 @@ fn request_variants_are_exhaustive() {
             | Request::ClipboardStatus
             | Request::BrowserTabs { .. }
             | Request::BrowserFocusWait { .. }
+            | Request::ListSearchProviders
+            | Request::SearchProviders { .. }
+            | Request::ActivateSearchProviderResult { .. }
+            | Request::LaunchSearchProvider { .. }
             | Request::WindowOutcome(_) => {}
         }
     }
@@ -1343,6 +1381,8 @@ fn response_variants_are_exhaustive() {
             | Response::LoginStart { .. }
             | Response::ClipboardStatus(_)
             | Response::BrowserFocus { .. }
+            | Response::SearchProviders { .. }
+            | Response::SearchProviderResults { .. }
             | Response::Window(_) => {}
         }
     }

@@ -70,6 +70,7 @@ fn info(id: &str, bus_name: &str) -> ProviderInfo {
         bus_name: bus_name.to_owned(),
         object_path: "/mock/SearchProvider".to_owned(),
         version: 2,
+        default_disabled: false,
     }
 }
 
@@ -191,4 +192,36 @@ async fn results_are_capped_activated_and_narrowed() {
         calls.contains(&r#"launch ["my", "doc"]"#.to_owned()),
         "{calls:?}"
     );
+}
+
+#[tokio::test]
+async fn search_with_previous_uses_subsearch_on_refinement() {
+    let Some(bus) = bus::start_or_skip("search_with_previous_uses_subsearch_on_refinement") else {
+        return;
+    };
+    let calls = serve(
+        bus.address(),
+        "org.mock.Fast",
+        vec!["a", "b", "c"],
+        Duration::ZERO,
+    )
+    .await;
+    let provider = info("fast", "org.mock.Fast");
+    let client = client(bus.address()).await.with_max_results(2);
+
+    let first = client
+        .search_with_previous(&[provider.clone()], &terms("doc"), &HashMap::new())
+        .await;
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].1, ["a", "b", "c"]);
+
+    let mut previous = HashMap::new();
+    previous.insert(first[0].0.provider.id.clone(), first[0].1.clone());
+    let second = client
+        .search_with_previous(&[provider], &terms("doc report"), &previous)
+        .await;
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0].1, ["a"]);
+    assert_eq!(second[0].0.results.len(), 1);
+    assert_eq!(calls.lock().unwrap().len(), 1, "second call used subsearch");
 }

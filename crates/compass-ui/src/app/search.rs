@@ -13,6 +13,10 @@ use super::{
     focus_search, next_selection,
 };
 
+/// Debounce before sending keystrokes over D-Bus to `SearchProvider2`
+/// providers, so rapid typing does not wake sleeping apps on every letter.
+const PROVIDER_SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(150);
+
 impl LauncherApp {
     /// The root search's own messages: the query, the engine's answer, the
     /// selection, launching and the catalog moving under it.
@@ -115,6 +119,7 @@ impl LauncherApp {
                             self.apply_fallbacks();
                             self.apply_favorites();
                             self.apply_update();
+                            self.apply_provider_results();
                             self.warm_icons();
                         } else {
                             self.error = Some(
@@ -127,20 +132,27 @@ impl LauncherApp {
                 if self.query.is_empty() {
                     return crate::scroll::reveal_root_selection();
                 }
-                self.results_settling = true;
-                let settled = Task::perform(
-                    async move {
-                        // The launcher runs its tasks on tokio. Without a
-                        // timer (a test driving the task on a plain executor)
-                        // the answer is described at once.
-                        if tokio::runtime::Handle::try_current().is_ok() {
-                            tokio::time::sleep(RESULTS_SETTLE).await;
-                        }
-                        generation
-                    },
-                    Message::ResultsSettled,
-                );
-                Task::batch([crate::scroll::reveal_root_selection(), settled])
+                self.settle_results_task(generation)
+            }
+            Message::ProviderSearchCompleted { generation, result } => {
+                if generation != self.search_generation {
+                    return Task::none();
+                }
+                self.provider_search_task = None;
+                match result {
+                    Ok(groups) => {
+                        self.provider_results = groups;
+                        self.apply_provider_results();
+                        self.warm_icons();
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "external search provider query failed");
+                    }
+                }
+                if self.query.is_empty() {
+                    return crate::scroll::reveal_root_selection();
+                }
+                self.settle_results_task(generation)
             }
             Message::ResultsSettled(generation) => {
                 if generation == self.search_generation {
@@ -209,6 +221,9 @@ impl LauncherApp {
                 if let Some(RootRow::Fallback(fallback)) = self.selected_row() {
                     return self.open_fallback(fallback);
                 }
+                if let Some(RootRow::SearchProvider(group_idx, hit_idx)) = self.selected_row() {
+                    return self.activate_search_provider_result(group_idx, hit_idx);
+                }
                 let Some(item) = self.selected_item() else {
                     return Task::none();
                 };
@@ -262,7 +277,7 @@ impl LauncherApp {
     /// panel names it; `None` with nothing selected.
     pub(super) fn root_primary_action(&self) -> Option<&'static str> {
         Some(match self.selected_row()? {
-            RootRow::App(_) | RootRow::RhaiScript(_) => "Open",
+            RootRow::App(_) | RootRow::RhaiScript(_) | RootRow::SearchProvider(_, _) => "Open",
             RootRow::Command(_) | RootRow::Extension(_) => "Open command",
             RootRow::Calculator => "Copy answer",
             RootRow::Shortcut(_) => "Open shortcut",
@@ -271,6 +286,23 @@ impl LauncherApp {
             RootRow::Fallback(_) => "Open command",
             RootRow::Update => "View release notes",
         })
+    }
+
+    fn settle_results_task(&mut self, generation: u64) -> Task<Message> {
+        self.results_settling = true;
+        let settled = Task::perform(
+            async move {
+                // The launcher runs its tasks on tokio. Without a
+                // timer (a test driving the task on a plain executor)
+                // the answer is described at once.
+                if tokio::runtime::Handle::try_current().is_ok() {
+                    tokio::time::sleep(RESULTS_SETTLE).await;
+                }
+                generation
+            },
+            Message::ResultsSettled,
+        );
+        Task::batch([crate::scroll::reveal_root_selection(), settled])
     }
 
     /// Re-rank against the current query.
@@ -286,13 +318,29 @@ impl LauncherApp {
             self.selected = 0;
             let query = self.query.clone();
             let generation = self.search_generation;
-            let (task, handle) =
-                Task::perform(async move { backend.search(query).await }, move |result| {
-                    Message::SearchCompleted { generation, result }
-                })
-                .abortable();
-            self.search_task = Some(handle.abort_on_drop());
-            return task;
+            let local_backend = Arc::clone(&backend);
+            let local_query = query.clone();
+            let (local_task, local_handle) = Task::perform(
+                async move { local_backend.search(local_query).await },
+                move |result| Message::SearchCompleted { generation, result },
+            )
+            .abortable();
+            self.search_task = Some(local_handle.abort_on_drop());
+            if query.trim().is_empty() {
+                return local_task;
+            }
+            let (provider_task, provider_handle) = Task::perform(
+                async move {
+                    if tokio::runtime::Handle::try_current().is_ok() {
+                        tokio::time::sleep(PROVIDER_SEARCH_DEBOUNCE).await;
+                    }
+                    backend.search_providers(query).await
+                },
+                move |result| Message::ProviderSearchCompleted { generation, result },
+            )
+            .abortable();
+            self.provider_search_task = Some(provider_handle.abort_on_drop());
+            return Task::batch([local_task, provider_task]);
         }
         self.search();
         crate::scroll::reveal_root_selection()
@@ -301,7 +349,11 @@ impl LauncherApp {
     pub(super) fn cancel_search(&mut self) {
         self.search_generation = self.search_generation.wrapping_add(1);
         self.results_settling = false;
+        self.provider_results.clear();
         if let Some(handle) = self.search_task.take() {
+            handle.abort();
+        }
+        if let Some(handle) = self.provider_search_task.take() {
             handle.abort();
         }
     }
@@ -397,6 +449,108 @@ impl LauncherApp {
             .map(RootRow::Fallback)
             .collect();
         self.results.extend(fallbacks);
+    }
+
+    /// Places enabled `SearchProvider2` groups after local results and before
+    /// fallbacks, keeping the user's current selection valid.
+    pub(super) fn apply_provider_results(&mut self) {
+        self.results
+            .retain(|row| !matches!(row, RootRow::SearchProvider(_, _)));
+        if self.query.trim().is_empty()
+            || self.provider_scope.is_some()
+            || self.provider_results.is_empty()
+        {
+            return;
+        }
+        let insert_at = self
+            .results
+            .iter()
+            .position(|row| matches!(row, RootRow::Fallback(_)))
+            .unwrap_or(self.results.len());
+        let rows: Vec<RootRow> = self
+            .provider_results
+            .iter()
+            .enumerate()
+            .flat_map(|(group_idx, group)| {
+                (0..group.results.len())
+                    .map(move |hit_idx| RootRow::SearchProvider(group_idx, hit_idx))
+            })
+            .collect();
+        self.results.splice(insert_at..insert_at, rows);
+        if self.results.is_empty() {
+            self.selected = 0;
+        } else {
+            self.selected = self.selected.min(self.results.len() - 1);
+        }
+    }
+
+    /// Resolves `(group_idx, hit_idx)` in `provider_results`.
+    pub(super) fn search_provider_hit(
+        &self,
+        group_idx: usize,
+        hit_idx: usize,
+    ) -> Option<(
+        &crate::backend::SearchProviderGroup,
+        &crate::backend::SearchProviderHit,
+    )> {
+        let group = self.provider_results.get(group_idx)?;
+        let hit = group.results.get(hit_idx)?;
+        Some((group, hit))
+    }
+
+    /// The installed desktop entry matching a search provider's `desktop_id`, if any.
+    pub(super) fn provider_app_item(&self, desktop_id: Option<&str>) -> Option<&super::AppItem> {
+        let desktop_id = desktop_id?;
+        compass_core::search_providers::app_for_desktop_id(&self.app_index, desktop_id)
+    }
+
+    /// Human-readable heading for a `SearchProvider2` group.
+    pub(super) fn provider_display_name(
+        &self,
+        group: &crate::backend::SearchProviderGroup,
+    ) -> String {
+        self.provider_app_item(group.desktop_id.as_deref())
+            .map(|item| item.name().to_owned())
+            .unwrap_or_else(|| group.provider_id.clone())
+    }
+
+    fn search_terms(&self) -> Vec<String> {
+        self.query.split_whitespace().map(str::to_owned).collect()
+    }
+
+    fn activate_search_provider_result(&self, group_idx: usize, hit_idx: usize) -> Task<Message> {
+        let Some(backend) = self.backend.clone() else {
+            return Task::none();
+        };
+        let Some((group, hit)) = self.search_provider_hit(group_idx, hit_idx) else {
+            return Task::none();
+        };
+        let provider_id = group.provider_id.clone();
+        let result_id = hit.id.clone();
+        let terms = self.search_terms();
+        Task::perform(
+            async move {
+                backend
+                    .activate_search_provider_result(provider_id, result_id, terms)
+                    .await
+            },
+            Message::Launched,
+        )
+    }
+
+    pub(super) fn launch_search_provider(&self, group_idx: usize) -> Task<Message> {
+        let Some(backend) = self.backend.clone() else {
+            return Task::none();
+        };
+        let Some(group) = self.provider_results.get(group_idx) else {
+            return Task::none();
+        };
+        let provider_id = group.provider_id.clone();
+        let terms = self.search_terms();
+        Task::perform(
+            async move { backend.launch_search_provider(provider_id, terms).await },
+            Message::Launched,
+        )
     }
 
     /// The fallback a `fallbacks` entry names here, when it names an item
@@ -1036,6 +1190,7 @@ mod tests {
                 | RootRow::Script(_)
                 | RootRow::RhaiScript(_)
                 | RootRow::Fallback(_)
+                | RootRow::SearchProvider(_, _)
                 | RootRow::Calculator
                 | RootRow::Update => None,
             })
@@ -1078,5 +1233,93 @@ mod tests {
         assert!(app.error.is_none(), "{:?}", app.error);
         assert!(matches!(app.results.first(), Some(RootRow::Command(_))));
         assert!(matches!(app.results.get(1), Some(RootRow::App(_))));
+    }
+
+    #[test]
+    fn search_provider_results_group_after_local_results_and_activate() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("org.tunaos.letters.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Letters\nExec=/bin/true\n",
+        )
+        .unwrap();
+        let backend = Arc::new(TestBackend {
+            keys: vec!["applications:alpha".into()],
+            search_provider_groups: vec![crate::backend::SearchProviderGroup {
+                provider_id: "org.tunaos.letters".into(),
+                desktop_id: Some("org.tunaos.letters.desktop".into()),
+                results: vec![crate::backend::SearchProviderHit {
+                    id: "doc-1".into(),
+                    name: "Alpha Proposal".into(),
+                    description: Some("~/Documents/alpha.odt".into()),
+                    icon: Some(crate::backend::SearchProviderIcon::Themed(
+                        "x-office-document".into(),
+                    )),
+                }],
+            }],
+            ..TestBackend::default()
+        });
+        let mut app = backend_app(dir.path(), backend.clone());
+        app.fallbacks = vec!["files:search".into()];
+
+        let task = app.update(Message::QueryChanged("alpha".into()));
+        settle(&mut app, task);
+
+        assert_eq!(app.results.len(), 3);
+        assert!(matches!(app.results[0], RootRow::App(_)));
+        assert_eq!(app.results[1], RootRow::SearchProvider(0, 0));
+        assert!(matches!(app.results[2], RootRow::Fallback(_)));
+
+        // Stale generation from an earlier search is ignored.
+        let stale = app.search_generation.wrapping_sub(1);
+        let _ = app.update(Message::ProviderSearchCompleted {
+            generation: stale,
+            result: Ok(Vec::new()),
+        });
+        assert_eq!(app.results[1], RootRow::SearchProvider(0, 0));
+
+        // Renders the provider heading and result title without panicking.
+        let mut ui = iced_test::simulator(app.view());
+        assert!(ui.find("Letters").is_ok());
+        assert!(ui.find("Alpha Proposal").is_ok());
+
+        // Select the SearchProvider2 result and press Enter to activate it.
+        let _ = app.update(Message::MoveSelection(Direction::Down));
+        assert_eq!(app.selected, 1);
+        assert!(
+            app.state_line()
+                .contains("selected_title=\"Alpha Proposal\" search_provider")
+        );
+        let task = app.update(Message::LaunchSelected);
+        settle(&mut app, task);
+        assert_eq!(
+            backend
+                .activated_provider_results
+                .lock()
+                .unwrap()
+                .as_slice(),
+            [(
+                "org.tunaos.letters".to_owned(),
+                "doc-1".to_owned(),
+                vec!["alpha".to_owned()],
+            )]
+        );
+
+        // Action panel offers "Show all in Letters" (LaunchSearch).
+        let task = app.update(Message::QueryChanged("alpha".into()));
+        settle(&mut app, task);
+        let _ = app.update(Message::MoveSelection(Direction::Down));
+        let _ = app.update(Message::TogglePanel);
+        let show_all = app
+            .panel
+            .as_ref()
+            .and_then(|panel| panel.row_titled("Show all in Letters"))
+            .expect("panel offers LaunchSearch");
+        let task = app.update(Message::PanelClicked(show_all));
+        settle(&mut app, task);
+        assert_eq!(
+            backend.launched_search_providers.lock().unwrap().as_slice(),
+            [("org.tunaos.letters".to_owned(), vec!["alpha".to_owned()])]
+        );
     }
 }

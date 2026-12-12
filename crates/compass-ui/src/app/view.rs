@@ -619,6 +619,27 @@ impl LauncherApp {
                             selected,
                         )
                     }
+                    RootRow::SearchProvider(group_idx, hit_idx) => {
+                        let Some((group, hit)) = self.search_provider_hit(*group_idx, *hit_idx)
+                        else {
+                            continue;
+                        };
+                        let starts_group = position == 0
+                            || !matches!(
+                                self.results.get(position - 1),
+                                Some(RootRow::SearchProvider(prev_group, _)) if prev_group == group_idx
+                            );
+                        if starts_group {
+                            list =
+                                list.push(self.section_heading(self.provider_display_name(group)));
+                        }
+                        self.list_row(
+                            self.search_provider_icon(group, hit, selected),
+                            hit.name.clone(),
+                            self.subtitles.then(|| hit.description.clone()).flatten(),
+                            selected,
+                        )
+                    }
                 };
                 let row: Element<Message> = mouse_area(row)
                     .on_press(Message::ResultClicked(position))

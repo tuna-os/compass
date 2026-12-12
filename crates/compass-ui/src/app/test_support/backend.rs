@@ -167,6 +167,14 @@ pub(crate) struct TestBackend {
     pub(crate) login_failure: Option<String>,
     /// The changes asked for.
     pub(crate) login_changes: std::sync::Mutex<Vec<bool>>,
+    /// External `SearchProvider2` providers reported by `list_search_providers`.
+    pub(crate) search_provider_list: Vec<crate::backend::SearchProviderSummary>,
+    /// External `SearchProvider2` groups returned by `search_providers`.
+    pub(crate) search_provider_groups: Vec<crate::backend::SearchProviderGroup>,
+    /// Activated `SearchProvider2` results: `(provider_id, result_id, terms)`.
+    pub(crate) activated_provider_results: std::sync::Mutex<Vec<(String, String, Vec<String>)>>,
+    /// Launched `SearchProvider2` searches: `(provider_id, terms)`.
+    pub(crate) launched_search_providers: std::sync::Mutex<Vec<(String, Vec<String>)>>,
 }
 
 impl crate::backend::ApplicationBackend for TestBackend {
@@ -1223,5 +1231,45 @@ impl crate::backend::ApplicationBackend for TestBackend {
                 fields: Vec::new(),
             })
         })
+    }
+
+    fn list_search_providers(
+        &self,
+    ) -> crate::backend::BackendFuture<'_, Vec<crate::backend::SearchProviderSummary>> {
+        let list = self.search_provider_list.clone();
+        Box::pin(async move { Ok(list) })
+    }
+
+    fn search_providers(
+        &self,
+        _query: String,
+    ) -> crate::backend::BackendFuture<'_, Vec<crate::backend::SearchProviderGroup>> {
+        let groups = self.search_provider_groups.clone();
+        Box::pin(async move { Ok(groups) })
+    }
+
+    fn activate_search_provider_result(
+        &self,
+        provider_id: String,
+        result_id: String,
+        terms: Vec<String>,
+    ) -> crate::backend::BackendFuture<'_, ()> {
+        self.activated_provider_results
+            .lock()
+            .unwrap()
+            .push((provider_id, result_id, terms));
+        Box::pin(async { Ok(()) })
+    }
+
+    fn launch_search_provider(
+        &self,
+        provider_id: String,
+        terms: Vec<String>,
+    ) -> crate::backend::BackendFuture<'_, ()> {
+        self.launched_search_providers
+            .lock()
+            .unwrap()
+            .push((provider_id, terms));
+        Box::pin(async { Ok(()) })
     }
 }

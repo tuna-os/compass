@@ -72,6 +72,8 @@ pub struct ProviderInfo {
     pub object_path: String,
     /// The interface version.
     pub version: u32,
+    /// Whether the provider asks to start disabled (`DefaultDisabled=true`).
+    pub default_disabled: bool,
 }
 
 /// Reads one description. `id` is the file's name without its suffix.
@@ -112,12 +114,16 @@ pub fn parse_provider(id: &str, text: &str) -> Result<ProviderInfo, Error> {
             .map_err(|_| Error::Description(format!("{id}: Version {raw:?} is not a number")))?,
         None => 1,
     };
+    let default_disabled = values
+        .get("DefaultDisabled")
+        .is_some_and(|value| value.eq_ignore_ascii_case("true"));
     Ok(ProviderInfo {
         id: id.to_owned(),
         desktop_id: values.get("DesktopId").map(|value| (*value).to_owned()),
         bus_name,
         object_path,
         version,
+        default_disabled,
     })
 }
 
@@ -358,9 +364,27 @@ impl SearchProviders {
         terms: &[String],
         previous: Option<&[String]>,
     ) -> Result<ProviderResults, Error> {
+        self.search_one_with_ids(provider, terms, previous)
+            .await
+            .map(|(results, _)| results)
+    }
+
+    /// Like [`Self::search_one`], also returning the full untruncated id list
+    /// from the provider so callers can pass it back on refinement
+    /// (`GetSubsearchResultSet`).
+    ///
+    /// # Errors
+    ///
+    /// As [`search_one`](Self::search_one).
+    pub async fn search_one_with_ids(
+        &self,
+        provider: &ProviderInfo,
+        terms: &[String],
+        previous: Option<&[String]>,
+    ) -> Result<(ProviderResults, Vec<String>), Error> {
         let proxy = self.proxy(provider).await?;
         let terms: Vec<&str> = terms.iter().map(String::as_str).collect();
-        let ids = match previous {
+        let all_ids = match previous {
             Some(previous) => {
                 let previous: Vec<&str> = previous.iter().map(String::as_str).collect();
                 self.bounded(provider, proxy.get_subsearch_result_set(&previous, &terms))
@@ -371,7 +395,7 @@ impl SearchProviders {
                     .await?
             }
         };
-        let ids: Vec<&str> = ids
+        let ids: Vec<&str> = all_ids
             .iter()
             .take(self.max_results)
             .map(String::as_str)
@@ -385,10 +409,13 @@ impl SearchProviders {
                 .filter_map(meta_from_dict)
                 .collect()
         };
-        Ok(ProviderResults {
-            provider: provider.clone(),
-            results,
-        })
+        Ok((
+            ProviderResults {
+                provider: provider.clone(),
+                results,
+            },
+            all_ids,
+        ))
     }
 
     /// Searches every provider at once and returns the ones that answered
@@ -399,19 +426,39 @@ impl SearchProviders {
         providers: &[ProviderInfo],
         terms: &[String],
     ) -> Vec<ProviderResults> {
-        join_all(providers.iter().map(|provider| async move {
-            match self.search_one(provider, terms, None).await {
-                Ok(answer) => Some(answer),
-                Err(err) => {
-                    tracing::warn!(provider = %provider.id, %err, "search provider failed");
-                    None
+        self.search_with_previous(providers, terms, &HashMap::new())
+            .await
+            .into_iter()
+            .map(|(answer, _)| answer)
+            .collect()
+    }
+
+    /// Searches every provider at once, passing any cached `previous` id list
+    /// per provider id (`GetSubsearchResultSet`), and returning each
+    /// provider's answer alongside its untruncated id list for the next
+    /// refinement.
+    pub async fn search_with_previous(
+        &self,
+        providers: &[ProviderInfo],
+        terms: &[String],
+        previous: &HashMap<String, Vec<String>>,
+    ) -> Vec<(ProviderResults, Vec<String>)> {
+        join_all(providers.iter().map(|provider| {
+            let prev = previous.get(&provider.id).map(Vec::as_slice);
+            async move {
+                match self.search_one_with_ids(provider, terms, prev).await {
+                    Ok(answer) => Some(answer),
+                    Err(err) => {
+                        tracing::warn!(provider = %provider.id, %err, "search provider failed");
+                        None
+                    }
                 }
             }
         }))
         .await
         .into_iter()
         .flatten()
-        .filter(|answer| !answer.results.is_empty())
+        .filter(|(answer, _)| !answer.results.is_empty())
         .collect()
     }
 
@@ -478,6 +525,17 @@ mod tests {
             info.desktop_id.as_deref(),
             Some("org.tunaos.Letters.desktop")
         );
+        assert!(!info.default_disabled);
+    }
+
+    #[test]
+    fn parses_default_disabled() {
+        let disabled =
+            "[Shell Search Provider]\nBusName=a.b\nObjectPath=/a\nDefaultDisabled=true\n";
+        assert!(parse_provider("x", disabled).unwrap().default_disabled);
+        let enabled =
+            "[Shell Search Provider]\nBusName=a.b\nObjectPath=/a\nDefaultDisabled=false\n";
+        assert!(!parse_provider("x", enabled).unwrap().default_disabled);
     }
 
     #[test]

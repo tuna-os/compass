@@ -231,6 +231,9 @@ pub enum RootRow {
     RhaiScript(usize),
     /// A fallback offered for the query, under "Use "…" with...".
     Fallback(Fallback),
+    /// A result from a `SearchProvider2` provider, indexed into
+    /// `LauncherApp::provider_results` as `(group_index, result_index)`.
+    SearchProvider(usize, usize),
     /// A newer Compass release, held in `LauncherApp::update`.
     Update,
 }
@@ -384,6 +387,13 @@ pub struct LauncherApp {
     backend: Option<Arc<dyn crate::backend::ApplicationBackend>>,
     search_generation: u64,
     search_task: Option<iced::task::Handle>,
+    provider_search_task: Option<iced::task::Handle>,
+    /// External `SearchProvider2` results for the current query, grouped by provider.
+    provider_results: Vec<crate::backend::SearchProviderGroup>,
+    /// Icon files named by `SearchProvider2` results, read through the bounded reader.
+    provider_file_icons: std::collections::HashMap<String, Option<crate::icons::IconArt>>,
+    /// Discovered `SearchProvider2` providers, loaded for the settings view.
+    search_providers: Vec<crate::backend::SearchProviderSummary>,
     /// The engine answered the root search a moment ago, and assistive
     /// technology is not told until it has stood for [`RESULTS_SETTLE`]:
     /// answers that arrive close together would each change the announced
@@ -772,6 +782,10 @@ impl LauncherApp {
             backend: None,
             search_generation: 0,
             search_task: None,
+            provider_search_task: None,
+            provider_results: Vec::new(),
+            provider_file_icons: std::collections::HashMap::new(),
+            search_providers: Vec::new(),
             results_settling: false,
             link: None,
             exit_on_engine_disconnect: false,
@@ -903,6 +917,7 @@ impl LauncherApp {
             | RootRow::Script(_)
             | RootRow::RhaiScript(_)
             | RootRow::Fallback(_)
+            | RootRow::SearchProvider(_, _)
             | RootRow::Calculator
             | RootRow::Update => None,
         }
@@ -999,6 +1014,7 @@ impl LauncherApp {
             Message::QueryChanged(_)
             | Message::ClockTick
             | Message::SearchCompleted { .. }
+            | Message::ProviderSearchCompleted { .. }
             | Message::ResultsSettled(_)
             | Message::ResultSelected(_)
             | Message::ResultClicked(_)
@@ -1006,6 +1022,7 @@ impl LauncherApp {
             | Message::LaunchSelected
             | Message::Launched(_)
             | Message::CatalogGeneration(_) => self.search_message(message),
+            Message::SearchProvidersLoaded(result) => self.search_providers_loaded(result),
             Message::RootItemEdited(result) => self.root_item_edited(result),
             Message::Dismiss => self.conceal(),
             Message::ShortcutActivated(_) => Task::none(),

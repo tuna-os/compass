@@ -85,7 +85,10 @@ impl LauncherApp {
             RootRow::RhaiScript(index) => {
                 Some(self.app_index.rhai_scripts().get(index)?.entrypoint_id())
             }
-            RootRow::Calculator | RootRow::Fallback(_) | RootRow::Update => None,
+            RootRow::Calculator
+            | RootRow::Fallback(_)
+            | RootRow::SearchProvider(_, _)
+            | RootRow::Update => None,
         }
     }
 
@@ -454,6 +457,9 @@ impl LauncherApp {
             }
             RootRow::Script(index) => self.app_index.scripts().get(index)?.title.clone(),
             RootRow::RhaiScript(index) => self.app_index.rhai_scripts().get(index)?.title.clone(),
+            RootRow::SearchProvider(group_idx, hit_idx) => {
+                self.search_provider_hit(group_idx, hit_idx)?.1.name.clone()
+            }
             RootRow::Calculator | RootRow::Update => return None,
         })
     }

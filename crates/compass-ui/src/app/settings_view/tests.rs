@@ -894,3 +894,50 @@ fn the_hotkey_guidance_names_the_compositor_line_and_the_flatpak_command() {
     let _ = app.open_settings(None);
     let _ = app.view();
 }
+
+#[test]
+fn search_providers_appear_in_settings_and_toggle_persists() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("org.tunaos.letters.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Letters\nExec=/bin/true\n",
+    )
+    .unwrap();
+    let backend = Arc::new(TestBackend {
+        records_settings: true,
+        search_provider_list: vec![crate::backend::SearchProviderSummary {
+            id: "org.tunaos.letters".to_owned(),
+            desktop_id: Some("org.tunaos.letters.desktop".to_owned()),
+            enabled: true,
+        }],
+        ..TestBackend::default()
+    });
+    let mut app =
+        LauncherApp::with_index(compass_core::AppIndex::builder().dir(dir.path()).build())
+            .with_backend(backend.clone());
+    app.config_path = Some(dir.path().join("compass.json"));
+
+    let task = app.open_settings(None);
+    settle(&mut app, task);
+
+    let row = page(&app).sidebar.index_of_key("org.tunaos.letters");
+    assert!(row >= 0, "search provider has a settings sidebar row");
+    send(&mut app, SettingsMessage::SidebarSelected(row as usize));
+    assert!(matches!(
+        page(&app).shown(),
+        Shown::Provider(p) if p.id == "org.tunaos.letters" && p.title == "Letters" && p.enabled
+    ));
+
+    send(
+        &mut app,
+        SettingsMessage::ProviderToggled("org.tunaos.letters".to_owned(), false),
+    );
+    assert_eq!(
+        backend.providers_set.lock().unwrap().as_slice(),
+        [("org.tunaos.letters".to_owned(), false)]
+    );
+    assert_eq!(
+        app.root_config.providers["org.tunaos.letters"].enabled,
+        Some(false)
+    );
+}

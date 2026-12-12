@@ -19,6 +19,9 @@ const APP_OPEN: &str = "app.open";
 const APP_COPY_NAME: &str = "app.copy-name";
 const APP_COPY_PATH: &str = "app.copy-path";
 const APP_DESKTOP_ACTION: &str = "app.desktop:";
+const SP_OPEN: &str = "search-provider.open";
+const SP_LAUNCH_SEARCH: &str = "search-provider.launch-search";
+const SP_PREFERENCES: &str = "search-provider.preferences";
 
 /// Panel ids for an extension's actions: this prefix, then the handler.
 const EXTENSION_ACTION: &str = "ext:";
@@ -140,6 +143,8 @@ impl LauncherApp {
                     return task;
                 } else if let Some(task) = self.open_fallback_row_panel() {
                     return task;
+                } else if let Some(task) = self.open_search_provider_row_panel() {
+                    return task;
                 } else if let Some(task) = self.open_workspaces_panel() {
                     return task;
                 } else if let Some(task) = self.open_files_panel() {
@@ -235,6 +240,7 @@ impl LauncherApp {
                         .or_else(|| self.workspaces_panel_action(&id))
                         .or_else(|| self.file_panel_action(&id))
                         .or_else(|| self.app_runtime_action(&id))
+                        .or_else(|| self.search_provider_panel_action(&id))
                         .or_else(|| self.compass_panel_action(&id))
                 {
                     return task;
@@ -750,6 +756,64 @@ fn extension_panel_sections(page: &crate::extension_page::ExtensionPage) -> Vec<
                 .collect()
         })
         .unwrap_or_default()
+}
+
+impl LauncherApp {
+    fn open_search_provider_row_panel(&mut self) -> Option<Task<Message>> {
+        if !matches!(self.page, Page::Root) {
+            return None;
+        }
+        let super::RootRow::SearchProvider(group_idx, _) = self.selected_row()? else {
+            return None;
+        };
+        let group = self.provider_results.get(group_idx)?;
+        let provider_name = self.provider_display_name(group);
+        self.panel = Some(PanelState::new(vec![PanelSection {
+            name: String::new(),
+            actions: vec![
+                Action::new("Open").with_id(SP_OPEN).with_shortcut("enter"),
+                Action::new(format!("Show all in {provider_name}"))
+                    .with_id(SP_LAUNCH_SEARCH)
+                    .with_shortcut("ctrl+enter"),
+                Action::new("Open preferences").with_id(SP_PREFERENCES),
+            ],
+        }]));
+        Some(iced::widget::operation::focus(PANEL_INPUT))
+    }
+
+    fn search_provider_panel_action(&mut self, id: &str) -> Option<Task<Message>> {
+        if !matches!(self.page, Page::Root) {
+            return None;
+        }
+        let super::RootRow::SearchProvider(group_idx, _) = self.selected_row()? else {
+            return None;
+        };
+        match id {
+            SP_OPEN => {
+                self.panel = None;
+                Some(self.update(Message::LaunchSelected))
+            }
+            SP_LAUNCH_SEARCH => {
+                self.panel = None;
+                Some(self.launch_search_provider(group_idx))
+            }
+            SP_PREFERENCES => {
+                let group = self.provider_results.get(group_idx)?;
+                let provider_id = group.provider_id.clone();
+                if !self.search_providers.iter().any(|p| p.id == provider_id) {
+                    self.search_providers
+                        .push(crate::backend::SearchProviderSummary {
+                            id: provider_id.clone(),
+                            desktop_id: group.desktop_id.clone(),
+                            enabled: true,
+                        });
+                }
+                self.panel = None;
+                Some(self.open_settings(Some(&provider_id)))
+            }
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]

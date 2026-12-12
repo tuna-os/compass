@@ -67,8 +67,46 @@ impl LauncherApp {
     /// An application's icon slot: its themed icon when icons are on and it
     /// resolved, its initial otherwise. See [`Self::result_row`].
     pub(super) fn app_icon(&self, item: &AppItem, selected: bool) -> Element<'_, Message> {
+        self.render_icon_art(self.row_art(item), item.name(), selected)
+    }
+
+    /// A `SearchProvider2` result's icon slot: its result icon from
+    /// `GetResultMetas`, falling back to its provider's desktop icon, else an
+    /// initial badge.
+    pub(super) fn search_provider_icon(
+        &self,
+        group: &crate::backend::SearchProviderGroup,
+        hit: &crate::backend::SearchProviderHit,
+        selected: bool,
+    ) -> Element<'_, Message> {
+        let art = if self.icons {
+            let result_art = match hit.icon.as_ref() {
+                Some(crate::backend::SearchProviderIcon::Themed(name)) => {
+                    self.icon_cache.cached(name)
+                }
+                Some(crate::backend::SearchProviderIcon::File(path)) => {
+                    self.provider_file_icons.get(path).and_then(Option::as_ref)
+                }
+                None => None,
+            };
+            result_art.or_else(|| {
+                self.provider_app_item(group.desktop_id.as_deref())
+                    .and_then(|item| self.row_art(item))
+            })
+        } else {
+            None
+        };
+        self.render_icon_art(art, &hit.name, selected)
+    }
+
+    fn render_icon_art(
+        &self,
+        art: Option<&crate::icons::IconArt>,
+        fallback_title: &str,
+        selected: bool,
+    ) -> Element<'_, Message> {
         let geometry = self.geometry;
-        match self.row_art(item) {
+        match art {
             Some(crate::icons::IconArt::Raster(path)) => {
                 container(image(path).width(Length::Fill).height(Length::Fill))
                     .width(Length::Fixed(f32::from(geometry.icon_size)))
@@ -95,7 +133,7 @@ impl LauncherApp {
                     .height(Length::Fixed(f32::from(geometry.icon_size)))
                     .into()
             }
-            None => self.initial_badge(item.name(), selected),
+            None => self.initial_badge(fallback_title, selected),
         }
     }
 
@@ -604,24 +642,57 @@ impl LauncherApp {
             return;
         }
 
-        let names: Vec<&str> = self
+        let mut names: Vec<&str> = self
             .results
             .iter()
             .filter_map(|row| match row {
-                RootRow::App(index) => self.app_index.items().get(*index),
+                RootRow::App(index) => self.app_index.items().get(*index).and_then(AppItem::icon),
                 RootRow::Command(_)
                 | RootRow::Extension(_)
                 | RootRow::Shortcut(_)
                 | RootRow::Script(_)
                 | RootRow::RhaiScript(_)
                 | RootRow::Fallback(_)
+                | RootRow::SearchProvider(_, _)
                 | RootRow::Calculator
                 | RootRow::Update => None,
             })
-            .filter_map(AppItem::icon)
             .collect();
+        for group in &self.provider_results {
+            if let Some(icon) = self
+                .provider_app_item(group.desktop_id.as_deref())
+                .and_then(AppItem::icon)
+            {
+                names.push(icon);
+            }
+            for hit in &group.results {
+                if let Some(crate::backend::SearchProviderIcon::Themed(name)) = hit.icon.as_ref() {
+                    names.push(name.as_str());
+                }
+            }
+        }
         let find = self.icon_lookup.clone();
         self.icon_cache.warm(names, &|name| find.find(name));
+
+        // External search providers' file icons: bounded reads via `crate::icons::load`.
+        for group in &self.provider_results {
+            for hit in &group.results {
+                if let Some(crate::backend::SearchProviderIcon::File(raw)) = hit.icon.as_ref()
+                    && !self.provider_file_icons.contains_key(raw)
+                {
+                    let path = if raw.starts_with("file://") {
+                        url::Url::parse(raw)
+                            .ok()
+                            .and_then(|url| url.to_file_path().ok())
+                    } else {
+                        let candidate = std::path::PathBuf::from(raw);
+                        candidate.is_absolute().then_some(candidate)
+                    };
+                    let art = path.as_deref().and_then(crate::icons::load);
+                    self.provider_file_icons.insert(raw.clone(), art);
+                }
+            }
+        }
 
         // Extension, script and shortcut rows: their `ImageURL`s.
         let mut urls = Vec::new();
