@@ -1,0 +1,1 @@
+The Privacy section of the getting-started guide now lists the website icon request: the host name of a copied web link or a web shortcut goes to the favicon service (`twenty-icons.com` by default), and `"favicon_service": "none"` turns it off. The README points to that section.

@@ -91,7 +91,9 @@ Compass draws as a layer surface, not as a window. On GNOME it uses portals and 
 or dark mode live. X11 is not a target.
 
 **Nothing phones home.** Compass has no telemetry and no news feed. It checks this repository's
-GitHub releases for updates, and you can turn that check off.
+GitHub releases for updates, and you can turn that check off. The few other requests it makes on
+its own, such as a website's icon for a link you copied, are listed with their switches under
+[Privacy](docs/getting-started.md#privacy).
 
 **Tested where it runs.** The Rust port covers 152 of 152 feature rows in the
 [parity ledger](docs/rust-engine/PARITY.md) (`python3 scripts/ci/parity-score.py`). A Bluefin VM
