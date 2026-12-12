@@ -1,0 +1,1 @@
+Compass now queries enabled `org.gnome.Shell.SearchProvider2` providers asynchronously during root search, displays their results grouped by provider with icons and descriptions, supports activating hits and launching provider search, adds per-provider toggles in Settings / `compass.json`, and grants narrow Flatpak permissions for the office suite providers.

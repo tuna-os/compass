@@ -13,11 +13,14 @@ use std::time::Duration;
 use compass_ipc::Request;
 use compass_ui::backend::{
     ApplicationBackend, BackendFuture, DmenuList, ExtensionDraft, ExtensionStart,
-    ExtensionViewState, FileResults, FileRow, ProgramList, ScriptOutputState, Shortcut,
-    ShortcutDraft, Snippet, SnippetDraft,
+    ExtensionViewState, FileResults, FileRow, ProgramList, ScriptOutputState, SearchProviderGroup,
+    SearchProviderHit, SearchProviderIcon, SearchProviderSummary, Shortcut, ShortcutDraft, Snippet,
+    SnippetDraft,
 };
 
-use super::{DaemonBackend, OPEN_TIMEOUT, REQUEST_TIMEOUT, STORE_TIMEOUT};
+use super::{
+    DaemonBackend, OPEN_TIMEOUT, REQUEST_TIMEOUT, SEARCH_PROVIDERS_TIMEOUT, STORE_TIMEOUT,
+};
 
 impl ApplicationBackend for DaemonBackend {
     fn search(&self, query: String) -> BackendFuture<'_, Vec<String>> {
@@ -940,6 +943,109 @@ impl ApplicationBackend for DaemonBackend {
         choice: compass_ui::extension_fields::FileChoice,
     ) -> BackendFuture<'_, Vec<String>> {
         self.choose_files(choice)
+    }
+
+    fn list_search_providers(&self) -> BackendFuture<'_, Vec<SearchProviderSummary>> {
+        Box::pin(async move {
+            match self
+                .ask(Request::ListSearchProviders, "Listing search providers")
+                .await?
+            {
+                compass_ipc::Response::SearchProviders { providers } => Ok(providers
+                    .into_iter()
+                    .map(|provider| SearchProviderSummary {
+                        id: provider.id,
+                        desktop_id: provider.desktop_id,
+                        enabled: provider.enabled,
+                    })
+                    .collect()),
+                other => Err(format!("Unexpected answer from the engine: {other:?}")),
+            }
+        })
+    }
+
+    fn search_providers(&self, query: String) -> BackendFuture<'_, Vec<SearchProviderGroup>> {
+        Box::pin(async move {
+            match self
+                .ask_within(
+                    Request::SearchProviders { query },
+                    "Searching application providers",
+                    SEARCH_PROVIDERS_TIMEOUT,
+                )
+                .await?
+            {
+                compass_ipc::Response::SearchProviderResults { groups } => Ok(groups
+                    .into_iter()
+                    .map(|group| SearchProviderGroup {
+                        provider_id: group.provider_id,
+                        desktop_id: group.desktop_id,
+                        results: group
+                            .results
+                            .into_iter()
+                            .map(|hit| SearchProviderHit {
+                                id: hit.id,
+                                name: hit.name,
+                                description: hit.description,
+                                icon: hit.icon.map(|icon| match icon {
+                                    compass_ipc::SearchProviderIcon::Themed(name) => {
+                                        SearchProviderIcon::Themed(name)
+                                    }
+                                    compass_ipc::SearchProviderIcon::File(path) => {
+                                        SearchProviderIcon::File(path)
+                                    }
+                                }),
+                            })
+                            .collect(),
+                    })
+                    .collect()),
+                other => Err(format!("Unexpected answer from the engine: {other:?}")),
+            }
+        })
+    }
+
+    fn activate_search_provider_result(
+        &self,
+        provider_id: String,
+        result_id: String,
+        terms: Vec<String>,
+    ) -> BackendFuture<'_, ()> {
+        Box::pin(async move {
+            match self
+                .ask_within(
+                    Request::ActivateSearchProviderResult {
+                        provider_id,
+                        result_id,
+                        terms,
+                    },
+                    "Opening the search result",
+                    SEARCH_PROVIDERS_TIMEOUT,
+                )
+                .await?
+            {
+                compass_ipc::Response::Ack => Ok(()),
+                other => Err(format!("Unexpected answer from the engine: {other:?}")),
+            }
+        })
+    }
+
+    fn launch_search_provider(
+        &self,
+        provider_id: String,
+        terms: Vec<String>,
+    ) -> BackendFuture<'_, ()> {
+        Box::pin(async move {
+            match self
+                .ask_within(
+                    Request::LaunchSearchProvider { provider_id, terms },
+                    "Opening the search provider",
+                    SEARCH_PROVIDERS_TIMEOUT,
+                )
+                .await?
+            {
+                compass_ipc::Response::Ack => Ok(()),
+                other => Err(format!("Unexpected answer from the engine: {other:?}")),
+            }
+        })
     }
 }
 

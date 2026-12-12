@@ -49,6 +49,15 @@ pub enum Message {
         /// Stable application keys, in backend ranking order, or a failure.
         result: Result<Vec<String>, String>,
     },
+    /// External `SearchProvider2` results arrived for `generation`.
+    ProviderSearchCompleted {
+        /// Generation captured when the debounced request started.
+        generation: u64,
+        /// Grouped results from enabled providers, or a failure.
+        result: Result<Vec<crate::backend::SearchProviderGroup>, String>,
+    },
+    /// Discovered `SearchProvider2` providers loaded for the settings view.
+    SearchProvidersLoaded(Result<Vec<crate::backend::SearchProviderSummary>, String>),
     /// A result was selected (by keyboard navigation).
     ResultSelected(usize),
     /// A root row was clicked, by position: select it and do what Enter on

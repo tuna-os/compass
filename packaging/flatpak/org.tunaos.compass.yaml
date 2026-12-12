@@ -113,15 +113,28 @@ finish-args:
   # plainly in review rather than bury it.
   - --talk-name=org.freedesktop.Flatpak
 
+  # --- SearchProvider2 providers -----------------------------------------
+  # External desktop apps (gtk-office-suite) publish search results over
+  # org.gnome.Shell.SearchProvider2. Narrow talk-names rather than a wildcard
+  # such as org.tunaos.* so only the known suite providers can be queried.
+  - --talk-name=org.tunaos.letters
+  - --talk-name=org.tunaos.tables
+  - --talk-name=org.tunaos.decks
+  - --talk-name=org.tunaos.lifafa
+  - --talk-name=org.tunaos.mandelbrot
+
   # --- Reading the application catalogue -----------------------------------
   # Read-only. We index .desktop files and icons to know what exists; we never write here.
   - --filesystem=host-os:ro
   - --filesystem=xdg-data/applications:ro
   - --filesystem=xdg-data/icons:ro
+  - --filesystem=xdg-data/gnome-shell/search-providers:ro
   - --filesystem=xdg-data/flatpak/exports/share/applications:ro
   - --filesystem=xdg-data/flatpak/exports/share/icons:ro
+  - --filesystem=xdg-data/flatpak/exports/share/gnome-shell/search-providers:ro
   - --filesystem=/var/lib/flatpak/exports/share/applications:ro
   - --filesystem=/var/lib/flatpak/exports/share/icons:ro
+  - --filesystem=/var/lib/flatpak/exports/share/gnome-shell/search-providers:ro
   # THE EXPORTS DIRECTORIES ABOVE CONTAIN SYMLINKS, NOT FILES, and the grants
   # below are what makes them resolve. flatpak-dir.c's export_dir builds every
   # link with the prefix `../app/<id>/current/active/export`, so

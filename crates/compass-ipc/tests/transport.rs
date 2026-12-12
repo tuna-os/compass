@@ -181,7 +181,11 @@ async fn echo_handler(request: Request) -> Response {
             state: compass_ipc::LoginStartState::Off,
             unit: None,
         },
-        Request::BrowserTabs { .. } => Response::Ack,
+        Request::BrowserTabs { .. }
+        | Request::ActivateSearchProviderResult { .. }
+        | Request::LaunchSearchProvider { .. } => Response::Ack,
+        Request::ListSearchProviders => Response::SearchProviders { providers: vec![] },
+        Request::SearchProviders { .. } => Response::SearchProviderResults { groups: vec![] },
         Request::BrowserFocusWait { .. } => Response::BrowserFocus { tab_id: None },
         Request::ClipboardStatus => Response::ClipboardStatus(compass_ipc::ClipboardStatus {
             backend: None,

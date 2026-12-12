@@ -224,6 +224,10 @@ fn describe(request: &Request) -> &'static str {
         Request::ClipboardStatus => "ClipboardStatus",
         Request::BrowserTabs { .. } => "BrowserTabs",
         Request::BrowserFocusWait { .. } => "BrowserFocusWait",
+        Request::ListSearchProviders => "ListSearchProviders",
+        Request::SearchProviders { .. } => "SearchProviders",
+        Request::ActivateSearchProviderResult { .. } => "ActivateSearchProviderResult",
+        Request::LaunchSearchProvider { .. } => "LaunchSearchProvider",
     }
 }
 

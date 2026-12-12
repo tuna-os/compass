@@ -111,8 +111,13 @@ use serde::{Deserialize, Serialize};
 /// run a command asks first, and "Always Allow" is remembered per command
 /// ([`Request::LinkCommandGrant`], [`Response::LinkCommandGrant`]); version 28,
 /// the browser host's tab relay ([`Request::BrowserTabs`],
-/// [`Request::BrowserFocusWait`], [`Response::BrowserFocus`]).
-pub const PROTOCOL_VERSION: u16 = 28;
+/// [`Request::BrowserFocusWait`], [`Response::BrowserFocus`]); version 29,
+/// dynamic GNOME Shell `SearchProvider2` search, activation and settings
+/// ([`Request::ListSearchProviders`], [`Request::SearchProviders`],
+/// [`Request::ActivateSearchProviderResult`],
+/// [`Request::LaunchSearchProvider`], [`Response::SearchProviders`],
+/// [`Response::SearchProviderResults`]).
+pub const PROTOCOL_VERSION: u16 = 29;
 
 /// How long the engine holds an [`Request::ExtensionView`] open waiting for a
 /// change before it answers with the version it has.
@@ -1138,6 +1143,33 @@ pub enum Request {
         /// The browser id this host serves.
         browser_id: String,
     },
+    /// Lists every discovered `org.gnome.Shell.SearchProvider2` provider and
+    /// whether it is enabled. Answered with [`Response::SearchProviders`]. (v29.)
+    ListSearchProviders,
+    /// Queries enabled `org.gnome.Shell.SearchProvider2` providers for
+    /// `query`. Answered with [`Response::SearchProviderResults`]. (v29.)
+    SearchProviders {
+        /// Raw search text.
+        query: String,
+    },
+    /// Asks a `SearchProvider2` provider to open one of its results
+    /// (`ActivateResult`). Answered with [`Response::Ack`]. (v29.)
+    ActivateSearchProviderResult {
+        /// The provider id that returned the hit.
+        provider_id: String,
+        /// The hit's `id` from `GetResultMetas`.
+        result_id: String,
+        /// Search terms passed to the provider.
+        terms: Vec<String>,
+    },
+    /// Asks a `SearchProvider2` provider to open its own search UI for
+    /// `terms` (`LaunchSearch`). Answered with [`Response::Ack`]. (v29.)
+    LaunchSearchProvider {
+        /// The provider id to open.
+        provider_id: String,
+        /// Search terms passed to the provider.
+        terms: Vec<String>,
+    },
 }
 
 /// One tab a browser host reports to the engine.
@@ -1700,6 +1732,60 @@ pub enum Response {
         /// The tab to focus, when there is one.
         tab_id: Option<i64>,
     },
+    /// Answer to [`Request::ListSearchProviders`]. (v29.)
+    SearchProviders {
+        /// Discovered providers, sorted by id.
+        providers: Vec<SearchProviderSummary>,
+    },
+    /// Answer to [`Request::SearchProviders`]. (v29.)
+    SearchProviderResults {
+        /// Non-empty provider groups, in deterministic order.
+        groups: Vec<SearchProviderGroup>,
+    },
+}
+
+/// Summary of one discovered `SearchProvider2` provider. (v29.)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchProviderSummary {
+    /// File stem of `<id>.search-provider.ini`, e.g. `org.tunaos.letters`.
+    pub id: String,
+    /// Associated desktop entry id when declared in the `.ini`.
+    pub desktop_id: Option<String>,
+    /// Whether the provider is currently enabled.
+    pub enabled: bool,
+}
+
+/// Icon reference for a `SearchProvider2` result. (v29.)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SearchProviderIcon {
+    /// An icon name in the desktop icon theme.
+    Themed(String),
+    /// A file path or `file://` URI.
+    File(String),
+}
+
+/// One result returned by a `SearchProvider2` provider. (v29.)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchProviderHit {
+    /// Result id passed back to [`Request::ActivateSearchProviderResult`].
+    pub id: String,
+    /// Primary title from `GetResultMetas`.
+    pub name: String,
+    /// Optional secondary line from `GetResultMetas`.
+    pub description: Option<String>,
+    /// Optional icon from `GetResultMetas`.
+    pub icon: Option<SearchProviderIcon>,
+}
+
+/// One provider's results for [`Response::SearchProviderResults`]. (v29.)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchProviderGroup {
+    /// The provider id (`<id>.search-provider.ini`).
+    pub provider_id: String,
+    /// Associated desktop entry id when declared in the `.ini`.
+    pub desktop_id: Option<String>,
+    /// Results in the provider's own order.
+    pub results: Vec<SearchProviderHit>,
 }
 
 /// The launcher hotkey's state with the desktop, in a
