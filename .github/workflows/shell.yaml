@@ -197,3 +197,8 @@ jobs:
       # checked on every PR rather than first at 04:00 on main.
       - name: The release decision still counts what ships
         run: python3 scripts/ci/release-due.py --selftest
+
+      # What cargo-deny.yaml's node-pin job counts as behind: checked on every
+      # PR rather than first on the nightly schedule.
+      - name: The Node pin check still tells a security release from a plain one
+        run: python3 scripts/ci/node-pin.py --selftest
