@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use compass_core::config::{self, ConfigError, default_document};
+use compass_core::favicon::Service;
 use compass_core::{AppIndex, Config, FrecencyRecord, JsonFrecencyStore};
 use proptest::prelude::*;
 use serde_json::{Map, Value};
@@ -118,8 +119,119 @@ fn file_bytes() -> impl Strategy<Value = Vec<u8>> {
     ]
 }
 
+/// The endings of names that are never in the public DNS, as
+/// `compass_core::favicon` lists them.
+const PRIVATE_SUFFIXES: &[&str] = &[
+    "localhost",
+    "local",
+    "internal",
+    "lan",
+    "home",
+    "corp",
+    "home.arpa",
+    "onion",
+    "test",
+    "invalid",
+];
+
+/// One label of a host name, in either case.
+fn host_label() -> impl Strategy<Value = String> {
+    "[a-zA-Z0-9]([a-zA-Z0-9-]{0,10}[a-zA-Z0-9])?"
+}
+
+/// Whether either favicon service would be asked about `host`.
+fn asked_about(host: &str) -> bool {
+    Service::Twenty.url(host).is_some() || Service::Google.url(host).is_some()
+}
+
 proptest! {
     #![proptest_config(regressions(256, "tests/regressions/properties.txt"))]
+
+    /// No IP address reaches a favicon service, as a link or a browser writes it.
+    #[test]
+    fn a_favicon_service_is_never_asked_about_an_address(v4 in any::<u32>(), v6 in any::<u128>()) {
+        let v4 = std::net::Ipv4Addr::from(v4);
+        let v6 = std::net::Ipv6Addr::from(v6);
+        for host in [
+            v4.to_string(),
+            // The short and the hexadecimal forms a browser also takes.
+            format!("{}.{}", v4.octets()[0], u32::from(v4) & 0x00ff_ffff),
+            format!("0x{:x}.{}.{}.{}", v4.octets()[0], v4.octets()[1], v4.octets()[2], v4.octets()[3]),
+            u32::from(v4).to_string(),
+            v6.to_string(),
+            format!("[{v6}]"),
+        ] {
+            prop_assert!(!asked_about(&host), "{host}");
+        }
+    }
+
+    /// No name that ends in a private suffix reaches a favicon service,
+    /// whatever is in front of it and however it is cased.
+    #[test]
+    fn a_favicon_service_is_never_asked_about_a_private_name(
+        labels in proptest::collection::vec(host_label(), 0..4),
+        suffix in proptest::sample::select(PRIVATE_SUFFIXES),
+        upper in any::<bool>(),
+        rooted in any::<bool>(),
+    ) {
+        let mut host = labels.join(".");
+        if !host.is_empty() {
+            host.push('.');
+        }
+        host.push_str(suffix);
+        if upper {
+            host = host.to_uppercase();
+        }
+        if rooted {
+            host.push('.');
+        }
+        prop_assert!(!asked_about(&host), "{host}");
+    }
+
+    /// A single label is a name on the user's own network, never a public one.
+    #[test]
+    fn a_favicon_service_is_never_asked_about_a_single_label(label in host_label()) {
+        prop_assert!(!asked_about(&label), "{label}");
+    }
+
+    /// A public name is asked for exactly as it was written.
+    #[test]
+    fn a_favicon_service_is_asked_about_a_public_name_as_written(
+        labels in proptest::collection::vec(host_label(), 1..4),
+        top in proptest::sample::select(&["com", "org", "net", "dev", "io", "de", "uk", "ORG"][..]),
+    ) {
+        let host = format!("{}.{top}", labels.join("."));
+        prop_assert_eq!(
+            Service::Twenty.url(&host),
+            Some(format!("https://twenty-icons.com/{host}/128"))
+        );
+        prop_assert_eq!(
+            Service::Google.url(&host),
+            Some(format!("https://www.google.com/s2/favicons?domain={host}&sz=128"))
+        );
+    }
+
+    /// Whatever text arrives as a host, what a service is asked about is a
+    /// dotted name that ends in letters and cannot change the request's path
+    /// or query. The alphabet is a host's own plus what a URL is cut with, so
+    /// that many cases are names a service would be asked about.
+    #[test]
+    fn a_favicon_request_only_ever_names_a_dotted_host(
+        host in "[a-zA-Z0-9._/?#&%@:\\[\\] -]{0,24}"
+    ) {
+        if asked_about(&host) {
+            prop_assert!(host.contains('.'), "{host:?}");
+            prop_assert!(
+                !host.contains(['/', '?', '#', '&', '%', '@', ':', '[', ']', ' ']),
+                "{host:?}"
+            );
+            let last = host.trim_end_matches('.').rsplit('.').next().unwrap_or_default();
+            prop_assert!(
+                last.starts_with("xn--") || last.chars().all(char::is_alphabetic),
+                "{host:?}"
+            );
+        }
+    }
 
     /// Indexing arbitrary file contents never panics, and every file is accounted for.
     #[test]

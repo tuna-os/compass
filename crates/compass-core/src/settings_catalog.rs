@@ -324,7 +324,7 @@ pub const NOT_IN_COMPASS: &[NotPorted] = &[
         cpp: "faviconService",
         page: CorePage::Advanced,
         label: "Favicon fetching",
-        reason: "Compass fetches no favicons yet",
+        reason: "set with `favicon_service` in the configuration file",
     },
     NotPorted {
         cpp: "encryptSensitiveData",
