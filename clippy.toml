@@ -2,3 +2,9 @@
 # workspace lints). The functions that were already longer carry an item-scoped
 # `#[allow]` until they are split (#379).
 too-many-lines-threshold = 150
+
+# Owned rules (#516): primitives that must only be called through their single owner.
+disallowed-methods = [
+    { path = "compass_portals::Portals::settings", reason = "follow desktop settings through `compass::desktop_settings` so all Settings-portal keys share one connection, budget, and autostart retry" },
+    { path = "compass_shell::history::choose_backend", reason = "clipboard backend selection is owned by `compass_shell::history::choose_backend` and must only be called where the clipboard view picks its store" },
+]
