@@ -168,6 +168,83 @@ pub const DEFAULT_CLOCK_INTERVAL: u64 = 60;
 /// "localized hh:mm", as a Qt format.
 pub const DEFAULT_CLOCK_FORMAT: &str = "hh:mm";
 
+/// Default for `clipboard.backend`: let the session choose the history
+/// backend (Tuna's when its service is present, enabled and access is
+/// granted; Compass's own store otherwise).
+pub const DEFAULT_CLIPBOARD_BACKEND: ClipboardBackend = ClipboardBackend::Automatic;
+
+/// Which clipboard history store the launcher uses.
+///
+/// `compass-core` owns the persisted value only. The decision itself is
+/// `compass_shell::history::choose_backend`'s, which receives the
+/// `UserChoice` mapped from this value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipboardBackend {
+    /// Use Tuna Desktop's history when its service is available and its
+    /// grant allows it; otherwise Compass's own store.
+    #[default]
+    Automatic,
+    /// Prefer Tuna Desktop's history when its service is available.
+    TunaDesktop,
+    /// Always use Compass's own clipboard history.
+    Compass,
+}
+
+impl ClipboardBackend {
+    /// The value as it is written in `compass.json`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Automatic => "automatic",
+            Self::TunaDesktop => "tuna_desktop",
+            Self::Compass => "compass",
+        }
+    }
+}
+
+/// The `clipboard` section: which history store Clipboard History uses.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ClipboardConfig {
+    /// Where clipboard history comes from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("default" = "automatic"))]
+    backend: Option<ClipboardBackend>,
+
+    /// Keys this build does not know about, preserved verbatim.
+    #[serde(flatten)]
+    unknown: BTreeMap<String, Value>,
+}
+
+impl ClipboardConfig {
+    /// The configured backend. Defaults to [`DEFAULT_CLIPBOARD_BACKEND`].
+    #[must_use]
+    pub fn backend(&self) -> ClipboardBackend {
+        self.backend.unwrap_or(DEFAULT_CLIPBOARD_BACKEND)
+    }
+
+    /// Sets `clipboard.backend`. `None` removes the key.
+    pub fn set_backend(&mut self, value: Option<ClipboardBackend>) -> &mut Self {
+        self.backend = value;
+        self
+    }
+
+    /// Keys present in the file that this build does not understand.
+    #[must_use]
+    pub fn unknown_fields(&self) -> &BTreeMap<String, Value> {
+        &self.unknown
+    }
+
+    /// Whether the section carries nothing at all, known or unknown.
+    ///
+    /// Destructured for the reason [`LauncherConfig::is_empty`] gives.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        let Self { backend, unknown } = self;
+        backend.is_none() && unknown.is_empty()
+    }
+}
+
 /// Path of the config file relative to `$XDG_CONFIG_HOME`.
 pub const CONFIG_RELATIVE_PATH: &str = "compass/compass.json";
 
@@ -931,6 +1008,9 @@ pub struct Config {
     /// The global shortcuts, beyond the launcher hotkey.
     #[serde(default, skip_serializing_if = "GlobalShortcutsConfig::is_empty")]
     global_shortcuts: GlobalShortcutsConfig,
+    /// Which clipboard history store Clipboard History uses.
+    #[serde(default, skip_serializing_if = "ClipboardConfig::is_empty")]
+    clipboard: ClipboardConfig,
     /// The interface font: `font.normal.family` names a family, and `auto` or `system` follow
     /// the desktop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1195,6 +1275,17 @@ impl Config {
         &mut self.extensions
     }
 
+    /// The `clipboard` section.
+    #[must_use]
+    pub fn clipboard(&self) -> &ClipboardConfig {
+        &self.clipboard
+    }
+
+    /// The `clipboard` section, mutably.
+    pub fn clipboard_mut(&mut self) -> &mut ClipboardConfig {
+        &mut self.clipboard
+    }
+
     /// Top level keys present in the file that this build does not understand.
     #[must_use]
     pub fn unknown_fields(&self) -> &BTreeMap<String, Value> {
@@ -1224,6 +1315,7 @@ impl Config {
             ["input_server"] => &mut self.input_server.unknown,
             ["tray"] => &mut self.tray.unknown,
             ["global_shortcuts"] => &mut self.global_shortcuts.unknown,
+            ["clipboard"] => &mut self.clipboard.unknown,
             ["providers", provider] => {
                 &mut self
                     .providers

@@ -47,6 +47,49 @@ fn root_settings_use_upstream_ids_and_preserve_provider_preferences() {
 }
 
 #[test]
+fn the_clipboard_backend_round_trips_and_unknown_values_are_automatic() {
+    use compass_core::ClipboardBackend;
+
+    assert_eq!(
+        parse("{}").clipboard().backend(),
+        ClipboardBackend::Automatic
+    );
+    for (written, expected) in [
+        ("automatic", ClipboardBackend::Automatic),
+        ("tuna_desktop", ClipboardBackend::TunaDesktop),
+        ("compass", ClipboardBackend::Compass),
+    ] {
+        let config = parse(&format!(r#"{{"clipboard":{{"backend":"{written}"}}}}"#));
+        assert_eq!(config.clipboard().backend(), expected);
+        let back = serde_json::to_value(&config).unwrap();
+        assert_eq!(back["clipboard"]["backend"], written);
+    }
+
+    // A value from a newer build is not ours to interpret: the setting is
+    // automatic, and the file keeps what was written.
+    let (config, issues) =
+        Config::parse_checked(r#"{"clipboard":{"backend":"tuna"}}"#, Path::new("c.json")).unwrap();
+    assert_eq!(config.clipboard().backend(), ClipboardBackend::Automatic);
+    assert!(issues.iter().any(|issue| issue.is_invalid_value()));
+    assert_eq!(
+        serde_json::to_value(&config).unwrap()["clipboard"]["backend"],
+        "tuna"
+    );
+
+    let mut config = parse("{}");
+    config
+        .clipboard_mut()
+        .set_backend(Some(ClipboardBackend::Compass));
+    assert_eq!(config.clipboard().backend(), ClipboardBackend::Compass);
+    config.clipboard_mut().set_backend(None);
+    assert_eq!(
+        serde_json::to_value(&config).unwrap(),
+        serde_json::json!({}),
+        "removing the only key drops the section"
+    );
+}
+
+#[test]
 fn absent_root_settings_stay_absent_and_malformed_settings_are_rejected() {
     // The default file's favourites, Clipboard History by its C++ id, read
     // as the Compass command.

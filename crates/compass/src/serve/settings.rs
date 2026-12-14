@@ -166,6 +166,9 @@ async fn apply_live(state: &Arc<RwLock<EngineState>>, config: &Config, key: &str
                     config.provider_preferences(crate::clipboard_service::PROVIDER_ID),
                 ));
         }
+        if key == "clipboard.backend" {
+            crate::clipboard_service::apply_config(&state.clipboard.control, config);
+        }
         if key.contains(&format!(".{}.", crate::programs::ENTRYPOINT)) {
             state.scripts.run_program_default =
                 crate::programs::default_action(config.entrypoint_preferences(
@@ -249,6 +252,7 @@ pub async fn apply_all(state: &Arc<RwLock<EngineState>>, config: &Config) {
     for key in [
         "launcher.max_results",
         "providers.clipboard.",
+        "clipboard.backend",
         "providers.files.",
         &format!(".{}.", crate::programs::ENTRYPOINT),
         "tray.enabled",

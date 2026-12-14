@@ -183,6 +183,9 @@ async fn echo_handler(request: Request) -> Response {
         },
         Request::BrowserTabs { .. } => Response::Ack,
         Request::BrowserFocusWait { .. } => Response::BrowserFocus { tab_id: None },
+        Request::ClipboardBackendAvailability => Response::ClipboardBackendAvailability {
+            tuna_service_present: false,
+        },
         Request::ClipboardStatus => Response::ClipboardStatus(compass_ipc::ClipboardStatus {
             backend: None,
             capturing: false,

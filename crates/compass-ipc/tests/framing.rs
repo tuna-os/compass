@@ -497,6 +497,7 @@ fn all_requests() -> Vec<Request> {
             hold: false,
         },
         Request::ClipboardStatus,
+        Request::ClipboardBackendAvailability,
         Request::BrowserTabs {
             browser_id: "org.mozilla.firefox".into(),
             tabs: vec![compass_ipc::BrowserTab {
@@ -1133,6 +1134,12 @@ fn all_responses() -> Vec<Response> {
             capture_problem: None,
             storage: compass_ipc::ClipboardStorage::Opening,
         }),
+        Response::ClipboardBackendAvailability {
+            tuna_service_present: true,
+        },
+        Response::ClipboardBackendAvailability {
+            tuna_service_present: false,
+        },
         Response::BrowserFocus { tab_id: Some(7) },
         Response::BrowserFocus { tab_id: None },
     ]
@@ -1269,6 +1276,7 @@ fn request_variants_are_exhaustive() {
             | Request::LauncherShortcut { .. }
             | Request::LoginStart { .. }
             | Request::ClipboardStatus
+            | Request::ClipboardBackendAvailability
             | Request::BrowserTabs { .. }
             | Request::BrowserFocusWait { .. }
             | Request::WindowOutcome(_) => {}
@@ -1342,6 +1350,7 @@ fn response_variants_are_exhaustive() {
             | Response::LauncherShortcut { .. }
             | Response::LoginStart { .. }
             | Response::ClipboardStatus(_)
+            | Response::ClipboardBackendAvailability { .. }
             | Response::BrowserFocus { .. }
             | Response::Window(_) => {}
         }

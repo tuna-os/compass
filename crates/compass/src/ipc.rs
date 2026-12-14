@@ -222,6 +222,7 @@ fn describe(request: &Request) -> &'static str {
         Request::LauncherShortcut { .. } => "LauncherShortcut",
         Request::LoginStart { .. } => "LoginStart",
         Request::ClipboardStatus => "ClipboardStatus",
+        Request::ClipboardBackendAvailability => "ClipboardBackendAvailability",
         Request::BrowserTabs { .. } => "BrowserTabs",
         Request::BrowserFocusWait { .. } => "BrowserFocusWait",
     }

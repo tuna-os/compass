@@ -374,20 +374,20 @@ impl LauncherApp {
                     })
                     .into()
             }
-            Kind::Choice(options) => {
-                let labels: Vec<String> = options.iter().map(|(_, l)| (*l).to_owned()).collect();
+            Kind::Choice(_) => {
+                let options = page.options(setting);
+                let labels: Vec<String> = options.iter().map(|(_, l)| l.clone()).collect();
                 let current = value.as_str().and_then(|value| {
                     options
                         .iter()
-                        .find(|(option, _)| *option == value)
-                        .map(|(_, label)| (*label).to_owned())
+                        .find(|(option, _)| option == value)
+                        .map(|(_, label)| label.clone())
                 });
-                let options = options.clone();
                 pick_list(labels, current, move |label: String| {
                     let chosen = options
                         .iter()
                         .find(|(_, l)| *l == label)
-                        .map_or("", |(option, _)| *option);
+                        .map_or("", |(option, _)| option.as_str());
                     settings(SettingsMessage::Changed(
                         key.clone(),
                         serde_json::Value::String(chosen.to_owned()),
@@ -477,7 +477,7 @@ impl LauncherApp {
                 }
                 let row = self.settings_row(
                     setting.label.to_owned(),
-                    setting.description.to_owned(),
+                    page.description(setting),
                     self.settings_control(page, setting),
                 );
                 let open = page

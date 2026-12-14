@@ -167,6 +167,10 @@ pub(super) async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -
             Response::ClipboardStatus(state.read().await.clipboard_control().status())
         }
 
+        Request::ClipboardBackendAvailability => Response::ClipboardBackendAvailability {
+            tuna_service_present: tuna_history_service_present().await,
+        },
+
         Request::ClipboardSetPinned { .. } | Request::ClipboardRemove { .. } => {
             let Some(store) = state.read().await.clipboard.store.clone() else {
                 return Response::Error(ProtocolError::new(
@@ -299,6 +303,22 @@ fn text_offers(text: &str) -> Vec<compass_wayland::data_control::Offer> {
             data: text.as_bytes().to_vec(),
         })
         .collect()
+}
+
+/// Whether `org.tuna.Shell.ClipboardHistory` has an owner on the session
+/// bus. The settings view asks so it can hide or disable the Tuna option on
+/// a desktop that has no such service. Any bus failure means "not present".
+async fn tuna_history_service_present() -> bool {
+    let Ok(conn) = zbus::Connection::session().await else {
+        return false;
+    };
+    let Ok(dbus) = zbus::fdo::DBusProxy::new(&conn).await else {
+        return false;
+    };
+    let Ok(name) = zbus::names::BusName::try_from(compass_shell::history::HISTORY_SERVICE) else {
+        return false;
+    };
+    dbus.name_has_owner(name).await.unwrap_or(false)
 }
 
 /// Why clipboard history answers nothing: almost always a keyring that is

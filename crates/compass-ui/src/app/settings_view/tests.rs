@@ -75,6 +75,37 @@ fn select(app: &mut LauncherApp, key: &str) {
 }
 
 #[test]
+fn the_clipboard_backend_setting_writes_the_file_and_follows_the_service() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app(dir.path());
+    app.clipboard = Some(Arc::new(crate::app::test_support::FakeClipboard {
+        tuna_present: false,
+        ..Default::default()
+    }));
+    let task = app.open_settings(Some("commands:clipboard-history"));
+    settle(&mut app, task);
+    let setting = settings_catalog::find("clipboard.backend").unwrap();
+    assert_eq!(
+        page(&app).options(&setting),
+        vec![
+            ("automatic".to_owned(), "Automatic".to_owned()),
+            ("compass".to_owned(), "Compass".to_owned()),
+        ],
+        "Tuna is left out while its service has no owner"
+    );
+
+    send(
+        &mut app,
+        SettingsMessage::Changed("clipboard.backend".into(), json!("tuna_desktop")),
+    );
+    // The setting itself accepts the value; only the picker hides it.
+    assert_eq!(
+        saved(&app).clipboard().backend(),
+        compass_core::ClipboardBackend::TunaDesktop
+    );
+}
+
+#[test]
 fn open_settings_is_a_root_command_and_ctrl_comma_and_escape_leaves() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = app(dir.path());

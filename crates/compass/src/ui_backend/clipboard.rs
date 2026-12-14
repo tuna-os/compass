@@ -6,7 +6,8 @@
 
 use compass_ipc::Request;
 use compass_ui::backend::{
-    BackendFuture, ClipboardBackend, ClipboardContent, ClipboardRow, ClipboardRowKind,
+    BackendFuture, ClipboardBackend, ClipboardBackendAvailability, ClipboardContent, ClipboardRow,
+    ClipboardRowKind,
 };
 
 use super::DaemonBackend;
@@ -169,6 +170,25 @@ impl ClipboardBackend for DaemonBackend {
                 compass_ipc::Response::ClipboardMonitoring { supported, enabled } => {
                     Ok(compass_ui::backend::ClipboardMonitoring { supported, enabled })
                 }
+                other => Err(format!("Unexpected answer from the engine: {other:?}")),
+            }
+        })
+    }
+
+    fn clipboard_backend_availability(&self) -> BackendFuture<'_, ClipboardBackendAvailability> {
+        Box::pin(async move {
+            match self
+                .ask(
+                    Request::ClipboardBackendAvailability,
+                    "Clipboard backend availability",
+                )
+                .await?
+            {
+                compass_ipc::Response::ClipboardBackendAvailability {
+                    tuna_service_present,
+                } => Ok(ClipboardBackendAvailability {
+                    tuna_service_present,
+                }),
                 other => Err(format!("Unexpected answer from the engine: {other:?}")),
             }
         })

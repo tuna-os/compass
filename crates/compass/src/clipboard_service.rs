@@ -47,6 +47,7 @@ use compass_ipc::{
     ClipboardBackend, ClipboardDetail, ClipboardEntry, ClipboardKind, ClipboardStatus,
     ClipboardStorage,
 };
+use compass_shell::history::UserChoice;
 use compass_sqlcipher_sys::rusqlite::{Connection, named_params};
 use tokio::sync::RwLock;
 
@@ -760,6 +761,18 @@ impl Settings {
     }
 }
 
+/// Applies everything the clipboard service reads from `config`.
+///
+/// The backend choice is deliberately taken from the config rather than
+/// from the clipboard provider's preferences: `clipboard.backend` is its
+/// own top-level setting.
+pub fn apply_config(control: &Control, config: &compass_core::Config) {
+    control.apply(&Settings::from_preferences(
+        config.provider_preferences(PROVIDER_ID),
+    ));
+    control.set_choice(UserChoice::from(config.clipboard().backend()));
+}
+
 /// What the running service is told after it starts: the monitoring switch
 /// and the two preferences the history view acts on, shared between the
 /// recording loop, the eviction timer and the requests.
@@ -774,6 +787,9 @@ pub struct Control {
     inserted: tokio::sync::Notify,
     /// What `compass doctor` is told.
     health: Mutex<Health>,
+    /// The user's clipboard backend setting, shared with the backend
+    /// supervisor.
+    choice: tokio::sync::watch::Sender<UserChoice>,
 }
 
 /// The service's state beyond the switches, as [`ClipboardStatus`] reports it.
@@ -802,6 +818,23 @@ impl Control {
             .store(settings.ignore_passwords, Relaxed);
         self.preserve_tagged
             .store(settings.preserve_tagged, Relaxed);
+    }
+
+    /// Tells the backend supervisor what the user picked.
+    pub fn set_choice(&self, choice: UserChoice) {
+        self.choice.send_replace(choice);
+    }
+
+    /// The user's backend setting, as the supervisor last heard it.
+    #[must_use]
+    pub fn choice(&self) -> UserChoice {
+        *self.choice.borrow()
+    }
+
+    /// The user's backend setting, for the supervisor to follow.
+    #[must_use]
+    pub fn choice_changes(&self) -> tokio::sync::watch::Receiver<UserChoice> {
+        self.choice.subscribe()
     }
 
     /// Whether copies are being recorded.
@@ -988,13 +1021,10 @@ const RETRY_MAX: Duration = Duration::from_secs(60);
 pub async fn run(state: Arc<RwLock<EngineState>>) {
     // Read when the service starts, as `initialized` and
     // `preferenceValuesChanged` read them.
-    let settings = Settings::from_preferences(
-        compass_core::Config::load()
-            .unwrap_or_default()
-            .provider_preferences(PROVIDER_ID),
-    );
+    let config = compass_core::Config::load().unwrap_or_default();
+    let settings = Settings::from_preferences(config.provider_preferences(PROVIDER_ID));
     let control = state.read().await.clipboard_control();
-    control.apply(&settings);
+    apply_config(&control, &config);
     let Some((store, dir, keyring)) = open_until_ready(&control).await else {
         return;
     };
@@ -1433,6 +1463,27 @@ mod tests {
             storage_after(&Error::NoDataDir),
             ClipboardStorage::Failed { reset: false, .. }
         ));
+    }
+
+    #[test]
+    fn the_backend_setting_reaches_the_supervisor() {
+        let control = Control::new(&Settings::default());
+        let mut config = compass_core::Config::default();
+        for (backend, expected) in [
+            (compass_core::ClipboardBackend::Automatic, UserChoice::Unset),
+            (
+                compass_core::ClipboardBackend::TunaDesktop,
+                UserChoice::PickedTuna,
+            ),
+            (
+                compass_core::ClipboardBackend::Compass,
+                UserChoice::PickedCompass,
+            ),
+        ] {
+            config.clipboard_mut().set_backend(Some(backend));
+            apply_config(&control, &config);
+            assert_eq!(control.choice(), expected);
+        }
     }
 
     #[test]

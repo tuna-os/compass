@@ -526,6 +526,19 @@ pub fn catalog() -> Vec<Setting> {
     let clipboard = || Scope::Command("commands:clipboard-history".to_owned());
     let clipboard_key = |name: &str| format!("providers.clipboard.preferences.{name}");
     settings.extend([
+        Setting::new("clipboard.backend", clipboard(), "Clipboard")
+            .label(
+                "Clipboard history",
+                "Which history Clipboard History shows: Tuna Desktop's, or Compass's own. Automatic uses Tuna's when its service is available and you have allowed it.",
+            )
+            .kind(
+                choice(&[
+                    ("automatic", "Automatic"),
+                    ("tuna_desktop", "Tuna Desktop"),
+                    ("compass", "Compass"),
+                ]),
+                json!(crate::config::DEFAULT_CLIPBOARD_BACKEND.as_str()),
+            ),
         Setting::new(clipboard_key("monitoring"), clipboard(), "Clipboard")
             .label(
                 "Clipboard monitoring",

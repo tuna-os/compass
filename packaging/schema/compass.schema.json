@@ -67,6 +67,45 @@
       },
       "type": "object"
     },
+    "ClipboardBackend": {
+      "description": "Which clipboard history store the launcher uses.\n\n`compass-core` owns the persisted value only. The decision itself is\n`compass_shell::history::choose_backend`'s, which receives the\n`UserChoice` mapped from this value.",
+      "oneOf": [
+        {
+          "const": "automatic",
+          "description": "Use Tuna Desktop's history when its service is available and its\ngrant allows it; otherwise Compass's own store.",
+          "type": "string"
+        },
+        {
+          "const": "tuna_desktop",
+          "description": "Prefer Tuna Desktop's history when its service is available.",
+          "type": "string"
+        },
+        {
+          "const": "compass",
+          "description": "Always use Compass's own clipboard history.",
+          "type": "string"
+        }
+      ]
+    },
+    "ClipboardConfig": {
+      "additionalProperties": false,
+      "description": "The `clipboard` section: which history store Clipboard History uses.",
+      "properties": {
+        "backend": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClipboardBackend"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "automatic",
+          "description": "Where clipboard history comes from."
+        }
+      },
+      "type": "object"
+    },
     "ClockConfig": {
       "additionalProperties": false,
       "description": "The `launcher.clock` section: the clock in the search's status bar.",
@@ -413,6 +452,10 @@
         "string",
         "null"
       ]
+    },
+    "clipboard": {
+      "$ref": "#/$defs/ClipboardConfig",
+      "description": "Which clipboard history store Clipboard History uses."
     },
     "extensions": {
       "$ref": "#/$defs/ExtensionsConfig",

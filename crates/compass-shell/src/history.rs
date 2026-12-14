@@ -128,7 +128,23 @@ pub enum UserChoice {
     /// Picked in Compass's settings.
     PickedTuna,
     /// Access was denied, or Compass's own store was picked.
+    ///
+    /// A denial needs no Compass-side record: the service keeps denied
+    /// callers in its own `denied-clients` list, so an `Unset` choice that
+    /// fell back to Compass is not prompted again.
     PickedCompass,
+}
+
+impl From<compass_core::ClipboardBackend> for UserChoice {
+    /// `automatic` is no choice, `tuna_desktop` picks Tuna, `compass` picks
+    /// Compass's own store.
+    fn from(value: compass_core::ClipboardBackend) -> Self {
+        match value {
+            compass_core::ClipboardBackend::Automatic => Self::Unset,
+            compass_core::ClipboardBackend::TunaDesktop => Self::PickedTuna,
+            compass_core::ClipboardBackend::Compass => Self::PickedCompass,
+        }
+    }
 }
 
 /// Which store feeds the clipboard view.
@@ -356,6 +372,23 @@ mod tests {
             granted,
             choice,
         }
+    }
+
+    #[test]
+    fn every_config_backend_maps_to_its_user_choice() {
+        use compass_core::ClipboardBackend;
+        assert_eq!(
+            UserChoice::from(ClipboardBackend::Automatic),
+            UserChoice::Unset
+        );
+        assert_eq!(
+            UserChoice::from(ClipboardBackend::TunaDesktop),
+            UserChoice::PickedTuna
+        );
+        assert_eq!(
+            UserChoice::from(ClipboardBackend::Compass),
+            UserChoice::PickedCompass
+        );
     }
 
     #[test]

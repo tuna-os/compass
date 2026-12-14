@@ -335,7 +335,7 @@ impl LauncherApp {
                 };
                 described(
                     control(setting.label, kind, at(&target)),
-                    setting.description,
+                    page.description(setting),
                 )
             })
             .collect()

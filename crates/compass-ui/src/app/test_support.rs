@@ -451,6 +451,8 @@ pub(crate) fn ctrl_enter() -> Message {
 #[derive(Debug, Default)]
 pub(crate) struct FakeClipboard {
     pub(crate) rows: Vec<crate::backend::ClipboardRow>,
+    /// Whether the optional Tuna history service is present.
+    pub(crate) tuna_present: bool,
     pub(crate) content: Option<crate::backend::ClipboardContent>,
     pub(crate) queries: std::sync::Mutex<Vec<String>>,
     /// Whether the engine can paste (it has the Shell extension).
@@ -534,6 +536,17 @@ impl crate::backend::ClipboardBackend for FakeClipboard {
         Box::pin(async move {
             self.changes.lock().unwrap().push("remove-all".to_owned());
             Ok(())
+        })
+    }
+
+    fn clipboard_backend_availability(
+        &self,
+    ) -> crate::backend::BackendFuture<'_, crate::backend::ClipboardBackendAvailability> {
+        let tuna_service_present = self.tuna_present;
+        Box::pin(async move {
+            Ok(crate::backend::ClipboardBackendAvailability {
+                tuna_service_present,
+            })
         })
     }
 

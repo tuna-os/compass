@@ -1207,6 +1207,14 @@ pub struct ClipboardContent {
     pub data: Vec<u8>,
 }
 
+/// Which optional clipboard history backends the engine can reach.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ClipboardBackendAvailability {
+    /// Whether Tuna Desktop's clipboard history service has an owner on the
+    /// session bus, so it can be chosen in the settings.
+    pub tuna_service_present: bool,
+}
+
 /// Clipboard history, which only the engine holds.
 ///
 /// Separate from [`ApplicationBackend`] because a window can search
@@ -1269,6 +1277,13 @@ pub trait ClipboardBackend: std::fmt::Debug + Send + Sync {
     ) -> BackendFuture<'_, ClipboardMonitoring> {
         let _ = enabled;
         Box::pin(async { Err(CLIPBOARD_NEEDS_ENGINE.to_owned()) })
+    }
+
+    /// Which optional history backends can be chosen. With no engine the
+    /// answer is "none", which is also what a desktop without the service
+    /// reports.
+    fn clipboard_backend_availability(&self) -> BackendFuture<'_, ClipboardBackendAvailability> {
+        Box::pin(async { Ok(ClipboardBackendAvailability::default()) })
     }
 }
 

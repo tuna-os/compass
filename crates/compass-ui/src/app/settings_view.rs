@@ -112,7 +112,18 @@ impl LauncherApp {
             ),
             None => Task::none(),
         };
-        Task::batch([focus_search(), shown_page_changed(), login_start])
+        let backends = match self.clipboard.clone() {
+            Some(clipboard) => Task::perform(
+                async move { clipboard.clipboard_backend_availability().await },
+                |result| {
+                    settings(SettingsMessage::ClipboardBackends(
+                        result.unwrap_or_default(),
+                    ))
+                },
+            ),
+            None => Task::none(),
+        };
+        Task::batch([focus_search(), shown_page_changed(), login_start, backends])
     }
 
     /// Moves the settings page aside while an extension command's
@@ -548,6 +559,12 @@ impl LauncherApp {
                     settings(SettingsMessage::Done(result))
                 });
                 Task::batch([opened, self.conceal()])
+            }
+            SettingsMessage::ClipboardBackends(available) => {
+                if let Page::Settings(page) = &mut self.page {
+                    page.tuna_service_present = Some(available.tuna_service_present);
+                }
+                Task::none()
             }
             SettingsMessage::Done(Ok(())) => Task::none(),
             SettingsMessage::Done(Err(reason)) => {

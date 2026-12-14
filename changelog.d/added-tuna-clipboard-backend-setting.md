@@ -1,0 +1,1 @@
+Clipboard History has a `clipboard.backend` setting: automatic, Tuna Desktop or Compass. Automatic uses Tuna Desktop's history only when its service is running, enabled and access is granted, and Compass's own store otherwise. The settings view offers Tuna Desktop only while its service is running; a saved choice stays visible and changeable when the service is gone.

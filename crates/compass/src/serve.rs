@@ -516,6 +516,7 @@ pub async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -> Respo
         | Request::PasteText { .. }
         | Request::CopyText { .. }
         | Request::ClipboardStatus
+        | Request::ClipboardBackendAvailability
         | Request::ClipboardSetPinned { .. }
         | Request::ClipboardRemove { .. }
         | Request::ClipboardPaste { .. }) => clipboard::handle(state, request).await,

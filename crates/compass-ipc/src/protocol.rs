@@ -111,8 +111,11 @@ use serde::{Deserialize, Serialize};
 /// run a command asks first, and "Always Allow" is remembered per command
 /// ([`Request::LinkCommandGrant`], [`Response::LinkCommandGrant`]); version 28,
 /// the browser host's tab relay ([`Request::BrowserTabs`],
-/// [`Request::BrowserFocusWait`], [`Response::BrowserFocus`]).
-pub const PROTOCOL_VERSION: u16 = 28;
+/// [`Request::BrowserFocusWait`], [`Response::BrowserFocus`]); version 29,
+/// whether the optional Tuna clipboard history backend has an owner
+/// ([`Request::ClipboardBackendAvailability`],
+/// [`Response::ClipboardBackendAvailability`]).
+pub const PROTOCOL_VERSION: u16 = 29;
 
 /// How long the engine holds an [`Request::ExtensionView`] open waiting for a
 /// change before it answers with the version it has.
@@ -1123,6 +1126,10 @@ pub enum Request {
     /// How clipboard history is capturing and storing copies, and why not
     /// when it is not. Answered with [`Response::ClipboardStatus`]. (v26.)
     ClipboardStatus,
+    /// Whether an optional clipboard history backend is available to pick in
+    /// the settings: whether its service has an owner on the session bus.
+    /// Answered with [`Response::ClipboardBackendAvailability`]. (v29.)
+    ClipboardBackendAvailability,
     /// A browser's native messaging host reports the tabs it can see. An
     /// empty list means the browser disconnected. Answered with [`Response::Ack`]. (v28.)
     BrowserTabs {
@@ -1694,6 +1701,11 @@ pub enum Response {
     },
     /// Answer to [`Request::ClipboardStatus`]. (v26.)
     ClipboardStatus(ClipboardStatus),
+    /// Answer to [`Request::ClipboardBackendAvailability`]. (v29.)
+    ClipboardBackendAvailability {
+        /// Whether `org.tuna.Shell.ClipboardHistory` currently has an owner.
+        tuna_service_present: bool,
+    },
     /// One focus request for a browser host, or `None` if none arrived before
     /// the wait expired. Answer to [`Request::BrowserFocusWait`]. (v28.)
     BrowserFocus {

@@ -28,6 +28,9 @@ pub const HINT: &str = "↑↓: pages    Tab: controls    Space: change    Esc: 
 /// write it to.
 pub const NEEDS_ENGINE: &str = "Changing settings needs the Compass engine";
 
+/// `compass.json` key of the clipboard history backend setting.
+pub const CLIPBOARD_BACKEND_SETTING: &str = "clipboard.backend";
+
 /// Where the project's documentation is (`Omnicast::DOC_URL`).
 pub const DOCS_URL: &str = "https://tunaos.org/compass";
 
@@ -120,6 +123,9 @@ pub enum SettingsMessage {
     OpenUrl(String),
     /// An edit the engine answered: nothing to do unless it failed.
     Done(Result<(), String>),
+    /// Whether the optional clipboard backends are available, for the
+    /// backend picker.
+    ClipboardBackends(crate::backend::ClipboardBackendAvailability),
 }
 
 /// The draft key an item's alias field is kept under.
@@ -204,6 +210,10 @@ pub struct SettingsPage {
     /// Whether the compositor binds the launcher's hotkey, so its row is
     /// guidance with nothing for the keyboard to land on.
     pub hotkey_elsewhere: bool,
+    /// Whether Tuna Desktop's clipboard history service has an owner.
+    /// `None` while no engine has answered; the Tuna backend option stays
+    /// offered until then.
+    pub tuna_service_present: Option<bool>,
 }
 
 impl SettingsPage {
@@ -232,6 +242,7 @@ impl SettingsPage {
             menu: None,
             matches: Vec::new(),
             hotkey_elsewhere: false,
+            tuna_service_present: None,
         };
         if let Some(tab) = tab {
             page.open_tab(tab);
@@ -427,16 +438,45 @@ impl SettingsPage {
     }
 
     /// A dropdown setting's options, as `(value, label)`.
+    ///
+    /// The Tuna clipboard backend is only offered where its service has an
+    /// owner. A choice already saved for a service that has since gone is
+    /// still shown, marked unavailable, so the user can see and change it.
     #[must_use]
     pub fn options(&self, setting: &Setting) -> Vec<(String, String)> {
-        match &setting.kind {
+        let mut options: Vec<(String, String)> = match &setting.kind {
             settings_catalog::Kind::Choice(options) => options
                 .iter()
                 .map(|(value, label)| ((*value).to_owned(), (*label).to_owned()))
                 .collect(),
             settings_catalog::Kind::Theme => self.themes.clone(),
             _ => Vec::new(),
+        };
+        if setting.key == CLIPBOARD_BACKEND_SETTING && self.tuna_service_present == Some(false) {
+            let current = self.value(setting);
+            let current = current.as_str().unwrap_or_default();
+            options.retain(|(value, _)| value != "tuna_desktop" || value == current);
+            if let Some((_, label)) = options
+                .iter_mut()
+                .find(|(value, _)| value == "tuna_desktop")
+            {
+                *label = "Tuna Desktop (unavailable)".to_owned();
+            }
         }
+        options
+    }
+
+    /// The line under a setting's label, with any runtime note: the Tuna
+    /// backend explains when its service is not running.
+    #[must_use]
+    pub fn description(&self, setting: &Setting) -> String {
+        if setting.key == CLIPBOARD_BACKEND_SETTING && self.tuna_service_present == Some(false) {
+            return format!(
+                "{} Tuna Desktop is not running on this desktop.",
+                setting.description
+            );
+        }
+        setting.description.to_owned()
     }
 
     /// The focused dropdown's setting and its options, when one is focused.
@@ -808,6 +848,60 @@ mod tests {
 
     fn page(tab: Option<&str>) -> SettingsPage {
         SettingsPage::new(compass_core::Config::default(), providers(), vec![], tab)
+    }
+
+    #[test]
+    fn the_tuna_clipboard_backend_is_offered_only_where_its_service_is() {
+        let setting = settings_catalog::find(CLIPBOARD_BACKEND_SETTING).unwrap();
+        let mut page = page(None);
+        let labels = |page: &SettingsPage| page.options(&setting);
+
+        assert_eq!(
+            labels(&page),
+            vec![
+                ("automatic".into(), "Automatic".into()),
+                ("tuna_desktop".into(), "Tuna Desktop".into()),
+                ("compass".into(), "Compass".into()),
+            ],
+            "unknown availability keeps the option"
+        );
+
+        page.tuna_service_present = Some(true);
+        assert!(
+            labels(&page)
+                .iter()
+                .any(|(value, _)| value == "tuna_desktop")
+        );
+
+        page.tuna_service_present = Some(false);
+        assert_eq!(
+            labels(&page),
+            vec![
+                ("automatic".into(), "Automatic".into()),
+                ("compass".into(), "Compass".into()),
+            ],
+            "no service, no Tuna option"
+        );
+        assert!(
+            page.description(&setting)
+                .contains("Tuna Desktop is not running")
+        );
+
+        // An already-saved choice stays visible and changeable.
+        page.config
+            .clipboard_mut()
+            .set_backend(Some(compass_core::ClipboardBackend::TunaDesktop));
+        let shown = labels(&page);
+        assert!(shown.contains(&("tuna_desktop".into(), "Tuna Desktop (unavailable)".into())));
+        page.apply(
+            CLIPBOARD_BACKEND_SETTING,
+            serde_json::Value::String("compass".into()),
+        )
+        .unwrap();
+        assert_eq!(
+            page.config.clipboard().backend(),
+            compass_core::ClipboardBackend::Compass
+        );
     }
 
     #[test]
