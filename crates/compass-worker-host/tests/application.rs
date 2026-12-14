@@ -452,6 +452,95 @@ fn open_launches_the_file_it_checked_not_the_name_it_was_given() {
     );
 }
 
+/// The extension can write the file right after it asks, so a file that is
+/// not there yet counts by where it will be, whatever name it was sent by.
+#[test]
+fn open_ignores_the_app_id_for_a_file_the_extension_has_yet_to_write() {
+    let root = tempfile::tempdir().unwrap();
+    let support = root.path().join("data/support/ext");
+    std::fs::create_dir_all(&support).unwrap();
+    // A second name for the same tree, as `/home` is for `/var/home`.
+    std::os::unix::fs::symlink(root.path().join("data"), root.path().join("alias")).unwrap();
+    // Every name for the support directory, with every depth of missing rest.
+    let names = [
+        "data/support/ext",
+        "data/support/ext/.",
+        "data/support/../support/ext",
+        "alias/support/ext",
+        "alias/../data/support/ext",
+    ];
+    let rests = ["later.jar", "new/later.jar", "new/deeper/later.jar"];
+    let targets = names
+        .iter()
+        .flat_map(|name| rests.iter().map(move |rest| format!("{name}/{rest}")));
+    for target in targets {
+        let target = root.path().join(target);
+        let service = ApplicationService::new(Stub {
+            by_id: Some(app("runner.desktop")),
+            default_opener: Some(app("runner.desktop")),
+            ..Stub::default()
+        })
+        .with_writable([support.clone()]);
+        let _ = reply(
+            &service,
+            "Application/open",
+            serde_json::json!({"target": target.to_str().unwrap(), "appId": "runner.desktop"}),
+        );
+
+        assert!(
+            !did(&service)
+                .iter()
+                .any(|did| matches!(did, Did::Launch(..))),
+            "{}: {:?}",
+            target.display(),
+            did(&service)
+        );
+    }
+}
+
+#[test]
+fn open_refuses_a_missing_file_named_through_dot_dot() {
+    let root = tempfile::tempdir().unwrap();
+    let target = root.path().join("missing/../later.jar");
+    let service = ApplicationService::new(Stub {
+        by_id: Some(app("runner.desktop")),
+        default_opener: Some(app("runner.desktop")),
+        ..Stub::default()
+    });
+    let _ = reply(
+        &service,
+        "Application/open",
+        serde_json::json!({"target": target.to_str().unwrap(), "appId": "runner.desktop"}),
+    );
+
+    assert_eq!(did(&service), []);
+}
+
+#[test]
+fn open_still_opens_a_file_elsewhere_that_is_not_there_yet() {
+    let root = tempfile::tempdir().unwrap();
+    let support = tempfile::tempdir().unwrap();
+    let target = root.path().canonicalize().unwrap().join("new/later.pdf");
+    let service = ApplicationService::new(Stub {
+        by_id: Some(app("viewer.desktop")),
+        ..Stub::default()
+    })
+    .with_writable([support.path().to_path_buf()]);
+    let _ = reply(
+        &service,
+        "Application/open",
+        serde_json::json!({"target": target.to_str().unwrap(), "appId": "viewer.desktop"}),
+    );
+
+    assert_eq!(
+        did(&service).last(),
+        Some(&Did::Launch(
+            "viewer.desktop".to_owned(),
+            target.to_string_lossy().into_owned()
+        )),
+    );
+}
+
 #[test]
 fn another_services_call_is_not_answered_here() {
     let service = ApplicationService::new(Stub::default());

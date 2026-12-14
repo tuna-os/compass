@@ -230,13 +230,14 @@ enum Target {
 impl Target {
     /// `None` for anything that is neither an absolute path nor a URL: a
     /// relative path, an empty string, text a program would read as an option.
+    /// `None` too for a file [`resolve`] cannot place.
     fn parse(text: &str) -> Option<Self> {
         if text.starts_with('/') {
-            return Some(Self::File(resolve(Path::new(text))));
+            return resolve(Path::new(text)).map(Self::File);
         }
         let url = url::Url::parse(text).ok()?;
         if url.scheme() == "file" {
-            return Some(Self::File(resolve(&url.to_file_path().ok()?)));
+            return resolve(&url.to_file_path().ok()?).map(Self::File);
         }
         Some(Self::Url(text.to_owned()))
     }
@@ -251,9 +252,30 @@ impl Target {
     }
 }
 
-/// `path` with links resolved, or as it is when it does not exist yet.
-fn resolve(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+/// `path` with links resolved.
+///
+/// A file that is not there yet is named through the deepest directory that
+/// is. The extension can create the file a moment after it asks, so the name
+/// has to say where the file will be: left as sent, another name for its
+/// support directory (a link to it, `..` through its parent) would not count
+/// as a file the extension wrote, and the application it named would be
+/// started with it. `None` when what is missing is reached through `..`,
+/// which no name resolves.
+fn resolve(path: &Path) -> Option<PathBuf> {
+    let mut missing = Vec::new();
+    let mut existing = path;
+    loop {
+        if let Ok(resolved) = existing.canonicalize() {
+            return Some(
+                missing
+                    .iter()
+                    .rev()
+                    .fold(resolved, |path, name| path.join(name)),
+            );
+        }
+        missing.push(existing.file_name()?);
+        existing = existing.parent()?;
+    }
 }
 
 impl<A> ApplicationService<A> {
