@@ -48,7 +48,7 @@ const PRIVATE_SUFFIXES: &[&[&str]] = &[
 /// Whether a public favicon service can know `host`: a name in the public DNS.
 ///
 /// Not an IP address in any spelling, not a single-label name (`wiki`,
-/// `localhost`), not a name under one of [`PRIVATE_SUFFIXES`], and not text
+/// `localhost`), not a name under one of `PRIVATE_SUFFIXES`, and not text
 /// that is no host name at all. Such a host is on the user's own machine or
 /// network, or nowhere.
 #[must_use]
