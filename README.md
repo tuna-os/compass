@@ -207,7 +207,7 @@ Quick start:
 
 ```sh
 make dev                 # build and run the launcher
-make check-rust          # what Rust CI runs: fmt, clippy -D warnings, tests
+make check-rust          # fmt, clippy -D warnings, tests (CI runs more: docs/DEVELOPMENT.md)
 just bench-compare       # the Compass-versus-Vicinae benchmarks
 ```
 
