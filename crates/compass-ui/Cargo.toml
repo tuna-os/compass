@@ -37,6 +37,7 @@ compass-extension-api = { path = "../compass-extension-api" }
 serde_json.workspace = true
 compass-xdg.workspace = true
 compass-platform.workspace = true
+compass-ai.workspace = true
 serde = { workspace = true }
 ureq.workspace = true
 sha2.workspace = true

@@ -95,6 +95,8 @@ pub enum CommandKind {
     SearchTray,
     /// The settings view: every setting of `compass.json`, by page.
     OpenSettings,
+    /// The agent-backed AI conversation page.
+    AiChat,
     /// One of Compass's own commands (the C++ `VicinaeExtension`), by its
     /// C++ id: the fallback manager, the installed extensions, the icon
     /// gallery, the storage browsers, and the links and files it opens.
@@ -651,6 +653,7 @@ impl CommandKind {
             | Self::ScriptPermissions
             | Self::SearchTray
             | Self::OpenSettings
+            | Self::AiChat
             | Self::Compass(_) => Tile::Accent,
             Self::NowPlaying
             | Self::Media(_)

@@ -15,6 +15,7 @@ impl LauncherApp {
         command: &'static compass_core::commands::BuiltinCommand,
     ) -> Task<Message> {
         use compass_core::commands::CommandKind;
+        self.finish_hint_for(command.kind);
         self.panel = None;
         let record = match self.backend.clone() {
             Some(backend) => {
@@ -29,6 +30,7 @@ impl LauncherApp {
             None => Task::none(),
         };
         match command.kind {
+            CommandKind::AiChat => Task::batch([record, self.open_ai()]),
             CommandKind::ClipboardHistory => Task::batch([record, self.open_clipboard_history()]),
             CommandKind::Power(id) => {
                 let Some(power) = compass_core::power_commands::command(id) else {

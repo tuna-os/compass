@@ -194,6 +194,10 @@ impl LauncherApp {
             });
         }
         match &self.page {
+            Page::Ai(_) => PageSemantics {
+                status: None,
+                ..PageSemantics::default()
+            },
             Page::Root => self.root_semantics(),
             Page::Extension(page) => extension_semantics(page),
             Page::Preferences(page) => PageSemantics {
@@ -472,6 +476,7 @@ impl LauncherApp {
             | Page::FontPreview(_)
             | Page::StoreDetail(_)
             | Page::StoreIntro(_)
+            | Page::Ai(_)
             | Page::Preferences(_)
             | Page::Settings(_)
             | Page::Onboarding(_) => return None,
@@ -511,6 +516,7 @@ impl LauncherApp {
             | Page::FontPreview(_)
             | Page::StoreDetail(_)
             | Page::StoreIntro(_)
+            | Page::Ai(_)
             | Page::Preferences(_)
             | Page::Settings(_)
             | Page::Onboarding(_) => return None,

@@ -26,6 +26,7 @@ slug = "0.1.6"
 percent-encoding = "2.3"
 fend-core = "1.5.8"
 compass-xdg = { path = "crates/compass-xdg" }
+compass-ai = { path = "crates/compass-ai" }
 compass-search = { path = "crates/compass-search" }
 compass-testkit = { path = "crates/compass-testkit" }
 compass-core = { path = "crates/compass-core" }
@@ -46,6 +47,7 @@ compass-clipboard = { path = "crates/compass-clipboard" }
 compass-sqlcipher-sys = { path = "crates/compass-sqlcipher-sys" }
 compass-wayland-foreign = { path = "crates/compass-wayland-foreign" }
 
+agent-client-protocol = "5.6.1"
 anyhow = "1"
 nucleo-matcher = "0.3.1"
 serde = { version = "1", features = ["derive"] }

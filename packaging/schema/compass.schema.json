@@ -232,6 +232,22 @@
       "additionalProperties": false,
       "description": "The `launcher` section.",
       "properties": {
+        "ai_enabled": {
+          "default": false,
+          "description": "Whether the launcher offers agent-backed AI conversations.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "ai_provider": {
+          "default": "opencode",
+          "description": "ACP command used by the AI page.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "appearance": {
           "$ref": "#/$defs/AppearanceConfig",
           "description": "The color scheme, the theme and how results look."
