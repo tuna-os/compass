@@ -16,9 +16,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use compass_core::provider_results::{
-    ProviderIcon, ProviderRef, ProviderResult, ProviderSection,
-};
+use compass_core::provider_results::{ProviderIcon, ProviderRef, ProviderResult, ProviderSection};
 use compass_ipc::{ErrorKind, ProtocolError, Request, Response};
 use compass_search_provider::{
     Icon, ProviderInfo, ProviderResults, ResultMeta, SearchProviders, terms,
@@ -75,9 +73,10 @@ impl Providers {
             .data_dirs
             .clone()
             .unwrap_or_else(compass_core::xdg_dirs::data_dirs);
-        let found = tokio::task::spawn_blocking(move || compass_search_provider::discover(&data_dirs))
-            .await
-            .unwrap_or_default();
+        let found =
+            tokio::task::spawn_blocking(move || compass_search_provider::discover(&data_dirs))
+                .await
+                .unwrap_or_default();
         found
             .into_iter()
             .filter(|provider| provider.bus_name != crate::shell_search::BUS_NAME)
@@ -126,9 +125,15 @@ pub(super) async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -
             };
             let found = providers.discover().await;
             let Some(provider) = found.iter().find(|info| info.id == provider_id) else {
-                return error(ErrorKind::BadRequest, "that search provider is not installed");
+                return error(
+                    ErrorKind::BadRequest,
+                    "that search provider is not installed",
+                );
             };
-            match client.activate(provider, &result_id, &terms(&query), 0).await {
+            match client
+                .activate(provider, &result_id, &terms(&query), 0)
+                .await
+            {
                 Ok(()) => Response::Ack,
                 Err(err) => {
                     tracing::warn!(provider = %provider_id, %err, "search provider would not open a result");
@@ -246,7 +251,10 @@ mod tests {
         };
         let section = section(&answer);
         assert_eq!(section.provider.id, "notes");
-        assert_eq!(section.provider.desktop_id.as_deref(), Some("notes.desktop"));
+        assert_eq!(
+            section.provider.desktop_id.as_deref(),
+            Some("notes.desktop")
+        );
         let icons: Vec<_> = section.results.iter().map(|r| r.icon.clone()).collect();
         assert_eq!(
             icons,
@@ -277,7 +285,11 @@ mod tests {
             vec!["r1".to_owned()]
         }
 
-        fn get_subsearch_result_set(&self, previous: Vec<String>, _terms: Vec<String>) -> Vec<String> {
+        fn get_subsearch_result_set(
+            &self,
+            previous: Vec<String>,
+            _terms: Vec<String>,
+        ) -> Vec<String> {
             previous
         }
 
@@ -291,7 +303,10 @@ mod tests {
                     ]
                     .into_iter()
                     .map(|(key, value)| {
-                        (key.to_owned(), OwnedValue::try_from(Value::from(value)).unwrap())
+                        (
+                            key.to_owned(),
+                            OwnedValue::try_from(Value::from(value)).unwrap(),
+                        )
                     })
                     .collect()
                 })
@@ -326,7 +341,9 @@ mod tests {
             .spawn()
             .ok()?;
         let mut line = String::new();
-        BufReader::new(child.stdout.take()?).read_line(&mut line).ok()?;
+        BufReader::new(child.stdout.take()?)
+            .read_line(&mut line)
+            .ok()?;
         Some((Bus(child), line.trim().to_owned()))
     }
 
@@ -365,7 +382,11 @@ mod tests {
                  ObjectPath=/org/example/SearchProvider\nVersion=2\n"
             )
         };
-        std::fs::write(dir.join("fake.search-provider.ini"), ini("org.example.fake")).unwrap();
+        std::fs::write(
+            dir.join("fake.search-provider.ini"),
+            ini("org.example.fake"),
+        )
+        .unwrap();
         // Compass's own provider is installed too, and must not be asked.
         std::fs::write(
             dir.join("compass.search-provider.ini"),
