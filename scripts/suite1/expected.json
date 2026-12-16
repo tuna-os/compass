@@ -338,7 +338,9 @@
     "why": "Remind Me crashed: Error: EACCES: permission denied, mkdir '/tmp/tmp.6e64FjtJZQ/data/vicinae-reminders'"
   },
   "store.vicinae.rodalies:departures": {
-    "verdict": "rendered"
+    "verdict": "rendered",
+    "also": ["rendered-empty"],
+    "why": "Live departures: before the first train the board only draws an empty frame"
   },
   "store.vicinae.screen-mirror:mirror-screen": {
     "verdict": "rendered"
