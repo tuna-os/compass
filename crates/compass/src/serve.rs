@@ -54,6 +54,7 @@ mod links;
 mod media;
 mod openers;
 mod power;
+mod provider_search;
 mod rhai;
 mod scripts;
 mod search;
@@ -505,6 +506,9 @@ pub async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -> Respo
         | Request::RecordLaunch { .. }
         | Request::RootItemEdit { .. }
         | Request::SearchFiles { .. }
+        | Request::SearchProviders { .. }
+        | Request::ActivateProviderResult { .. }
+        | Request::LaunchProviderSearch { .. }
         | Request::OpenFile { .. }
         | Request::CatalogGeneration) => search::handle(state, request).await,
         request @ (Request::ClipboardHistory { .. }

@@ -328,6 +328,10 @@ impl LauncherApp {
                     Some("Shortcut".to_owned()),
                 )
             }
+            RootRow::Provider(index) => {
+                let row = self.provider_rows.get(index)?;
+                (row.title.clone(), row.subtitle.clone())
+            }
         };
         Some(Item {
             name,

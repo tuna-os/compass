@@ -1,0 +1,1 @@
+The launcher now shows results from other applications' GNOME Shell search providers (`SearchProvider2`) under the local results, and opens them through the provider. Each provider also gets a "Show all results" row. Every installed provider is asked; choosing which ones is not configurable yet, and rows use a letter badge until provider icons are drawn.

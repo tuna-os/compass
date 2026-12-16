@@ -616,7 +616,8 @@ impl LauncherApp {
                 | RootRow::RhaiScript(_)
                 | RootRow::Fallback(_)
                 | RootRow::Calculator
-                | RootRow::Update => None,
+                | RootRow::Update
+                | RootRow::Provider(_) => None,
             })
             .filter_map(AppItem::icon)
             .collect();
@@ -1108,7 +1109,8 @@ mod icon_tests {
                 | RootRow::RhaiScript(_)
                 | RootRow::Fallback(_)
                 | RootRow::Calculator
-                | RootRow::Update => None,
+                | RootRow::Update
+                | RootRow::Provider(_) => None,
             })
             .find(|item| item.name() == name)
             .unwrap_or_else(|| panic!("{name} is not a row"))

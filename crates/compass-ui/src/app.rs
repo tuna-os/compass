@@ -131,6 +131,10 @@ const PANEL_INPUT: &str = "compass-action-filter";
 /// a person would notice.
 const RESULTS_SETTLE: std::time::Duration = std::time::Duration::from_millis(250);
 
+/// How long typing pauses before search providers are asked: a provider the
+/// bus has to start is not worth waking for every keystroke.
+const PROVIDER_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(200);
+
 /// Focus the search field.
 ///
 /// Every path that puts the window on screen ends in one of these, because
@@ -236,6 +240,9 @@ pub enum RootRow {
     Fallback(Fallback),
     /// A newer Compass release, held in `LauncherApp::update`.
     Update,
+    /// Another application's search result, as its index in
+    /// `LauncherApp::provider_rows`.
+    Provider(usize),
 }
 
 /// A root item offered as a fallback for the query (`RootFallbackSection`):
@@ -355,6 +362,11 @@ pub struct LauncherApp {
     /// space, an `AppItem` carries its whole parsed desktop entry, and a
     /// launcher re-ranks on every keystroke.
     results: Vec<RootRow>,
+    /// What search providers answered for the current query, shown after the
+    /// local results as [`RootRow::Provider`]. Emptied by every new search.
+    provider_rows: Vec<crate::backend::ProviderRow>,
+    /// Runs the providers' search; dropped with the query it was for.
+    provider_task: Option<iced::task::Handle>,
     /// The calculator's answer to the query, shown first when there is one.
     calculator: Option<compass_core::calculator::Answer>,
     /// When this window last asked the engine for exchange rates, so a
@@ -765,6 +777,8 @@ impl LauncherApp {
             catalog_generation: 0,
             query: String::new(),
             results: Vec::new(),
+            provider_rows: Vec::new(),
+            provider_task: None,
             calculator: None,
             rates_asked: None,
             power_confirm: None,
@@ -918,7 +932,8 @@ impl LauncherApp {
             | RootRow::RhaiScript(_)
             | RootRow::Fallback(_)
             | RootRow::Calculator
-            | RootRow::Update => None,
+            | RootRow::Update
+            | RootRow::Provider(_) => None,
         }
     }
 
@@ -1013,6 +1028,7 @@ impl LauncherApp {
             Message::QueryChanged(_)
             | Message::ClockTick
             | Message::SearchCompleted { .. }
+            | Message::ProviderResults { .. }
             | Message::ResultsSettled(_)
             | Message::ResultSelected(_)
             | Message::ResultClicked(_)

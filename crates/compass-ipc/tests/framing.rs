@@ -105,6 +105,18 @@ fn all_requests() -> Vec<Request> {
             query: String::new(),
             category: None,
         },
+        Request::SearchProviders {
+            query: "rapport é 🚀".into(),
+        },
+        Request::ActivateProviderResult {
+            provider: "org.gnome.Software".into(),
+            result: "app:é".into(),
+            query: "foo bar".into(),
+        },
+        Request::LaunchProviderSearch {
+            provider: "org.gnome.Software".into(),
+            query: String::new(),
+        },
         Request::OpenFile {
             path: "/home/me/Documents/rapport é.pdf".into(),
             reveal: true,
@@ -893,6 +905,26 @@ fn all_responses() -> Vec<Response> {
             alert: None,
             toast: None,
         },
+        Response::ProviderResults {
+            groups: vec![compass_ipc::ProviderGroup {
+                provider: "org.gnome.Software".into(),
+                title: "Software é".into(),
+                results: vec![
+                    compass_ipc::ProviderHit {
+                        id: "app:é".into(),
+                        name: "Éditeur 🚀".into(),
+                        description: Some("un texte".into()),
+                        icon: Some(compass_ipc::ProviderIcon::Themed("text-editor".into())),
+                    },
+                    compass_ipc::ProviderHit {
+                        id: "b".into(),
+                        name: "B".into(),
+                        description: None,
+                        icon: Some(compass_ipc::ProviderIcon::File("/tmp/é.png".into())),
+                    },
+                ],
+            }],
+        },
         Response::Files {
             heading: "Results".into(),
             files: vec![compass_ipc::FileHit {
@@ -1191,6 +1223,9 @@ fn request_variants_are_exhaustive() {
             | Request::ExtensionAlertAnswer { .. }
             | Request::CloseExtension { .. }
             | Request::SearchFiles { .. }
+            | Request::SearchProviders { .. }
+            | Request::ActivateProviderResult { .. }
+            | Request::LaunchProviderSearch { .. }
             | Request::OpenFile { .. }
             | Request::OAuthRedirect { .. }
             | Request::ListShortcuts
@@ -1317,6 +1352,7 @@ fn response_variants_are_exhaustive() {
             | Response::ExtensionNeedsArguments { .. }
             | Response::ExtensionView { .. }
             | Response::Files { .. }
+            | Response::ProviderResults { .. }
             | Response::Shortcuts { .. }
             | Response::Text { .. }
             | Response::Snippets { .. }

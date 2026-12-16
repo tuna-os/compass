@@ -334,6 +334,22 @@ pub trait ApplicationBackend: std::fmt::Debug + Send + Sync {
         Box::pin(async { Err(FILES_NEED_ENGINE.to_owned()) })
     }
 
+    /// What other applications' search providers (`SearchProvider2`) found
+    /// for `query`: each provider's results in its own order, then a "show
+    /// all" row for it. Empty when nothing answered.
+    fn search_providers(&self, query: String) -> BackendFuture<'_, Vec<ProviderRow>> {
+        let _ = query;
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// Opens a [`ProviderRow`]: the result, or the provider's own search for
+    /// `query` when the row is its "show all" row. An error is the sentence
+    /// to show.
+    fn open_provider_row(&self, row: ProviderRow, query: String) -> BackendFuture<'_, ()> {
+        let _ = (row, query);
+        Box::pin(async { Err(NEEDS_ENGINE.to_owned()) })
+    }
+
     /// Open a file with its default application, or show it in the file
     /// browser when `reveal`. An error is the sentence to show.
     fn open_file(&self, path: String, reveal: bool) -> BackendFuture<'_, ()> {
@@ -1034,6 +1050,20 @@ pub struct FileRow {
     pub name: String,
     /// Its category's filter key, e.g. `Documents`.
     pub category: String,
+}
+
+/// One row of another application's search results in the root list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderRow {
+    /// The provider's id, as the engine names it.
+    pub provider: String,
+    /// The provider's result id, or `None` for the provider's "show all
+    /// results" row.
+    pub result: Option<String>,
+    /// The title.
+    pub title: String,
+    /// The line under it.
+    pub subtitle: Option<String>,
 }
 
 /// What a Search Files query answered.

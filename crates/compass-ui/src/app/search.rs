@@ -9,8 +9,8 @@
 //! fallbacks under the results for a non-empty query.
 
 use super::{
-    AppLauncher, Arc, Fallback, LauncherApp, Message, Page, RESULTS_SETTLE, RootRow, Task,
-    focus_search, next_selection,
+    AppLauncher, Arc, Fallback, LauncherApp, Message, PROVIDER_DEBOUNCE, Page, RESULTS_SETTLE,
+    RootRow, Task, focus_search, next_selection,
 };
 
 impl LauncherApp {
@@ -115,6 +115,7 @@ impl LauncherApp {
                             self.apply_fallbacks();
                             self.apply_favorites();
                             self.apply_update();
+                            self.apply_providers();
                             self.warm_icons();
                         } else {
                             self.error = Some(
@@ -141,6 +142,22 @@ impl LauncherApp {
                     Message::ResultsSettled,
                 );
                 Task::batch([crate::scroll::reveal_root_selection(), settled])
+            }
+            Message::ProviderResults { generation, result } => {
+                if generation != self.search_generation {
+                    return Task::none();
+                }
+                self.provider_task = None;
+                match result {
+                    Ok(rows) => {
+                        self.provider_rows = rows;
+                        self.apply_providers();
+                    }
+                    // A provider that fails is not the person's problem; the
+                    // local results stand.
+                    Err(error) => tracing::debug!(%error, "search providers did not answer"),
+                }
+                Task::none()
             }
             Message::ResultsSettled(generation) => {
                 if generation == self.search_generation {
@@ -182,6 +199,9 @@ impl LauncherApp {
                 }
                 if let Some(RootRow::Update) = self.selected_row() {
                     return self.open_release_notes();
+                }
+                if let Some(RootRow::Provider(index)) = self.selected_row() {
+                    return self.open_provider_row(index);
                 }
                 if let Some(RootRow::Calculator) = self.selected_row()
                     && self.calculator.is_some()
@@ -270,6 +290,10 @@ impl LauncherApp {
             RootRow::Fallback(Fallback::Shortcut(_)) => "Open",
             RootRow::Fallback(_) => "Open command",
             RootRow::Update => "View release notes",
+            RootRow::Provider(index) => match self.provider_rows.get(index)?.result {
+                Some(_) => "Open",
+                None => "Show all results",
+            },
         })
     }
 
@@ -286,13 +310,14 @@ impl LauncherApp {
             self.selected = 0;
             let query = self.query.clone();
             let generation = self.search_generation;
+            let providers = self.provider_search_task(generation);
             let (task, handle) =
                 Task::perform(async move { backend.search(query).await }, move |result| {
                     Message::SearchCompleted { generation, result }
                 })
                 .abortable();
             self.search_task = Some(handle.abort_on_drop());
-            return task;
+            return Task::batch([task, providers]);
         }
         self.search();
         crate::scroll::reveal_root_selection()
@@ -301,9 +326,73 @@ impl LauncherApp {
     pub(super) fn cancel_search(&mut self) {
         self.search_generation = self.search_generation.wrapping_add(1);
         self.results_settling = false;
+        self.provider_rows.clear();
+        self.provider_task = None;
         if let Some(handle) = self.search_task.take() {
             handle.abort();
         }
+    }
+
+    /// Asks other applications' search providers about the query, once typing
+    /// pauses: a provider can be started by the bus for the question, so it is
+    /// not asked on every keystroke. Nothing for an empty query.
+    fn provider_search_task(&mut self, generation: u64) -> Task<Message> {
+        let query = self.query.trim().to_owned();
+        let Some(backend) = self.backend.clone() else {
+            return Task::none();
+        };
+        if query.is_empty() {
+            return Task::none();
+        }
+        let (task, handle) = Task::perform(
+            async move {
+                // The launcher runs its tasks on tokio; without a timer (a
+                // test on a plain executor) the question is asked at once.
+                if tokio::runtime::Handle::try_current().is_ok() {
+                    tokio::time::sleep(PROVIDER_DEBOUNCE).await;
+                }
+                backend.search_providers(query).await
+            },
+            move |result| Message::ProviderResults { generation, result },
+        )
+        .abortable();
+        self.provider_task = Some(handle.abort_on_drop());
+        task
+    }
+
+    /// Puts the provider rows after the local results and before the
+    /// fallbacks, keeping the selection on the row it was on.
+    fn apply_providers(&mut self) {
+        self.results
+            .retain(|row| !matches!(row, RootRow::Provider(_)));
+        if self.query.trim().is_empty() || self.provider_scope.is_some() {
+            return;
+        }
+        let at = self
+            .results
+            .iter()
+            .position(|row| matches!(row, RootRow::Fallback(_)))
+            .unwrap_or(self.results.len());
+        let count = self.provider_rows.len();
+        self.results
+            .splice(at..at, (0..count).map(RootRow::Provider));
+        if self.selected >= at && self.selected < self.results.len() - count && count > 0 {
+            self.selected += count;
+        }
+    }
+
+    /// Opens a provider row: its result, or the provider's own search.
+    fn open_provider_row(&mut self, index: usize) -> Task<Message> {
+        let (Some(backend), Some(row)) = (self.backend.clone(), self.provider_rows.get(index))
+        else {
+            return Task::none();
+        };
+        let row = row.clone();
+        let query = self.query.trim().to_owned();
+        Task::perform(
+            async move { backend.open_provider_row(row, query).await },
+            Message::Launched,
+        )
     }
 
     /// Re-rank locally when no daemon backend is attached.
@@ -1052,7 +1141,8 @@ mod tests {
                 | RootRow::RhaiScript(_)
                 | RootRow::Fallback(_)
                 | RootRow::Calculator
-                | RootRow::Update => None,
+                | RootRow::Update
+                | RootRow::Provider(_) => None,
             })
             .map(|item| item.name().to_owned())
             .collect();
@@ -1093,5 +1183,66 @@ mod tests {
         assert!(app.error.is_none(), "{:?}", app.error);
         assert!(matches!(app.results.first(), Some(RootRow::Command(_))));
         assert!(matches!(app.results.get(1), Some(RootRow::App(_))));
+    }
+
+    fn provider_row(result: Option<&str>) -> crate::backend::ProviderRow {
+        crate::backend::ProviderRow {
+            provider: "p".into(),
+            result: result.map(str::to_owned),
+            title: "Title".into(),
+            subtitle: None,
+        }
+    }
+
+    #[test]
+    fn provider_rows_follow_the_local_results_and_lead_the_fallbacks() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut app = app(dir.path());
+        let _ = app.update(Message::QueryChanged("fi".to_owned()));
+        let local = app.results.iter().filter(|row| !matches!(row, RootRow::Fallback(_))).count();
+        app.selected = 0;
+
+        let generation = app.search_generation;
+        let _ = app.update(Message::ProviderResults {
+            generation,
+            result: Ok(vec![provider_row(Some("1")), provider_row(None)]),
+        });
+        assert_eq!(app.results[local], RootRow::Provider(0));
+        assert_eq!(app.results[local + 1], RootRow::Provider(1));
+        assert!(
+            app.results[local + 2..]
+                .iter()
+                .all(|row| matches!(row, RootRow::Fallback(_))),
+            "{}",
+            app.state_line()
+        );
+        assert_eq!(app.selected, 0, "the selection stays on the first local row");
+
+        // The same answer twice does not stack rows.
+        let _ = app.update(Message::ProviderResults {
+            generation,
+            result: Ok(vec![provider_row(Some("1"))]),
+        });
+        let providers = app
+            .results
+            .iter()
+            .filter(|row| matches!(row, RootRow::Provider(_)))
+            .count();
+        assert_eq!(providers, 1);
+    }
+
+    #[test]
+    fn an_answer_for_an_old_query_is_ignored_and_a_new_query_drops_the_rows() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut app = app(dir.path());
+        let _ = app.update(Message::QueryChanged("fi".to_owned()));
+        let stale = app.search_generation;
+        let _ = app.update(Message::QueryChanged("fir".to_owned()));
+        let _ = app.update(Message::ProviderResults {
+            generation: stale,
+            result: Ok(vec![provider_row(Some("1"))]),
+        });
+        assert!(app.provider_rows.is_empty());
+        assert!(!app.results.iter().any(|row| matches!(row, RootRow::Provider(_))));
     }
 }

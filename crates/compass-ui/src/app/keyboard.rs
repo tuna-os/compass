@@ -879,7 +879,8 @@ mod quick_launch_tests {
                 | RootRow::RhaiScript(_)
                 | RootRow::Fallback(_)
                 | RootRow::Calculator
-                | RootRow::Update => None,
+                | RootRow::Update
+                | RootRow::Provider(_) => None,
             })
             .map(|item| item.name().to_owned())
             .collect();

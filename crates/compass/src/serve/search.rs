@@ -234,6 +234,28 @@ pub(super) async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -
             }
         }
 
+        Request::SearchProviders { query } => super::provider_search::search(&query).await,
+        Request::ActivateProviderResult {
+            provider,
+            result,
+            query,
+        } => {
+            super::provider_search::call(
+                &provider,
+                &query,
+                super::provider_search::Call::Activate(result),
+            )
+            .await
+        }
+        Request::LaunchProviderSearch { provider, query } => {
+            super::provider_search::call(
+                &provider,
+                &query,
+                super::provider_search::Call::LaunchSearch,
+            )
+            .await
+        }
+
         Request::OpenFile { path, reveal } => open_file(state, path, reveal).await,
         Request::CatalogGeneration => Response::CatalogGeneration {
             generation: state.read().await.search.generation,

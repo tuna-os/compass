@@ -388,6 +388,34 @@ pub enum Request {
         /// `None` (or `All`) filters nothing.
         category: Option<String>,
     },
+    /// Ask every installed `org.gnome.Shell.SearchProvider2` provider for
+    /// results. Answered with [`Response::ProviderResults`], the providers
+    /// that found something, in provider-id order; a slow or failing
+    /// provider is left out rather than failing the request.
+    SearchProviders {
+        /// Search text, exactly as typed.
+        query: String,
+    },
+    /// Open one result of a search provider (`ActivateResult`). Answered
+    /// with [`Response::Ack`]; an unknown provider is
+    /// [`ErrorKind::BadRequest`], an unreachable one [`ErrorKind::Unsupported`].
+    ActivateProviderResult {
+        /// [`ProviderGroup::provider`].
+        provider: String,
+        /// [`ProviderHit::id`].
+        result: String,
+        /// The query the result was found with.
+        query: String,
+    },
+    /// Ask a search provider to show its own search (`LaunchSearch`), the
+    /// "show all results" action. Answered as
+    /// [`Request::ActivateProviderResult`] is.
+    LaunchProviderSearch {
+        /// [`ProviderGroup::provider`].
+        provider: String,
+        /// The query to show.
+        query: String,
+    },
     /// Open one file with its default application, or show it in the file
     /// browser. Answered with [`Response::Ack`] once the launch started; a
     /// file with no application to open it is refused as
@@ -1456,6 +1484,11 @@ pub enum Response {
         /// The files, in presentation order.
         files: Vec<FileHit>,
     },
+    /// Answer to [`Request::SearchProviders`].
+    ProviderResults {
+        /// The providers that answered with something.
+        groups: Vec<ProviderGroup>,
+    },
     /// Every stored shortcut, in the store's order: the answer to
     /// [`Request::ListShortcuts`], and to a change to the list.
     Shortcuts {
@@ -2227,6 +2260,40 @@ pub struct ShortcutEntry {
     pub updated_at: u64,
     /// When it was last opened, in Unix seconds, if it ever was.
     pub last_used_at: Option<u64>,
+}
+
+/// One search provider's results in a [`Response::ProviderResults`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderGroup {
+    /// The provider's id: its description file's name without
+    /// `.search-provider.ini`. Names the provider in later requests.
+    pub provider: String,
+    /// What to call the provider in a heading.
+    pub title: String,
+    /// What it found, in its own order.
+    pub results: Vec<ProviderHit>,
+}
+
+/// One result of a search provider.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderHit {
+    /// The provider's identifier for the result, for activation.
+    pub id: String,
+    /// The title.
+    pub name: String,
+    /// A second line, when the provider sent one.
+    pub description: Option<String>,
+    /// The icon, when the provider named one.
+    pub icon: Option<ProviderIcon>,
+}
+
+/// An icon a search provider named.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProviderIcon {
+    /// A name in the icon theme.
+    Themed(String),
+    /// A file path or `file://` URI.
+    File(String),
 }
 
 /// One file in a [`Response::Files`].

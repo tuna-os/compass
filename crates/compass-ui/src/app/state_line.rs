@@ -97,6 +97,13 @@ impl LauncherApp {
                 let title = self.fallback_title(fallback).unwrap_or_default();
                 line.push_str(&format!(" selected_title={title:?} fallback"));
             }
+            Some(RootRow::Provider(index)) => {
+                let title = self
+                    .provider_rows
+                    .get(index)
+                    .map_or("", |row| row.title.as_str());
+                line.push_str(&format!(" selected_title={title:?} provider"));
+            }
             None => line.push_str(" selected_title=none"),
         }
         if let Page::Themes(page) = &self.page {

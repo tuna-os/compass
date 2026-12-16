@@ -290,6 +290,10 @@ async fn echo_handler(request: Request) -> Response {
         Request::ExpandShortcut { .. } | Request::ExpandSnippet { .. } => Response::Text {
             text: String::new(),
         },
+        Request::SearchProviders { .. } => Response::ProviderResults { groups: vec![] },
+        Request::ActivateProviderResult { .. } | Request::LaunchProviderSearch { .. } => {
+            Response::Ack
+        }
         Request::SearchFiles { .. } => Response::Files {
             heading: "Results".into(),
             files: vec![],

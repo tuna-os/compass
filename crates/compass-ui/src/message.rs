@@ -60,6 +60,13 @@ pub enum Message {
         /// Stable application keys, in backend ranking order, or a failure.
         result: Result<Vec<String>, String>,
     },
+    /// Search providers answered. Only the current generation may apply.
+    ProviderResults {
+        /// Generation captured when the request started.
+        generation: u64,
+        /// The rows, or a failure.
+        result: Result<Vec<crate::backend::ProviderRow>, String>,
+    },
     /// A result was selected (by keyboard navigation).
     ResultSelected(usize),
     /// A root row was clicked, by position: select it and do what Enter on

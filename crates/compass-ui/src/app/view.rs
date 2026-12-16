@@ -637,6 +637,17 @@ impl LauncherApp {
                             selected,
                         )
                     }
+                    RootRow::Provider(index) => {
+                        let Some(row) = self.provider_rows.get(*index) else {
+                            continue;
+                        };
+                        self.list_row(
+                            self.initial_badge(&row.title, selected),
+                            row.title.clone(),
+                            self.subtitles.then(|| row.subtitle.clone()).flatten(),
+                            selected,
+                        )
+                    }
                     RootRow::Shortcut(index) => {
                         let Some(shortcut) = self.app_index.shortcuts().get(*index) else {
                             continue;
