@@ -11,12 +11,10 @@ use std::time::Duration;
 
 use compass_browser_host::bridge::IpcBridge;
 use compass_browser_host::protocol::HostResponse;
-use compass_browser_host::{EmptyTabs, FrameWriter, SharedWriter};
+use compass_browser_host::{FrameWriter, SharedWriter};
 
 fn main() {
-    let default_id =
-        std::env::var("COMPASS_BROWSER_ID").unwrap_or_else(|_| "org.mozilla.firefox".to_owned());
-    let bridge = match IpcBridge::new(default_id) {
+    let bridge = match IpcBridge::new() {
         Ok(bridge) => Arc::new(bridge),
         Err(error) => {
             eprintln!("compass-browser-host: {error}");
@@ -70,9 +68,7 @@ fn main() {
     let stdin = io::stdin();
     let mut reader = stdin.lock();
     let mut writer = SharedWriter(stdout);
-    if let Err(error) =
-        compass_browser_host::serve_with_bridge(&mut reader, &mut writer, &EmptyTabs, Some(&bridge))
-    {
+    if let Err(error) = compass_browser_host::serve(&mut reader, &mut writer, Some(&bridge)) {
         eprintln!("compass-browser-host: {error}");
         bridge.disconnect_all();
         std::process::exit(1);
