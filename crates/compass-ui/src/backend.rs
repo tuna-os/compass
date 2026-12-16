@@ -8,9 +8,13 @@ use crate::ai_models_page::NEEDS_ENGINE as AI_NEEDS_ENGINE;
 pub use crate::ai_search_page::{AiSearchAnswer, AiSearchSource};
 pub use agent::{AgentConsent, AgentRun};
 pub use media::{MediaAction, MediaPlayerRow};
+pub use files::{FileResults, FileRow};
+pub use provider::ProviderRow;
 
 mod agent;
+mod files;
 mod media;
+mod provider;
 
 /// An asynchronous backend operation, without a socket dependency in the UI.
 pub type BackendFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
@@ -1039,40 +1043,6 @@ pub struct ShortcutDraft {
     pub url: String,
     /// The application id, or `default`.
     pub app: String,
-}
-
-/// One file in Search Files.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FileRow {
-    /// Absolute path.
-    pub path: String,
-    /// The last path component.
-    pub name: String,
-    /// Its category's filter key, e.g. `Documents`.
-    pub category: String,
-}
-
-/// One row of another application's search results in the root list.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProviderRow {
-    /// The provider's id, as the engine names it.
-    pub provider: String,
-    /// The provider's result id, or `None` for the provider's "show all
-    /// results" row.
-    pub result: Option<String>,
-    /// The title.
-    pub title: String,
-    /// The line under it.
-    pub subtitle: Option<String>,
-}
-
-/// What a Search Files query answered.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct FileResults {
-    /// What the list is, e.g. "Recently Accessed".
-    pub heading: String,
-    /// The files, in presentation order.
-    pub files: Vec<FileRow>,
 }
 
 /// A launch an extension asked the launcher to take.

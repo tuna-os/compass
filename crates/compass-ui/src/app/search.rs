@@ -1199,7 +1199,11 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut app = app(dir.path());
         let _ = app.update(Message::QueryChanged("fi".to_owned()));
-        let local = app.results.iter().filter(|row| !matches!(row, RootRow::Fallback(_))).count();
+        let local = app
+            .results
+            .iter()
+            .filter(|row| !matches!(row, RootRow::Fallback(_)))
+            .count();
         app.selected = 0;
 
         let generation = app.search_generation;
@@ -1216,7 +1220,10 @@ mod tests {
             "{}",
             app.state_line()
         );
-        assert_eq!(app.selected, 0, "the selection stays on the first local row");
+        assert_eq!(
+            app.selected, 0,
+            "the selection stays on the first local row"
+        );
 
         // The same answer twice does not stack rows.
         let _ = app.update(Message::ProviderResults {
@@ -1243,6 +1250,11 @@ mod tests {
             result: Ok(vec![provider_row(Some("1"))]),
         });
         assert!(app.provider_rows.is_empty());
-        assert!(!app.results.iter().any(|row| matches!(row, RootRow::Provider(_))));
+        assert!(
+            !app
+                .results
+                .iter()
+                .any(|row| matches!(row, RootRow::Provider(_)))
+        );
     }
 }
