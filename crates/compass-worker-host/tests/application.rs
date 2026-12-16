@@ -454,7 +454,10 @@ fn open_refuses_a_link_back_to_the_launcher() {
     );
     assert_eq!(
         did(&service).last(),
-        Some(&Did::Launch("compass.desktop".into(), "https://example.com/".into()))
+        Some(&Did::Launch(
+            "compass.desktop".into(),
+            "https://example.com/".into()
+        ))
     );
 }
 
