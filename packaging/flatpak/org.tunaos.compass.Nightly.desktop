@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Compass Nightly
+GenericName=Application Launcher
+Comment=Nightly build of Compass from the testing branch
+Exec=compass start
+Icon=org.tunaos.compass.Nightly
+Terminal=false
+Categories=Utility;
+Keywords=launcher;search;command;palette;
+StartupWMClass=org.tunaos.compass.Nightly

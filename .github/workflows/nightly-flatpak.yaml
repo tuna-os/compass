@@ -1,0 +1,93 @@
+# Nightly Flatpak lane. flatpak.yaml remains the single definition of how the
+# Flatpak is built; this workflow only chooses the testing branch, collects both
+# bundles and publishes a prerelease. Stable stays on main: publish-flatpak.yaml
+# and auto-release.yaml are deliberately untouched.
+#
+# Creating a release with GITHUB_TOKEN does not trigger workflows, so this lane
+# cannot loop back into itself or into the stable publish lane.
+name: Nightly Flatpak
+
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+  push:
+    branches: [testing]
+
+concurrency:
+  group: nightly-flatpak
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # flatpak.yaml checks out this ref in both of its jobs, so scheduled and
+    # manually dispatched runs build testing rather than the default branch.
+    uses: ./.github/workflows/flatpak.yaml  # zizmor: ignore[self-repository] same-repo reusable workflow, per Hive review
+    with:
+      archs: '["x86_64", "aarch64"]'
+      ref: testing
+      app-id: org.tunaos.compass.Nightly
+      artifact-prefix: nightly-flatpak
+      bundle-name: org.tunaos.compass.Nightly
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      NIGHTLY_ID: org.tunaos.compass.Nightly
+    steps:
+      - name: Download the x86_64 bundle
+        uses: actions/download-artifact@v4.3.0
+        with:
+          name: nightly-flatpak-bundle
+          path: dist/x86_64
+
+      - name: Download the aarch64 bundle
+        uses: actions/download-artifact@v4.3.0
+        with:
+          name: nightly-flatpak-bundle-aarch64
+          path: dist/aarch64
+
+      # Both bundles have the same basename, so they need arch-qualified names
+      # before they can sit in one artifact or one GitHub release.
+      - name: Compute the tag and checksums
+        id: nightly
+        run: |
+          set -euo pipefail
+          cp dist/x86_64/*.flatpak "dist/$NIGHTLY_ID-x86_64.flatpak"
+          cp dist/aarch64/*.flatpak "dist/$NIGHTLY_ID-aarch64.flatpak"
+          (cd dist && sha256sum "$NIGHTLY_ID"-*.flatpak) > dist/SHA256SUMS
+          rm -rf dist/x86_64 dist/aarch64
+          echo "tag=nightly-$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+          cat dist/SHA256SUMS
+
+      - name: Upload the nightly bundles
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: nightly-flatpak-bundles
+          path: dist/
+          retention-days: 3
+          if-no-files-found: error
+
+      - name: Create the nightly prerelease
+        uses: softprops/action-gh-release@v2.6.2  # zizmor: ignore[superfluous-actions] keep the nightly release identical to the stable lane
+        with:
+          tag_name: ${{ steps.nightly.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Nightly ${{ steps.nightly.outputs.tag }}
+          body: |
+            Nightly Flatpak built from the `testing` branch. Unstable, and not
+            published to the TunaOS remote. Install with
+            `flatpak install --bundle <file>`, then check the download against
+            `SHA256SUMS`.
+          prerelease: true
+          make_latest: false
+          files: |
+            dist/*.flatpak
+            dist/SHA256SUMS

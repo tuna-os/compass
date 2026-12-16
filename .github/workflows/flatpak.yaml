@@ -34,6 +34,22 @@ on:
           bundle and do not wait for an aarch64 build.
         type: string
         default: '["x86_64"]'
+      ref:
+        description: Git ref to check out. Defaults to the caller's ref so existing callers are unchanged.
+        type: string
+        default: ''
+      app-id:
+        description: Flatpak application id to build, and the basename of its manifest.
+        type: string
+        default: org.tunaos.compass
+      artifact-prefix:
+        description: Prefix of the uploaded artifact names.
+        type: string
+        default: flatpak
+      bundle-name:
+        description: Basename of the exported single-file bundle.
+        type: string
+        default: org.tunaos.compass
 
 # The literal prefix matters. `github.workflow` in a *called* workflow is the
 # CALLER's name, so without it this group would be identical to the VM tier's
@@ -64,6 +80,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4.4.0
         with:
+          ref: ${{ inputs.ref || github.ref }}
           persist-credentials: false
 
       - name: Regenerate and compare
@@ -98,9 +115,12 @@ jobs:
         arch: ${{ fromJSON(inputs.archs || '["x86_64", "aarch64"]') }}
     env:
       ARTIFACT_SUFFIX: ${{ matrix.arch != 'x86_64' && format('-{0}', matrix.arch) || '' }}
+      APP_ID: ${{ inputs.app-id || 'org.tunaos.compass' }}
+      BUNDLE_NAME: ${{ inputs.bundle-name || 'org.tunaos.compass' }}
     steps:
       - uses: actions/checkout@v4.4.0
         with:
+          ref: ${{ inputs.ref || github.ref }}
           persist-credentials: false
 
       - name: Install flatpak and flatpak-builder
@@ -126,7 +146,7 @@ jobs:
         uses: actions/cache@v4.3.0
         with:
           path: ~/.local/share/flatpak
-          key: flatpak-runtime-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('packaging/flatpak/org.tunaos.compass.yaml') }}
+          key: flatpak-runtime-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles(format('packaging/flatpak/{0}.yaml', inputs.app-id || 'org.tunaos.compass')) }}
           restore-keys: flatpak-runtime-${{ runner.os }}-${{ matrix.arch }}-
 
       - name: Install the runtime and SDK
@@ -173,7 +193,7 @@ jobs:
         run: |
           flatpak-builder --user --disable-rofiles-fuse --force-clean \
             --repo=/tmp/repo --state-dir=/tmp/fb-state \
-            /tmp/build packaging/flatpak/org.tunaos.compass.yaml
+            /tmp/build packaging/flatpak/$APP_ID.yaml
 
       - name: Install it and run the binary
         # Building proves it compiles and installs. Running `doctor` proves the
@@ -184,13 +204,13 @@ jobs:
         run: |
           # --reinstall, not a plain install: see the cache step. Without it a
           # cached copy wins and every assertion below is about the wrong build.
-          flatpak install --user --noninteractive --reinstall /tmp/repo org.tunaos.compass
+          flatpak install --user --noninteractive --reinstall /tmp/repo "$APP_ID"
 
           # And then prove it, rather than trusting the flag. These two commits
           # must be equal; if they are not, the job is testing something other
           # than what it just built, which is exactly the failure this guards.
-          built="$(ostree --repo=/tmp/repo rev-parse app/org.tunaos.compass/$(flatpak --default-arch)/master)"
-          installed="$(flatpak info --user --show-commit org.tunaos.compass)"
+          built="$(ostree --repo=/tmp/repo rev-parse app/$APP_ID/$(flatpak --default-arch)/master)"
+          installed="$(flatpak info --user --show-commit "$APP_ID")"
           echo "built     $built"
           echo "installed $installed"
           if [ "$built" != "$installed" ]; then
@@ -199,14 +219,14 @@ jobs:
           fi
 
           # Extensions need both halves inside the sandbox, not on the runner.
-          flatpak run --user --command=sh org.tunaos.compass -c \
+          flatpak run --user --command=sh "$APP_ID" -c \
             'node --version && test -s /app/share/compass/extension-runtime.js && test -x /app/libexec/compass/compass-sandbox-exec' \
             || { echo "::error::the Flatpak cannot run extensions: Node, the runtime bundle or compass-sandbox-exec is missing"; exit 1; }
-          flatpak run --user --command=sh org.tunaos.compass -c \
+          flatpak run --user --command=sh "$APP_ID" -c \
             'test -s /app/share/compass/builtin-icons/question-mark-circle.svg' \
             || { echo "::error::the Flatpak does not ship the builtin icons extensions draw with"; exit 1; }
 
-          flatpak run --user org.tunaos.compass --socket /tmp/ci.sock doctor --json | tee /tmp/doctor.json
+          flatpak run --user "$APP_ID" --socket /tmp/ci.sock doctor --json | tee /tmp/doctor.json
           python3 -c "
           import json, sys
           report = json.load(open('/tmp/doctor.json'))
@@ -225,12 +245,12 @@ jobs:
       # instance of an app shares -- each `flatpak run` has its own /tmp.
       - name: "Suite 5: layout, version, doctor, ping"
         run: |
-          app="$(flatpak info --user --show-location org.tunaos.compass)/files"
-          runtime_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/app/org.tunaos.compass"
+          app="$(flatpak info --user --show-location "$APP_ID")/files"
+          runtime_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/app/$APP_ID"
           mkdir -p "$runtime_dir"
           REQUIRE_RUNTIME=1 ./scripts/packaging/smoke.sh \
             --prefix "$app" --keep-env --socket "$runtime_dir/ci.sock" \
-            -- flatpak run --user org.tunaos.compass
+            -- flatpak run --user "$APP_ID"
 
       # Spike B (#3), and the reason it lives here rather than only in the VM
       # tier: the question is whether Landlock and seccomp nest inside
@@ -244,8 +264,8 @@ jobs:
       # a broken build.
       - name: "Spike B: does a sandbox nest inside the Flatpak?"
         run: |
-          flatpak run --user org.tunaos.compass spike sandbox | tee /tmp/spike-b.txt
-          flatpak run --user org.tunaos.compass spike sandbox --json > /tmp/spike-b.json
+          flatpak run --user "$APP_ID" spike sandbox | tee /tmp/spike-b.txt
+          flatpak run --user "$APP_ID" spike sandbox --json > /tmp/spike-b.json
           python3 - <<'PY'
           import json
           r = json.load(open('/tmp/spike-b.json'))
@@ -265,7 +285,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4.6.2
         with:
-          name: spike-b-flatpak${{ env.ARTIFACT_SUFFIX }}
+          name: spike-b-${{ inputs.artifact-prefix || 'flatpak' }}${{ env.ARTIFACT_SUFFIX }}
           path: /tmp/spike-b.*
           retention-days: 14
           if-no-files-found: warn
@@ -277,8 +297,8 @@ jobs:
       # would be handed to try a build.
       - name: Export a single-file bundle
         run: |
-          flatpak build-bundle /tmp/repo /tmp/org.tunaos.compass.flatpak org.tunaos.compass
-          ls -lh /tmp/org.tunaos.compass.flatpak
+          flatpak build-bundle /tmp/repo /tmp/$BUNDLE_NAME.flatpak "$APP_ID"
+          ls -lh /tmp/$BUNDLE_NAME.flatpak
 
       # What a software centre on the TunaOS remote is given, made the way
       # publish-flatpak.yaml makes it: the composed AppStream has cached
@@ -286,13 +306,17 @@ jobs:
       # packaging/flatpak/icons/, the OCI image's icon labels are those PNGs,
       # and its appdata label carries the remote icon URLs Bazaar needs.
       # scripts/flatpak/appstream-icons.py says why each of those matters.
+      # Only the stable lane feeds the TunaOS OCI remote, which is the consumer of
+      # these cached icons. A nightly id has no PNGs committed for that remote and
+      # never enters its index, so this check has nothing to assert there.
       - name: The icon a software centre sees
+        if: inputs.app-id == '' || inputs.app-id == 'org.tunaos.compass'
         env:
           ICON_URL_BASE: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/packaging/flatpak/icons
         run: |
           python3 scripts/flatpak/appstream-icons.py check-build \
-            "$(flatpak info --user --show-location org.tunaos.compass)/files"
-          flatpak build-bundle --oci /tmp/repo /tmp/oci org.tunaos.compass
+            "$(flatpak info --user --show-location "$APP_ID")/files"
+          flatpak build-bundle --oci /tmp/repo /tmp/oci "$APP_ID"
           python3 scripts/flatpak/appstream-icons.py add-remote /tmp/oci --url-base "$ICON_URL_BASE"
           python3 scripts/flatpak/appstream-icons.py check-oci /tmp/oci --url-base "$ICON_URL_BASE"
           rm -rf /tmp/oci
@@ -301,8 +325,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4.6.2
         with:
-          name: flatpak-bundle${{ env.ARTIFACT_SUFFIX }}
-          path: /tmp/org.tunaos.compass.flatpak
+          name: ${{ inputs.artifact-prefix || 'flatpak' }}-bundle${{ env.ARTIFACT_SUFFIX }}
+          path: /tmp/${{ inputs.bundle-name || 'org.tunaos.compass' }}.flatpak
           retention-days: 14
           if-no-files-found: error
 
@@ -310,7 +334,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4.6.2
         with:
-          name: flatpak-repo${{ env.ARTIFACT_SUFFIX }}
+          name: ${{ inputs.artifact-prefix || 'flatpak' }}-repo${{ env.ARTIFACT_SUFFIX }}
           path: /tmp/repo
           retention-days: 7
           if-no-files-found: warn
