@@ -23,6 +23,8 @@ workspace = true
 
 [dependencies]
 compass-core.workspace = true
+# The local-AI client (#531): `AI.ask` and the AI Models command.
+compass-ai = { path = "../compass-ai" }
 compass-db = { path = "../compass-db" }
 compass-ipc.workspace = true
 notify.workspace = true

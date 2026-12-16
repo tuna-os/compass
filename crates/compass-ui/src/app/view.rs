@@ -277,6 +277,11 @@ impl LauncherApp {
                 &page.query,
                 Some(Message::GrantsQueryChanged as OnInput),
             ),
+            Page::AiModels(page) => (
+                crate::ai_models_page::PLACEHOLDER,
+                &page.query,
+                Some(Message::AiModelsQueryChanged as OnInput),
+            ),
             Page::Tray(page) => (
                 if page.menu_key().is_some() {
                     crate::tray_page::MENU_PLACEHOLDER
@@ -452,6 +457,8 @@ impl LauncherApp {
             self.dmenu_body(page)
         } else if let Page::Grants(page) = &self.page {
             self.grants_body(page)
+        } else if let Page::AiModels(page) = &self.page {
+            self.ai_models_body(page)
         } else if let Page::Tray(page) = &self.page {
             self.tray_body(page)
         } else if let Page::Apps(page) = &self.page {

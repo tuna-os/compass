@@ -162,6 +162,12 @@ const SITES: &[Site] = &[
         why: "the builder named here is the gate for this call site",
     },
     Site {
+        path: "crates/compass/src/ai.rs",
+        call: "Command::new(\"gsettings\")",
+        builder: None,
+        why: "fixed program, schema and key; no outside text in an option slot",
+    },
+    Site {
         path: "crates/compass/src/cli_commands.rs",
         call: "Command::new(std::env::current_exe()?);",
         builder: None,

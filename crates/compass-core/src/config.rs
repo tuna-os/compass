@@ -898,6 +898,117 @@ impl GlobalShortcutsConfig {
     }
 }
 
+/// The `ai` section: the local model server AI features use (#531).
+///
+/// Everything AI is off by default and Compass ships and downloads no model:
+/// the person points it at a server they run (llama.cpp, Ollama, Lemonade, LM
+/// Studio), on this computer. `compass-ai` enforces the locality; this only
+/// stores the choices.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct AiConfig {
+    /// Whether AI features are on: the `AI` extension API and the AI Models
+    /// command. Off by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("default" = DEFAULT_AI_ENABLED))]
+    enabled: Option<bool>,
+
+    /// The OpenAI-compatible server to use: an `http://` URL on this computer
+    /// (`http://127.0.0.1:8080`, `http://localhost:11434`) or a unix socket
+    /// (`unix:/run/user/1000/llama.sock`). The API is under `/v1` unless the
+    /// URL has a path of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("examples" = ["http://127.0.0.1:8080", "http://localhost:11434", "unix:/run/user/1000/llama.sock"]))]
+    endpoint: Option<String>,
+
+    /// Allow an endpoint that is not on this computer. This sends your queries
+    /// off this computer. Off by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("default" = DEFAULT_AI_ALLOW_REMOTE))]
+    allow_remote: Option<bool>,
+
+    /// The model to use when a request names none, by the server's id
+    /// (`qwen3:8b`). The server's first model when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    default_model: Option<String>,
+
+    /// The coding agent AI features hand work to, by its registry id
+    /// (`agents`, `claude`, `codex`, `omp`, ...). None by default. On Tuna
+    /// Desktop, GSettings `org.tuna.shell default-agent` is used instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    default_agent: Option<String>,
+
+    /// Keys this build does not know about, preserved verbatim.
+    #[serde(flatten)]
+    unknown: BTreeMap<String, Value>,
+}
+
+/// Default for `ai.enabled`: off, as every AI feature is (#483).
+pub const DEFAULT_AI_ENABLED: bool = false;
+
+/// Default for `ai.allow_remote`: queries stay on this computer.
+pub const DEFAULT_AI_ALLOW_REMOTE: bool = false;
+
+impl AiConfig {
+    /// Whether AI features are on. Defaults to [`DEFAULT_AI_ENABLED`].
+    #[must_use]
+    pub fn enabled(&self) -> bool {
+        self.enabled.unwrap_or(DEFAULT_AI_ENABLED)
+    }
+
+    /// The endpoint, `None` when unset or blank.
+    #[must_use]
+    pub fn endpoint(&self) -> Option<&str> {
+        self.endpoint
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+    }
+
+    /// Whether a remote endpoint is allowed. Defaults to
+    /// [`DEFAULT_AI_ALLOW_REMOTE`].
+    #[must_use]
+    pub fn allow_remote(&self) -> bool {
+        self.allow_remote.unwrap_or(DEFAULT_AI_ALLOW_REMOTE)
+    }
+
+    /// The default model, `None` when unset or blank.
+    #[must_use]
+    pub fn default_model(&self) -> Option<&str> {
+        self.default_model
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+    }
+
+    /// The default agent's id, `None` when unset or blank.
+    #[must_use]
+    pub fn default_agent(&self) -> Option<&str> {
+        self.default_agent
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+    }
+
+    /// Whether the section carries nothing at all, known or unknown.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        let Self {
+            enabled,
+            endpoint,
+            allow_remote,
+            default_model,
+            default_agent,
+            unknown,
+        } = self;
+        enabled.is_none()
+            && endpoint.is_none()
+            && allow_remote.is_none()
+            && default_model.is_none()
+            && default_agent.is_none()
+            && unknown.is_empty()
+    }
+}
+
 /// A parsed `compass.json`.
 ///
 /// [`Config::default`] is the fully-defaulted configuration and is what an empty file produces.
@@ -931,6 +1042,9 @@ pub struct Config {
     /// The global shortcuts, beyond the launcher hotkey.
     #[serde(default, skip_serializing_if = "GlobalShortcutsConfig::is_empty")]
     global_shortcuts: GlobalShortcutsConfig,
+    /// The local model server AI features use; off by default.
+    #[serde(default, skip_serializing_if = "AiConfig::is_empty")]
+    ai: AiConfig,
     /// The interface font: `font.normal.family` names a family, and `auto` or `system` follow
     /// the desktop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1184,6 +1298,12 @@ impl Config {
         &mut self.global_shortcuts
     }
 
+    /// The `ai` section.
+    #[must_use]
+    pub fn ai(&self) -> &AiConfig {
+        &self.ai
+    }
+
     /// The `extensions` section.
     #[must_use]
     pub fn extensions(&self) -> &ExtensionsConfig {
@@ -1224,6 +1344,7 @@ impl Config {
             ["input_server"] => &mut self.input_server.unknown,
             ["tray"] => &mut self.tray.unknown,
             ["global_shortcuts"] => &mut self.global_shortcuts.unknown,
+            ["ai"] => &mut self.ai.unknown,
             ["providers", provider] => {
                 &mut self
                     .providers

@@ -523,6 +523,8 @@ pub fn catalog() -> Vec<Setting> {
             .cpp("trayEnabled"),
     ];
 
+    settings.extend(ai_settings());
+
     let clipboard = || Scope::Command("commands:clipboard-history".to_owned());
     let clipboard_key = |name: &str| format!("providers.clipboard.preferences.{name}");
     settings.extend([
@@ -772,6 +774,68 @@ pub fn catalog() -> Vec<Setting> {
     settings
 }
 
+/// The local-AI settings (#531), on the Advanced page: all off, and the
+/// remote opt-in worded as the owner approved it on #483.
+fn ai_settings() -> [Setting; 5] {
+    use serde_json::json;
+    let section = "AI";
+    [
+        Setting::new("ai.enabled", core(CorePage::Advanced), section)
+            .label(
+                "Local AI",
+                "Let extensions and Compass use a model server you run. Compass does not download or include any model.",
+            )
+            .kind(Kind::Toggle, json!(crate::config::DEFAULT_AI_ENABLED)),
+        Setting::new("ai.endpoint", core(CorePage::Advanced), section)
+            .label(
+                "AI endpoint",
+                "An OpenAI-compatible server on this computer, such as llama.cpp, Ollama, Lemonade or LM Studio.",
+            )
+            .kind(Kind::Text, json!(""))
+            .placeholder("http://127.0.0.1:8080 or unix:/run/user/1000/llama.sock"),
+        Setting::new("ai.default_model", core(CorePage::Advanced), section)
+            .label(
+                "Default model",
+                "Used when a request names none; pick one in AI Models.",
+            )
+            .kind(Kind::Text, json!(""))
+            .placeholder("The server's first model"),
+        Setting::new("ai.allow_remote", core(CorePage::Advanced), section)
+            .label(
+                "Allow a remote AI endpoint",
+                "This sends your queries off this computer.",
+            )
+            .kind(Kind::Toggle, json!(crate::config::DEFAULT_AI_ALLOW_REMOTE)),
+        Setting::new("ai.default_agent", core(CorePage::Advanced), section)
+            .label(
+                "Default agent",
+                "The coding agent AI features hand work to. On Tuna Desktop its own setting is used.",
+            )
+            .kind(Kind::Choice(AGENT_CHOICES.to_vec()), json!("")),
+    ]
+}
+
+/// The shared agent registry, as `ai.default_agent` offers it: the same ids
+/// as Tuna Desktop's `org.tuna.shell default-agent`. `compass-ai` holds the
+/// registry; the engine's tests keep the two lists the same.
+pub const AGENT_CHOICES: [(&str, &str); 15] = [
+    ("", "None"),
+    ("agents", "Agents"),
+    ("claude-desktop", "Claude"),
+    ("codex-desktop", "ChatGPT"),
+    ("antigravity", "Antigravity"),
+    ("omp", "Oh My Pi"),
+    ("claude", "Claude Code"),
+    ("codex", "Codex"),
+    ("gemini", "Gemini CLI"),
+    ("opencode", "OpenCode"),
+    ("copilot", "GitHub Copilot CLI"),
+    ("agy", "Antigravity CLI"),
+    ("crush", "Crush"),
+    ("grok", "Grok"),
+    ("pi", "Pi"),
+];
+
 /// The setting `key` names, if it is one.
 #[must_use]
 pub fn find(key: &str) -> Option<Setting> {
@@ -961,6 +1025,31 @@ mod tests {
         assert_eq!(value(&config, &wrap), json!(true));
         let keys = find("launcher.keybinding").unwrap();
         assert_eq!(value(&config, &keys), json!("default"));
+    }
+
+    #[test]
+    fn ai_is_off_by_default_and_its_settings_reach_the_ai_section() {
+        let mut config = config("{}");
+        assert!(!config.ai().enabled());
+        assert!(!config.ai().allow_remote());
+        assert_eq!(config.ai().endpoint(), None);
+        assert_eq!(
+            find("ai.allow_remote").unwrap().description,
+            "This sends your queries off this computer."
+        );
+        apply(&mut config, "ai.enabled", json!(true)).unwrap();
+        apply(&mut config, "ai.endpoint", json!("http://localhost:11434")).unwrap();
+        apply(&mut config, "ai.default_model", json!("qwen3:8b")).unwrap();
+        assert!(config.ai().enabled());
+        assert_eq!(config.ai().endpoint(), Some("http://localhost:11434"));
+        assert_eq!(config.ai().default_model(), Some("qwen3:8b"));
+        assert!(!config.ai().allow_remote());
+        apply(&mut config, "ai.endpoint", json!("  ")).unwrap();
+        assert_eq!(
+            config.ai().endpoint(),
+            None,
+            "a blank endpoint is no endpoint"
+        );
     }
 
     #[test]

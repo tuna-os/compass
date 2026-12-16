@@ -1,5 +1,54 @@
 {
   "$defs": {
+    "AiConfig": {
+      "additionalProperties": false,
+      "description": "The `ai` section: the local model server AI features use (#531).\n\nEverything AI is off by default and Compass ships and downloads no model:\nthe person points it at a server they run (llama.cpp, Ollama, Lemonade, LM\nStudio), on this computer. `compass-ai` enforces the locality; this only\nstores the choices.",
+      "properties": {
+        "allow_remote": {
+          "default": false,
+          "description": "Allow an endpoint that is not on this computer. This sends your queries\noff this computer. Off by default.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "default_agent": {
+          "description": "The coding agent AI features hand work to, by its registry id\n(`agents`, `claude`, `codex`, `omp`, ...). None by default. On Tuna\nDesktop, GSettings `org.tuna.shell default-agent` is used instead.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "default_model": {
+          "description": "The model to use when a request names none, by the server's id\n(`qwen3:8b`). The server's first model when unset.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "enabled": {
+          "default": false,
+          "description": "Whether AI features are on: the `AI` extension API and the AI Models\ncommand. Off by default.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "endpoint": {
+          "description": "The OpenAI-compatible server to use: an `http://` URL on this computer\n(`http://127.0.0.1:8080`, `http://localhost:11434`) or a unix socket\n(`unix:/run/user/1000/llama.sock`). The API is under `/v1` unless the\nURL has a path of its own.",
+          "examples": [
+            "http://127.0.0.1:8080",
+            "http://localhost:11434",
+            "unix:/run/user/1000/llama.sock"
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "AppearanceConfig": {
       "additionalProperties": false,
       "description": "The `launcher.appearance` section: the color scheme, the theme and how results look.",
@@ -413,6 +462,10 @@
         "string",
         "null"
       ]
+    },
+    "ai": {
+      "$ref": "#/$defs/AiConfig",
+      "description": "The local model server AI features use; off by default."
     },
     "extensions": {
       "$ref": "#/$defs/ExtensionsConfig",

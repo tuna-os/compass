@@ -450,7 +450,9 @@ impl std::fmt::Debug for Launcher {
 
 /// `opts.capabilities`, as `ExtensionCommandRuntime` fills it: no browser
 /// is ever connected (ADR-0008); windows where a backend lists them; the
-/// wallpaper where a backend sets it; files where the indexer runs.
+/// wallpaper where a backend sets it; files where the indexer runs; AI where
+/// the person turned it on and set an endpoint (#531), whether or not the
+/// server is up, as Raycast answers for a plan that includes AI.
 /// Blocking: it may probe the compositor and the wallpaper daemons once.
 fn capabilities(
     shell: bool,
@@ -470,6 +472,7 @@ fn capabilities(
         file_search: files.is_some_and(|files| {
             crate::extension_files::EngineFiles::new(Arc::clone(files)).is_available()
         }),
+        ai: crate::ai::settings().available(),
     }
 }
 

@@ -49,6 +49,7 @@ use crate::resident::{EngineLink, UiCommand, UiOutcome};
 use crate::scroll::scrollable;
 
 mod a11y;
+mod ai_models;
 mod apps;
 mod calculator;
 mod clipboard;
@@ -304,6 +305,8 @@ enum Page {
     NowPlaying(crate::media_page::NowPlayingPage),
     /// Script Permissions.
     Grants(crate::grants_page::GrantsPage),
+    /// AI Models.
+    AiModels(crate::ai_models_page::AiModelsPage),
     /// Search Tray.
     Tray(crate::tray_page::TrayPage),
     /// Browse Apps, Set Default Browser or Set Default Terminal.
@@ -1151,6 +1154,10 @@ impl LauncherApp {
             | Message::GrantsQueryChanged(_)
             | Message::GrantSelected(_)
             | Message::GrantRevoked(_) => self.grants_message(message),
+            Message::AiModelsLoaded(_)
+            | Message::AiModelsQueryChanged(_)
+            | Message::AiModelSelected(_)
+            | Message::AiDefaultModelSet(_) => self.ai_models_message(message),
             Message::TrayItemsLoaded(_)
             | Message::TrayMenuLoaded { .. }
             | Message::TrayQueryChanged(_)

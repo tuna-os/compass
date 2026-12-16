@@ -86,6 +86,8 @@ fn every_documented_key_is_in_the_schema_with_its_default() {
         (&["launcher", "appearance", "tint"], Value::from(false)),
         (&["extensions", "auto_update"], Value::from(true)),
         (&["tray", "enabled"], Value::from(true)),
+        (&["ai", "enabled"], Value::from(false)),
+        (&["ai", "allow_remote"], Value::from(false)),
     ] {
         let node = property(&root, &root, path);
         assert_eq!(node["default"], default, "default of {path:?}");

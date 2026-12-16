@@ -12,6 +12,7 @@
 #![warn(missing_debug_implementations)]
 
 pub mod activation;
+pub mod ai;
 pub mod appearance;
 pub mod catalog_watch;
 pub mod cli;
@@ -27,6 +28,7 @@ pub mod dmenu;
 pub mod doctor;
 pub mod engine;
 pub mod exchange_rates;
+pub mod extension_ai;
 pub mod extension_apps;
 pub mod extension_browser;
 pub mod extension_commands;

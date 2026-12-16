@@ -213,6 +213,10 @@ impl ApplicationBackend for DaemonBackend {
         self.list_script_grants()
     }
 
+    fn ai_models(&self) -> BackendFuture<'_, compass_ui::backend::AiModels> {
+        Box::pin(crate::ai::models_for_ui())
+    }
+
     fn link_command_grant(&self, id: String, remember: bool) -> BackendFuture<'_, bool> {
         self.link_command_grant(id, remember)
     }

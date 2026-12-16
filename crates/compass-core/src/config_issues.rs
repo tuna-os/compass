@@ -216,7 +216,7 @@ pub(crate) fn keeps_unknown_fields(parent: &[String]) -> bool {
         parent.as_slice(),
         [] | ["launcher"]
             | ["launcher", "appearance" | "clock"]
-            | ["extensions" | "input_server" | "tray" | "global_shortcuts"]
+            | ["extensions" | "input_server" | "tray" | "global_shortcuts" | "ai"]
             | ["providers", _]
             | ["providers", _, "entrypoints", _]
     )

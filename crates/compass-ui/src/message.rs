@@ -292,6 +292,14 @@ pub enum Message {
     GrantSelected(usize),
     /// A revoke was done, with the list after it, or could not be.
     GrantRevoked(Result<Vec<crate::backend::ScriptGrant>, String>),
+    /// AI Models' answer from the local model server.
+    AiModelsLoaded(Result<crate::backend::AiModels, String>),
+    /// AI Models' filter changed.
+    AiModelsQueryChanged(String),
+    /// A model row was clicked, by position in the shown list.
+    AiModelSelected(usize),
+    /// The default model was kept, by its id, or could not be.
+    AiDefaultModelSet(Result<String, String>),
     /// The uninstall dialog was answered: `true` uninstalls.
     StoreConfirmAnswered(bool),
     /// Whether a link's command may run without asking. The check carries

@@ -79,6 +79,8 @@ pub enum CommandKind {
     NowPlaying,
     /// Review and revoke what the user's Rhai scripts and extensions were allowed.
     ScriptPermissions,
+    /// The local AI endpoint's status and models, and the default model (#531).
+    AiModels,
     /// Browse, pin and remove past calculations.
     CalculatorHistory,
     /// Fetch the calculator's exchange rates now (`refresh-rates`).
@@ -339,6 +341,23 @@ pub const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
             "host",
         ],
         icon: "key",
+    },
+    BuiltinCommand {
+        kind: CommandKind::AiModels,
+        entrypoint: "ai-models",
+        title: "AI Models",
+        subtitle: "See your local model server and choose the default model",
+        keywords: &[
+            "ai",
+            "llm",
+            "models",
+            "local",
+            "ollama",
+            "llama",
+            "lemonade",
+            "lm studio",
+        ],
+        icon: "stars",
     },
     BuiltinCommand {
         kind: CommandKind::CalculatorHistory,
@@ -649,6 +668,7 @@ impl CommandKind {
             Self::SearchEmojis
             | Self::ExtensionStore
             | Self::ScriptPermissions
+            | Self::AiModels
             | Self::SearchTray
             | Self::OpenSettings
             | Self::Compass(_) => Tile::Accent,

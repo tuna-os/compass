@@ -3,6 +3,9 @@
 use std::future::Future;
 use std::pin::Pin;
 
+pub use crate::ai_models_page::AiModels;
+use crate::ai_models_page::NEEDS_ENGINE as AI_NEEDS_ENGINE;
+
 /// An asynchronous backend operation, without a socket dependency in the UI.
 pub type BackendFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
 
@@ -113,6 +116,11 @@ pub trait ApplicationBackend: std::fmt::Debug + Send + Sync {
     fn revoke_script_grant(&self, id: String) -> BackendFuture<'_, Vec<ScriptGrant>> {
         let _ = id;
         Box::pin(async { Err(NEEDS_ENGINE.to_owned()) })
+    }
+
+    /// The local AI endpoint and its models; an error is the sentence to show.
+    fn ai_models(&self) -> BackendFuture<'_, AiModels> {
+        Box::pin(async { Err(AI_NEEDS_ENGINE.to_owned()) })
     }
 
     /// Whether a command may run from a link without asking. With `remember`,

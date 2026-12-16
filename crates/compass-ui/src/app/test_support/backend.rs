@@ -53,6 +53,10 @@ pub(crate) struct TestBackend {
     pub(crate) fonts_set: std::sync::Mutex<Vec<String>>,
     /// What the user allowed their Rhai scripts.
     pub(crate) grants: std::sync::Mutex<Vec<crate::backend::ScriptGrant>>,
+    /// What AI Models is told; `None` answers as an engine with AI off.
+    pub(crate) ai_models: std::sync::Mutex<Option<Result<crate::backend::AiModels, String>>>,
+    /// How many times AI Models asked the engine for the server's models.
+    pub(crate) ai_model_asks: std::sync::Mutex<usize>,
     /// Command ids the person always allowed from a link.
     pub(crate) link_grants: std::sync::Mutex<Vec<String>>,
     /// The calculator's history, one group, and what changed it.
@@ -1181,6 +1185,17 @@ impl crate::backend::ApplicationBackend for TestBackend {
     ) -> crate::backend::BackendFuture<'_, Vec<compass_core::rhai_scripts::RhaiScriptItem>> {
         let scripts = self.rhai_scripts.clone();
         Box::pin(async move { scripts.ok_or_else(|| "no Rhai scripts here".to_owned()) })
+    }
+
+    fn ai_models(&self) -> crate::backend::BackendFuture<'_, crate::backend::AiModels> {
+        *self.ai_model_asks.lock().unwrap() += 1;
+        let answer = self
+            .ai_models
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| Err("AI is turned off.".to_owned()));
+        Box::pin(async move { answer })
     }
 
     fn set_setting(
