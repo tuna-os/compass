@@ -425,6 +425,40 @@ fn open_refuses_a_target_that_is_not_a_path_or_a_url() {
 }
 
 #[test]
+fn open_refuses_a_link_back_to_the_launcher() {
+    let service = ApplicationService::new(Stub {
+        by_id: Some(app("compass.desktop")),
+        default_opener: Some(app("compass.desktop")),
+        ..Stub::default()
+    });
+    for target in [
+        "raycast://extensions/owner/name/command",
+        "RAYCAST://extensions/owner/name/command",
+        "com.raycast:/extensions/owner/name/command",
+        "compass://launch/provider/entrypoint",
+        "vicinae://extensions/owner/name/command",
+    ] {
+        let _ = reply(
+            &service,
+            "Application/open",
+            serde_json::json!({"target": target, "appId": "compass.desktop"}),
+        );
+    }
+    assert_eq!(did(&service), [], "nothing looked up, nothing started");
+
+    // A web link still opens.
+    let _ = reply(
+        &service,
+        "Application/open",
+        serde_json::json!({"target": "https://example.com/"}),
+    );
+    assert_eq!(
+        did(&service).last(),
+        Some(&Did::Launch("compass.desktop".into(), "https://example.com/".into()))
+    );
+}
+
+#[test]
 fn open_launches_the_file_it_checked_not_the_name_it_was_given() {
     let support = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();

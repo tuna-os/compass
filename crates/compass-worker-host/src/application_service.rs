@@ -230,7 +230,8 @@ enum Target {
 impl Target {
     /// `None` for anything that is neither an absolute path nor a URL: a
     /// relative path, an empty string, text a program would read as an option.
-    /// `None` too for a file [`resolve`] cannot place.
+    /// `None` too for a file [`resolve`] cannot place, and for a link to
+    /// Compass itself (see [`LAUNCHER_SCHEMES`]).
     fn parse(text: &str) -> Option<Self> {
         if text.starts_with('/') {
             return resolve(Path::new(text)).map(Self::File);
@@ -238,6 +239,9 @@ impl Target {
         let url = url::Url::parse(text).ok()?;
         if url.scheme() == "file" {
             return resolve(&url.to_file_path().ok()?).map(Self::File);
+        }
+        if is_launcher_link(&url) {
+            return None;
         }
         Some(Self::Url(text.to_owned()))
     }
@@ -250,6 +254,18 @@ impl Target {
             Self::File(path) => path.to_string_lossy().into_owned(),
         }
     }
+}
+
+/// The schemes Compass itself opens (`org.tunaos.compass.UrlHandler.desktop`).
+/// A link in one of them is handed back to the launcher, which acts on it as
+/// the person's own request, so an extension does not get to send one.
+pub const LAUNCHER_SCHEMES: &[&str] = &["compass", "vicinae", "raycast", "com.raycast"];
+
+/// Whether `url` is in one of [`LAUNCHER_SCHEMES`]. The `url` crate has
+/// already lowercased the scheme.
+#[must_use]
+pub fn is_launcher_link(url: &url::Url) -> bool {
+    LAUNCHER_SCHEMES.contains(&url.scheme())
 }
 
 /// `path` with links resolved.
