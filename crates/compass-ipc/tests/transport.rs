@@ -185,6 +185,13 @@ async fn echo_handler(request: Request) -> Response {
         Request::BrowserFocusWait { .. } => Response::BrowserFocus { tab_id: None },
         Request::DefaultAgent => Response::DefaultAgent { agent: None },
         Request::RunAgent { .. } => Response::Ack,
+        Request::SearchProviders => Response::SearchProviders {
+            providers: Vec::new(),
+        },
+        Request::ProviderSearch { .. } => Response::ProviderResults {
+            sections: Vec::new(),
+        },
+        Request::ProviderActivate { .. } => Response::Ack,
         Request::ClipboardStatus => Response::ClipboardStatus(compass_ipc::ClipboardStatus {
             backend: None,
             capturing: false,

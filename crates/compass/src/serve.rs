@@ -54,6 +54,7 @@ mod links;
 mod media;
 mod openers;
 mod power;
+mod provider_search;
 mod rhai;
 mod scripts;
 mod search;
@@ -113,6 +114,8 @@ pub struct EngineState {
     utilities: utilities::Utilities,
     /// Both tray services.
     tray: tray::Tray,
+    /// The desktop's search providers, on the session bus.
+    provider_search: provider_search::Providers,
     /// Global shortcuts and starting at login.
     integration: integration::Integration,
 }
@@ -199,6 +202,7 @@ impl EngineState {
             snippets,
             rhai,
             tray: tray::Tray::default(),
+            provider_search: provider_search::Providers::default(),
             utilities: utilities::Utilities::new(
                 crate::exchange_rates::ExchangeRateService::from_environment(),
             ),
@@ -247,6 +251,7 @@ impl EngineState {
                 crate::exchange_rates::ExchangeRateService::default(),
             ),
             tray: tray::Tray::default(),
+            provider_search: provider_search::Providers::default(),
             integration: integration::Integration::new(None),
         }
     }
@@ -556,6 +561,9 @@ pub async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -> Respo
         request @ (Request::DefaultAgent | Request::RunAgent { .. }) => {
             agent::handle(state, request).await
         }
+        request @ (Request::SearchProviders
+        | Request::ProviderSearch { .. }
+        | Request::ProviderActivate { .. }) => provider_search::handle(state, request).await,
         request @ (Request::BrowserTabs { .. } | Request::BrowserFocusWait { .. }) => {
             browser::handle(state, request).await
         }

@@ -226,6 +226,9 @@ fn describe(request: &Request) -> &'static str {
         Request::BrowserFocusWait { .. } => "BrowserFocusWait",
         Request::DefaultAgent => "DefaultAgent",
         Request::RunAgent { .. } => "RunAgent",
+        Request::SearchProviders => "SearchProviders",
+        Request::ProviderSearch { .. } => "ProviderSearch",
+        Request::ProviderActivate { .. } => "ProviderActivate",
     }
 }
 

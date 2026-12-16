@@ -96,6 +96,7 @@ pub mod onboarding;
 pub mod paste;
 pub mod placeholder;
 pub mod power_commands;
+pub mod provider_results;
 pub mod process_start;
 pub mod qt_date;
 pub mod query_policy;

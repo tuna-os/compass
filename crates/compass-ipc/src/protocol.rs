@@ -114,8 +114,10 @@ use serde::{Deserialize, Serialize};
 /// [`Request::BrowserFocusWait`], [`Response::BrowserFocus`]); version 29,
 /// the default coding agent ([`Request::DefaultAgent`],
 /// [`Request::RunAgent`], [`Response::DefaultAgent`],
-/// [`Response::AgentConsentNeeded`]).
-pub const PROTOCOL_VERSION: u16 = 29;
+/// [`Response::AgentConsentNeeded`]); version 30, results from the desktop's
+/// search providers, kept apart from root hits ([`Request::SearchProviders`],
+/// [`Request::ProviderSearch`], [`Request::ProviderActivate`]).
+pub const PROTOCOL_VERSION: u16 = 30;
 
 /// How long the engine holds an [`Request::ExtensionView`] open waiting for a
 /// change before it answers with the version it has.
@@ -1154,6 +1156,67 @@ pub enum Request {
         /// What the person allowed.
         consent: AgentConsent,
     },
+    /// The desktop search providers (`org.gnome.Shell.SearchProvider2`) the
+    /// engine found. Answered with [`Response::SearchProviders`]. (v30.)
+    SearchProviders,
+    /// Searches every discovered provider for `query`. The answer is a
+    /// section per provider that found something, kept apart from
+    /// [`Request::Query`] hits. Answered with [`Response::ProviderResults`]. (v30.)
+    ProviderSearch {
+        /// What the person typed.
+        query: String,
+    },
+    /// Asks a provider to open one of its results. Answered with
+    /// [`Response::Ack`], or an error when the provider is unknown or does
+    /// not answer. (v30.)
+    ProviderActivate {
+        /// [`ProviderEntry::id`] of the provider that returned the result.
+        provider_id: String,
+        /// [`ProviderResult::id`] of the result to open.
+        result_id: String,
+        /// The query the result was found for.
+        query: String,
+    },
+}
+
+/// A desktop search provider, in a [`Response::SearchProviders`]. (v30.)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderEntry {
+    /// Stable id: the provider's description file name without its suffix.
+    pub id: String,
+    /// The desktop entry of the application behind it, when it names one.
+    pub desktop_id: Option<String>,
+}
+
+/// How a provider's result is drawn. (v30.)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProviderIcon {
+    /// A name in the icon theme.
+    Themed(String),
+    /// A file path or `file://` URI.
+    File(String),
+}
+
+/// One result a provider found. (v30.)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderResult {
+    /// The provider's own id for the result, for [`Request::ProviderActivate`].
+    pub id: String,
+    /// The title.
+    pub name: String,
+    /// A second line, when the provider sends one.
+    pub description: Option<String>,
+    /// The icon, when the provider names one.
+    pub icon: Option<ProviderIcon>,
+}
+
+/// What one provider found, in a [`Response::ProviderResults`]. (v30.)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderSection {
+    /// Who answered.
+    pub provider: ProviderEntry,
+    /// What it found, in its own order.
+    pub results: Vec<ProviderResult>,
 }
 
 /// What the person allowed a [`Request::RunAgent`]. (v29.)
@@ -1751,6 +1814,17 @@ pub enum Response {
         program: String,
         /// The agent's name.
         name: String,
+    },
+    /// Answer to [`Request::SearchProviders`]. (v30.)
+    SearchProviders {
+        /// Every provider found, by id.
+        providers: Vec<ProviderEntry>,
+    },
+    /// Answer to [`Request::ProviderSearch`]: only providers that found
+    /// something, in provider id order. (v30.)
+    ProviderResults {
+        /// One section per provider.
+        sections: Vec<ProviderSection>,
     },
 }
 

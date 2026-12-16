@@ -518,6 +518,15 @@ fn all_requests() -> Vec<Request> {
             prompt: None,
             consent: compass_ipc::AgentConsent::Always,
         },
+        Request::SearchProviders,
+        Request::ProviderSearch {
+            query: "relevé 🚀".into(),
+        },
+        Request::ProviderActivate {
+            provider_id: "org.example.Notes".into(),
+            result_id: "note:42".into(),
+            query: "relevé".into(),
+        },
     ]
 }
 
@@ -1155,6 +1164,37 @@ fn all_responses() -> Vec<Response> {
             program: "claude".into(),
             name: "Claude Code".into(),
         },
+        Response::SearchProviders {
+            providers: vec![compass_ipc::ProviderEntry {
+                id: "org.example.Notes".into(),
+                desktop_id: Some("org.example.Notes.desktop".into()),
+            }],
+        },
+        Response::ProviderResults {
+            sections: vec![compass_ipc::ProviderSection {
+                provider: compass_ipc::ProviderEntry {
+                    id: "org.example.Notes".into(),
+                    desktop_id: None,
+                },
+                results: vec![
+                    compass_ipc::ProviderResult {
+                        id: "note:42".into(),
+                        name: "Relevé 🚀".into(),
+                        description: Some("Yesterday".into()),
+                        icon: Some(compass_ipc::ProviderIcon::Themed("notes".into())),
+                    },
+                    compass_ipc::ProviderResult {
+                        id: "note:43".into(),
+                        name: "Plain".into(),
+                        description: None,
+                        icon: Some(compass_ipc::ProviderIcon::File("/tmp/a.png".into())),
+                    },
+                ],
+            }],
+        },
+        Response::ProviderResults {
+            sections: Vec::new(),
+        },
     ]
 }
 
@@ -1293,6 +1333,9 @@ fn request_variants_are_exhaustive() {
             | Request::BrowserFocusWait { .. }
             | Request::DefaultAgent
             | Request::RunAgent { .. }
+            | Request::SearchProviders
+            | Request::ProviderSearch { .. }
+            | Request::ProviderActivate { .. }
             | Request::WindowOutcome(_) => {}
         }
     }
@@ -1367,6 +1410,8 @@ fn response_variants_are_exhaustive() {
             | Response::BrowserFocus { .. }
             | Response::DefaultAgent { .. }
             | Response::AgentConsentNeeded { .. }
+            | Response::SearchProviders { .. }
+            | Response::ProviderResults { .. }
             | Response::Window(_) => {}
         }
     }
