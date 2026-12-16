@@ -369,8 +369,7 @@ impl LauncherApp {
             .iter()
             .filter(|row| matches!(row, RootRow::Provider(_)))
             .count();
-        self.results
-            .retain(|row| !matches!(row, RootRow::Provider(_)));
+        self.results.retain(|row| !matches!(row, RootRow::Provider(_)));
         self.selected -= leading.min(self.selected);
         self.selected = self.selected.min(self.results.len().saturating_sub(1));
         if self.query.trim().is_empty() || self.provider_scope.is_some() {
@@ -382,8 +381,7 @@ impl LauncherApp {
             .position(|row| matches!(row, RootRow::Fallback(_)))
             .unwrap_or(self.results.len());
         let count = self.provider_rows.len();
-        self.results
-            .splice(at..at, (0..count).map(RootRow::Provider));
+        self.results.splice(at..at, (0..count).map(RootRow::Provider));
         if count > 0 && self.selected >= at {
             self.selected += count;
         }
@@ -1228,10 +1226,7 @@ mod tests {
             "{}",
             app.state_line()
         );
-        assert_eq!(
-            app.selected, 0,
-            "the selection stays on the first local row"
-        );
+        assert_eq!(app.selected, 0, "the selection stays on the first local row");
 
         // The same answer twice does not stack rows.
         let _ = app.update(Message::ProviderResults {

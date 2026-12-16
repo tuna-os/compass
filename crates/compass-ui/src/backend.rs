@@ -7,8 +7,8 @@ pub use crate::ai_models_page::AiModels;
 use crate::ai_models_page::NEEDS_ENGINE as AI_NEEDS_ENGINE;
 pub use crate::ai_search_page::{AiSearchAnswer, AiSearchSource};
 pub use agent::{AgentConsent, AgentRun};
-pub use media::{MediaAction, MediaPlayerRow};
 pub use files::{FileResults, FileRow};
+pub use media::{MediaAction, MediaPlayerRow};
 pub use provider::ProviderRow;
 
 mod agent;

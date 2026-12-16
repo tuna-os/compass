@@ -647,10 +647,7 @@ impl ApplicationBackend for DaemonBackend {
 
     fn search_providers(&self, query: String) -> BackendFuture<'_, Vec<ProviderRow>> {
         Box::pin(async move {
-            match self
-                .ask(Request::SearchProviders { query }, "Provider search")
-                .await?
-            {
+            match self.ask(Request::SearchProviders { query }, "Provider search").await? {
                 compass_ipc::Response::ProviderResults { groups } => Ok(provider_rows(groups)),
                 other => Err(format!("Unexpected answer from the engine: {other:?}")),
             }
@@ -670,10 +667,7 @@ impl ApplicationBackend for DaemonBackend {
                     query,
                 },
             };
-            match self
-                .ask_within(request, "Opening the result", OPEN_TIMEOUT)
-                .await?
-            {
+            match self.ask_within(request, "Opening the result", OPEN_TIMEOUT).await? {
                 compass_ipc::Response::Ack => Ok(()),
                 other => Err(format!("Unexpected answer from the engine: {other:?}")),
             }

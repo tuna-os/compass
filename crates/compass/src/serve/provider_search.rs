@@ -144,10 +144,7 @@ mod tests {
 
     #[test]
     fn a_provider_is_titled_by_its_application_else_its_id() {
-        assert_eq!(
-            title(&info(Some("org.example.App.desktop"))),
-            "org.example.App"
-        );
+        assert_eq!(title(&info(Some("org.example.App.desktop"))), "org.example.App");
         assert_eq!(title(&info(Some("plain"))), "plain");
         assert_eq!(title(&info(None)), "org.example.App.search-provider");
     }
