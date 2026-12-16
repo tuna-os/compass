@@ -111,8 +111,11 @@ use serde::{Deserialize, Serialize};
 /// run a command asks first, and "Always Allow" is remembered per command
 /// ([`Request::LinkCommandGrant`], [`Response::LinkCommandGrant`]); version 28,
 /// the browser host's tab relay ([`Request::BrowserTabs`],
-/// [`Request::BrowserFocusWait`], [`Response::BrowserFocus`]).
-pub const PROTOCOL_VERSION: u16 = 28;
+/// [`Request::BrowserFocusWait`], [`Response::BrowserFocus`]); version 29,
+/// the default coding agent ([`Request::DefaultAgent`],
+/// [`Request::RunAgent`], [`Response::DefaultAgent`],
+/// [`Response::AgentConsentNeeded`]).
+pub const PROTOCOL_VERSION: u16 = 29;
 
 /// How long the engine holds an [`Request::ExtensionView`] open waiting for a
 /// change before it answers with the version it has.
@@ -1138,6 +1141,41 @@ pub enum Request {
         /// The browser id this host serves.
         browser_id: String,
     },
+    /// The default coding agent, when one is chosen and its CLI is installed
+    /// on the host. Answered with [`Response::DefaultAgent`]. (v29.)
+    DefaultAgent,
+    /// Opens the default coding agent in a terminal on the host, with
+    /// `prompt` as its first prompt. Answered with [`Response::Ack`] once the
+    /// terminal started, [`Response::AgentConsentNeeded`] when the person has
+    /// not allowed it, or an error. (v29.)
+    RunAgent {
+        /// What the person typed; `None` opens the agent with no prompt.
+        prompt: Option<String>,
+        /// What the person allowed.
+        consent: AgentConsent,
+    },
+}
+
+/// What the person allowed a [`Request::RunAgent`]. (v29.)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AgentConsent {
+    /// Nothing yet in this request: run only with an "Always Allow" kept from
+    /// before, else answer [`Response::AgentConsentNeeded`].
+    Remembered,
+    /// Allow Once: run this time.
+    Once,
+    /// Always Allow: keep the grant (listed and revocable in Script
+    /// Permissions), and run.
+    Always,
+}
+
+/// The default coding agent, in a [`Response::DefaultAgent`]. (v29.)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentInfo {
+    /// Its id in `compass_core::agents`, e.g. `claude`.
+    pub id: String,
+    /// Its name, e.g. `Claude Code`.
+    pub name: String,
 }
 
 /// One tab a browser host reports to the engine.
@@ -1699,6 +1737,20 @@ pub enum Response {
     BrowserFocus {
         /// The tab to focus, when there is one.
         tab_id: Option<i64>,
+    },
+    /// Answer to [`Request::DefaultAgent`]: `None` when no agent is chosen,
+    /// or its CLI is not installed. (v29.)
+    DefaultAgent {
+        /// The agent.
+        agent: Option<AgentInfo>,
+    },
+    /// Answer to a [`Request::RunAgent`] the person has not allowed yet: ask
+    /// them, then send it again with their answer. (v29.)
+    AgentConsentNeeded {
+        /// The program that would run, e.g. `claude`.
+        program: String,
+        /// The agent's name.
+        name: String,
     },
 }
 

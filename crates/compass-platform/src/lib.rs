@@ -20,12 +20,14 @@
 #![deny(missing_docs)]
 
 pub mod accessibility;
+pub mod desktop_agent;
 pub mod launch;
 pub mod login_start;
 pub mod shortcut_inhibit;
 pub mod window_material;
 
 pub use accessibility::{AccessibilityTree, ActionSink, accesskit};
+pub use desktop_agent::{DesktopAgentFuture, DesktopAgentSetting, NoDesktopAgentSetting};
 pub use launch::{AppLauncher, LaunchError, LaunchFuture, LaunchMethod, NullLauncher};
 pub use login_start::{LoginStartFuture, LoginStarter};
 pub use shortcut_inhibit::ShortcutInhibitor;

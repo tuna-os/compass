@@ -859,6 +859,49 @@ impl TrayConfig {
     }
 }
 
+/// The `agent` section: the default coding agent Ask Agent, Open Agent and
+/// the `Ask <agent>` fallback open (compass#532). Unset, they are not offered.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct AgentConfig {
+    /// The coding agent Compass opens, by id: a desktop app (`agents`,
+    /// `claude-desktop`, `codex-desktop`, `antigravity`) or a CLI run in a
+    /// terminal (`omp`, `claude`, `codex`, `gemini`, `opencode`, `copilot`,
+    /// `agy`, `crush`, `grok`, `pi`). Unset or empty, the agent commands are
+    /// hidden. On a desktop that keeps this choice in a setting of its own,
+    /// the desktop's setting is used instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("default" = "", "examples" = ["agents", "claude"]))]
+    default: Option<String>,
+
+    /// Keys this build does not know about, preserved verbatim.
+    #[serde(flatten)]
+    unknown: BTreeMap<String, Value>,
+}
+
+impl AgentConfig {
+    /// The chosen agent id, `None` when unset or empty.
+    #[must_use]
+    pub fn default_agent(&self) -> Option<&str> {
+        self.default
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+    }
+
+    /// Sets `agent.default`. `None` removes the key.
+    pub fn set_default_agent(&mut self, value: Option<String>) -> &mut Self {
+        self.default = value;
+        self
+    }
+
+    /// Whether the section carries nothing at all, known or unknown.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        let Self { default, unknown } = self;
+        default.is_none() && unknown.is_empty()
+    }
+}
+
 /// The `global_shortcuts` section. The launcher's own key is `launcher.hotkey`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct GlobalShortcutsConfig {
@@ -931,6 +974,9 @@ pub struct Config {
     /// The global shortcuts, beyond the launcher hotkey.
     #[serde(default, skip_serializing_if = "GlobalShortcutsConfig::is_empty")]
     global_shortcuts: GlobalShortcutsConfig,
+    /// The default coding agent.
+    #[serde(default, skip_serializing_if = "AgentConfig::is_empty")]
+    agent: AgentConfig,
     /// The interface font: `font.normal.family` names a family, and `auto` or `system` follow
     /// the desktop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1184,6 +1230,17 @@ impl Config {
         &mut self.global_shortcuts
     }
 
+    /// The `agent` section.
+    #[must_use]
+    pub fn agent(&self) -> &AgentConfig {
+        &self.agent
+    }
+
+    /// The `agent` section, mutably.
+    pub fn agent_mut(&mut self) -> &mut AgentConfig {
+        &mut self.agent
+    }
+
     /// The `extensions` section.
     #[must_use]
     pub fn extensions(&self) -> &ExtensionsConfig {
@@ -1224,6 +1281,7 @@ impl Config {
             ["input_server"] => &mut self.input_server.unknown,
             ["tray"] => &mut self.tray.unknown,
             ["global_shortcuts"] => &mut self.global_shortcuts.unknown,
+            ["agent"] => &mut self.agent.unknown,
             ["providers", provider] => {
                 &mut self
                     .providers

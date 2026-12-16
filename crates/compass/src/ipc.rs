@@ -224,6 +224,8 @@ fn describe(request: &Request) -> &'static str {
         Request::ClipboardStatus => "ClipboardStatus",
         Request::BrowserTabs { .. } => "BrowserTabs",
         Request::BrowserFocusWait { .. } => "BrowserFocusWait",
+        Request::DefaultAgent => "DefaultAgent",
+        Request::RunAgent { .. } => "RunAgent",
     }
 }
 

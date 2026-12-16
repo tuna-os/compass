@@ -49,6 +49,7 @@ use crate::resident::{EngineLink, UiCommand, UiOutcome};
 use crate::scroll::scrollable;
 
 mod a11y;
+mod agent;
 mod apps;
 mod calculator;
 mod clipboard;
@@ -617,6 +618,11 @@ pub struct LauncherApp {
     extension_subtitles: std::collections::HashMap<String, String>,
     /// A newer Compass release, as the engine last said.
     update: Option<crate::backend::UpdateOffer>,
+    /// The default coding agent, as the engine last said; `None` hides the
+    /// agent commands and the `Ask <agent>` fallback.
+    agent: Option<&'static compass_core::agents::Agent>,
+    /// An agent run waiting on the person's permission.
+    agent_confirm: Option<crate::message::AgentPending>,
     /// Whether the application under the root panel runs, by its key.
     app_runtime: Option<(String, crate::backend::AppRuntimeInfo)>,
     /// The HUD shown after an action hides the launcher (`crate::hud`).
@@ -758,6 +764,8 @@ impl LauncherApp {
             power_confirm: None,
             confirm: None,
             link_confirm: None,
+            agent: None,
+            agent_confirm: None,
             parked_clipboard: None,
             open_with_return: None,
             file_mime: None,
@@ -1109,6 +1117,9 @@ impl LauncherApp {
             Message::UpdateStatusLoaded(_) | Message::UpdateSkipped(..) => {
                 self.release_check_message(message)
             }
+            Message::AgentLoaded(_)
+            | Message::AgentRan(..)
+            | Message::AgentConfirmAnswered { .. } => self.agent_message(message),
             Message::LaunchFetched(_)
             | Message::ExtensionSubtitlesLoaded(_)
             | Message::PreferencesOpened { .. } => self.launch_message(message),
@@ -1205,6 +1216,9 @@ impl LauncherApp {
                     return task;
                 }
                 if let Some(task) = self.back_from_alias_form() {
+                    return task;
+                }
+                if let Some(task) = self.back_from_agent_prompt() {
                     return task;
                 }
                 if let Some(task) = self.back_to_settings() {

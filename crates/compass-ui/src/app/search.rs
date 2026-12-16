@@ -389,13 +389,19 @@ impl LauncherApp {
                 _ => false,
             })
         };
-        let fallbacks: Vec<RootRow> = self
+        let mut fallbacks: Vec<RootRow> = self
             .fallbacks
             .iter()
             .filter_map(|id| self.resolve_fallback(id))
             .filter(|fallback| !listed(fallback))
             .map(RootRow::Fallback)
             .collect();
+        // "Ask <agent> about …" comes last, once an agent is chosen.
+        if self.agent.is_some()
+            && let Some(ask) = super::agent::ask_command()
+        {
+            fallbacks.push(RootRow::Fallback(Fallback::Command(ask)));
+        }
         self.results.extend(fallbacks);
     }
 
@@ -428,6 +434,11 @@ impl LauncherApp {
     /// What a fallback row says.
     pub(super) fn fallback_title(&self, fallback: Fallback) -> Option<String> {
         Some(match fallback {
+            Fallback::Command(command)
+                if command.kind == compass_core::commands::CommandKind::AskAgent =>
+            {
+                self.agent_fallback_title()?
+            }
             Fallback::Command(command) => command.title.to_owned(),
             Fallback::Extension(index) => self.app_index.extensions().get(index)?.title.clone(),
             Fallback::Shortcut(index) => {
@@ -448,6 +459,10 @@ impl LauncherApp {
         match fallback {
             Fallback::Command(command) => match command.kind {
                 CommandKind::SearchFiles => self.open_search_files(query),
+                CommandKind::AskAgent => self.run_agent(
+                    compass_core::agents::normalise_prompt(&query),
+                    crate::backend::AgentConsent::Remembered,
+                ),
                 _ => self.open_command(command),
             },
             Fallback::Extension(index) => self.run_extension_fallback(index, query),

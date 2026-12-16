@@ -445,7 +445,9 @@ impl LauncherApp {
     fn root_title(&self, row: RootRow) -> Option<String> {
         Some(match row {
             RootRow::App(index) => self.app_index.items().get(index)?.name().to_owned(),
-            RootRow::Command(command) => command.title.to_owned(),
+            RootRow::Command(command) => self
+                .agent_command_title(command)
+                .unwrap_or_else(|| command.title.to_owned()),
             RootRow::Fallback(fallback) => return self.fallback_title(fallback),
             RootRow::Extension(index) => self.app_index.extensions().get(index)?.title.clone(),
             RootRow::Shortcut(index) => {
@@ -519,6 +521,9 @@ impl LauncherApp {
                 .scripts()
                 .get(at)
                 .is_some_and(|script| !script.arguments.is_empty()),
+            RootRow::Command(command) => {
+                command.kind == compass_core::commands::CommandKind::AskAgent
+            }
             _ => false,
         }
     }

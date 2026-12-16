@@ -40,6 +40,7 @@ use tokio::sync::RwLock;
 use crate::doctor;
 use crate::engine::Engine;
 
+mod agent;
 mod app_runtime;
 mod browser;
 mod calculator;
@@ -552,6 +553,9 @@ pub async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -> Respo
         | Request::RevokeScriptGrant { .. }
         | Request::ListRhaiScripts) => rhai::handle(state, request).await,
         Request::LinkCommandGrant { .. } => links::handle(request).await,
+        request @ (Request::DefaultAgent | Request::RunAgent { .. }) => {
+            agent::handle(state, request).await
+        }
         request @ (Request::BrowserTabs { .. } | Request::BrowserFocusWait { .. }) => {
             browser::handle(state, request).await
         }

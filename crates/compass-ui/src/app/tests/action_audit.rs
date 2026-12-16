@@ -238,6 +238,7 @@ fn fixture() -> World {
             keywords: Vec::new(),
         }]),
         records_settings: true,
+        agent: Some("claude".into()),
         ..TestBackend::default()
     });
     let clipboard = Arc::new(FakeClipboard {
@@ -307,6 +308,7 @@ fn fixture() -> World {
         app.refresh_scripts_task(),
         app.refresh_rhai_scripts_task(),
         app.refresh_update_task(),
+        app.refresh_agent_task(),
         app.window_capabilities_task(),
         app.exchange_rates_task(),
     ]);
@@ -385,7 +387,9 @@ impl World {
             page,
             query: app.query.clone(),
             error: app.error.clone(),
-            confirm: app.confirm.is_some() || app.power_confirm.is_some(),
+            confirm: app.confirm.is_some()
+                || app.power_confirm.is_some()
+                || app.agent_confirm.is_some(),
             hud: app.hud_content().map(|hud| hud.text.clone()),
             closing: app.closing,
             panel: app.panel.as_ref().map(|panel| format!("{panel:?}")),

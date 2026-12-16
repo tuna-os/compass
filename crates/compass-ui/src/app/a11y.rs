@@ -279,9 +279,11 @@ impl LauncherApp {
                 let item = self.app_index.items().get(index)?;
                 (item.name().to_owned(), item.comment().map(str::to_owned))
             }
-            RootRow::Command(command) => {
-                (command.title.to_owned(), Some(command.subtitle.to_owned()))
-            }
+            RootRow::Command(command) => (
+                self.agent_command_title(command)
+                    .unwrap_or_else(|| command.title.to_owned()),
+                Some(command.subtitle.to_owned()),
+            ),
             RootRow::Update => {
                 let offer = self.update.as_ref()?;
                 (

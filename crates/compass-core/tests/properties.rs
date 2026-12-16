@@ -268,3 +268,76 @@ fn default_config_survives_serialize_deserialize() {
     assert_eq!(original, read_back);
     assert_eq!(text, read_back.to_json_pretty().unwrap());
 }
+
+/// Text a person might type as an agent prompt: anything, with the shapes a
+/// CLI parser reads as something other than text made likely.
+fn typed_prompt() -> impl Strategy<Value = String> {
+    prop_oneof![
+        any::<String>(),
+        "[-@]{1,2}[a-z]{0,8}( [a-z ]{0,8})?",
+        "(update|mcp|run|resume|install|exec|--help|-p|@file|42)",
+        "[ \t\n\r]{0,3}[a-z -]{0,12}[ \t\n\r]{0,3}",
+    ]
+}
+
+proptest! {
+    #![proptest_config(regressions(512, "tests/regressions/properties.txt"))]
+
+    /// For every registered agent that takes a prompt and any typed text, the prompt reaches the
+    /// CLI as a prompt: the command is the agent's program, the prompt
+    /// argument never starts with `-` or `@` (so it is never an option or a
+    /// file), a separator style puts `--` right before it, a flag style
+    /// binds it with `=`, and a padded style pads every single word (a
+    /// possible subcommand name). Nothing of the prompt is lost but the one
+    /// leading space padding adds.
+    #[test]
+    fn an_agent_prompt_is_never_an_option_a_file_or_a_subcommand(text in typed_prompt()) {
+        use compass_core::agents::{AGENTS, Launch, PromptStyle, cli_argv, normalise_prompt};
+        let Some(prompt) = normalise_prompt(&text) else {
+            prop_assert!(text.chars().all(|c| c.is_whitespace() || c.is_control()));
+            return Ok(());
+        };
+        for agent in AGENTS {
+            let style = match agent.launch {
+                Launch::Cli { prompt, .. } => prompt,
+                Launch::App { prompt_flag: Some(flag), .. } => PromptStyle::FlagValue(flag),
+                Launch::App { prompt_flag: None, .. } => continue,
+            };
+            let argv = cli_argv(agent.program(), style, Some(&prompt));
+            prop_assert_eq!(&argv[0], agent.program());
+            let last = argv.last().unwrap();
+            match style {
+                PromptStyle::FlagValue(flag) => {
+                    prop_assert_eq!(argv.len(), 2);
+                    prop_assert_eq!(last, &format!("{flag}={prompt}"));
+                }
+                PromptStyle::AfterSeparator { before } => {
+                    prop_assert_eq!(argv.len(), before.len() + 3);
+                    prop_assert_eq!(&argv[argv.len() - 2], "--");
+                    prop_assert!(!last.starts_with('@'));
+                    prop_assert_eq!(last.strip_prefix(' ').unwrap_or(last), prompt.as_str());
+                }
+                PromptStyle::Padded => {
+                    prop_assert_eq!(argv.len(), 2);
+                    prop_assert!(!last.starts_with('-') && !last.starts_with('@'));
+                    if !prompt.contains(char::is_whitespace) {
+                        prop_assert!(last.starts_with(' '));
+                    }
+                    prop_assert_eq!(last.strip_prefix(' ').unwrap_or(last), prompt.as_str());
+                }
+            }
+        }
+    }
+
+    /// Normalising a prompt is idempotent and leaves no control character
+    /// (a newline would end a terminal's command line) and no outer space.
+    #[test]
+    fn a_normalised_prompt_is_stable_and_has_no_control_characters(text in any::<String>()) {
+        use compass_core::agents::normalise_prompt;
+        if let Some(prompt) = normalise_prompt(&text) {
+            prop_assert!(!prompt.chars().any(char::is_control));
+            prop_assert_eq!(prompt.trim(), prompt.as_str());
+            prop_assert_eq!(normalise_prompt(&prompt), Some(prompt.clone()));
+        }
+    }
+}

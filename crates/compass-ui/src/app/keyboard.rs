@@ -58,6 +58,29 @@ impl LauncherApp {
                         _ => Task::none(),
                     };
                 }
+                // Opening the agent asks here too, the engine having said it
+                // has not been allowed.
+                if self.agent_confirm.is_some() {
+                    return match key.as_ref() {
+                        Key::Named(Named::Enter) if modifiers.control() => {
+                            Task::done(Message::AgentConfirmAnswered { remember: true })
+                        }
+                        Key::Named(Named::Enter) => {
+                            Task::done(Message::AgentConfirmAnswered { remember: false })
+                        }
+                        Key::Named(Named::Escape) => {
+                            self.agent_confirm = None;
+                            focus_search()
+                        }
+                        _ => Task::none(),
+                    };
+                }
+                if key.as_ref() == Key::Named(Named::Tab)
+                    && !modifiers.shift()
+                    && let Some(task) = self.tab_into_agent()
+                {
+                    return task;
+                }
                 if self.confirm.is_some() {
                     return match key.as_ref() {
                         Key::Named(Named::Enter) => self.run_confirmed(),

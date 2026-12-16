@@ -1,5 +1,24 @@
 {
   "$defs": {
+    "AgentConfig": {
+      "additionalProperties": false,
+      "description": "The `agent` section: the default coding agent Ask Agent, Open Agent and\nthe `Ask <agent>` fallback open (compass#532). Unset, they are not offered.",
+      "properties": {
+        "default": {
+          "default": "",
+          "description": "The coding agent Compass opens, by id: a desktop app (`agents`,\n`claude-desktop`, `codex-desktop`, `antigravity`) or a CLI run in a\nterminal (`omp`, `claude`, `codex`, `gemini`, `opencode`, `copilot`,\n`agy`, `crush`, `grok`, `pi`). Unset or empty, the agent commands are\nhidden. On a desktop that keeps this choice in a setting of its own,\nthe desktop's setting is used instead.",
+          "examples": [
+            "agents",
+            "claude"
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "AppearanceConfig": {
       "additionalProperties": false,
       "description": "The `launcher.appearance` section: the color scheme, the theme and how results look.",
@@ -413,6 +432,10 @@
         "string",
         "null"
       ]
+    },
+    "agent": {
+      "$ref": "#/$defs/AgentConfig",
+      "description": "The default coding agent."
     },
     "extensions": {
       "$ref": "#/$defs/ExtensionsConfig",

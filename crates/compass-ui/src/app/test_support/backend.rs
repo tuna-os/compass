@@ -55,6 +55,12 @@ pub(crate) struct TestBackend {
     pub(crate) grants: std::sync::Mutex<Vec<crate::backend::ScriptGrant>>,
     /// Command ids the person always allowed from a link.
     pub(crate) link_grants: std::sync::Mutex<Vec<String>>,
+    /// The default agent's id the fake engine names.
+    pub(crate) agent: Option<String>,
+    /// Whether the agent was always allowed.
+    pub(crate) agent_granted: std::sync::Mutex<bool>,
+    /// The agent runs that started, with their prompts and consent.
+    pub(crate) agent_runs: std::sync::Mutex<Vec<(Option<String>, crate::backend::AgentConsent)>>,
     /// The calculator's history, one group, and what changed it.
     pub(crate) calculations: std::sync::Mutex<Vec<crate::backend::CalculatorRow>>,
     pub(crate) calculator_edits: std::sync::Mutex<Vec<crate::backend::CalculatorChange>>,
@@ -606,6 +612,33 @@ impl crate::backend::ApplicationBackend for TestBackend {
             }
             self.calculator_edits.lock().unwrap().push(change);
             Ok(())
+        })
+    }
+
+    fn default_agent(&self) -> crate::backend::BackendFuture<'_, Option<String>> {
+        Box::pin(async move { Ok(self.agent.clone()) })
+    }
+
+    fn run_agent(
+        &self,
+        prompt: Option<String>,
+        consent: crate::backend::AgentConsent,
+    ) -> crate::backend::BackendFuture<'_, crate::backend::AgentRun> {
+        use crate::backend::{AgentConsent, AgentRun};
+        Box::pin(async move {
+            let mut granted = self.agent_granted.lock().unwrap();
+            match consent {
+                AgentConsent::Remembered if !*granted => {
+                    return Ok(AgentRun::ConsentNeeded {
+                        name: "Claude Code".to_owned(),
+                        program: "claude".to_owned(),
+                    });
+                }
+                AgentConsent::Always => *granted = true,
+                _ => {}
+            }
+            self.agent_runs.lock().unwrap().push((prompt, consent));
+            Ok(AgentRun::Started)
         })
     }
 

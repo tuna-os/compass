@@ -27,6 +27,17 @@ pub struct LinkCommand {
     pub query: Option<String>,
 }
 
+/// An agent run waiting on the person's permission.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentPending {
+    /// The prompt it would open with.
+    pub prompt: Option<String>,
+    /// The agent's name.
+    pub name: String,
+    /// What would run on the host.
+    pub program: String,
+}
+
 /// Messages that the launcher application can handle.
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -355,6 +366,16 @@ pub enum Message {
     ExtensionSubtitlesLoaded(Result<Vec<(String, String)>, String>),
     /// The engine's answer to whether a newer Compass release is out.
     UpdateStatusLoaded(Result<Option<crate::backend::UpdateOffer>, String>),
+    /// The default coding agent's id, or none, as the engine said.
+    AgentLoaded(Result<Option<String>, String>),
+    /// Opening the agent with this prompt came to this.
+    AgentRan(Option<String>, Result<crate::backend::AgentRun, String>),
+    /// The agent's permission question was answered with Allow Once, or
+    /// Always Allow when `remember`.
+    AgentConfirmAnswered {
+        /// Whether to keep the grant.
+        remember: bool,
+    },
     /// "Skip this version" finished for the tag.
     UpdateSkipped(String, Result<(), String>),
     /// A command's preferences form arrived, to edit without running it.

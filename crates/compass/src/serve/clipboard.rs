@@ -256,7 +256,7 @@ async fn paste_text(state: &Arc<RwLock<EngineState>>, text: String) -> Response 
 /// `ClipboardService::copyText` for the window: the text goes on a clipboard
 /// the engine owns, so it outlives the window that asked. Over data-control
 /// on wlroots, through the Shell extension elsewhere.
-async fn copy_text(state: &Arc<RwLock<EngineState>>, text: String) -> Response {
+pub(super) async fn copy_text(state: &Arc<RwLock<EngineState>>, text: String) -> Response {
     const WHAT: &str = "Copying";
     if crate::wlroots::detect()
         .await

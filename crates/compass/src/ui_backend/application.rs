@@ -217,6 +217,18 @@ impl ApplicationBackend for DaemonBackend {
         self.link_command_grant(id, remember)
     }
 
+    fn default_agent(&self) -> BackendFuture<'_, Option<String>> {
+        self.default_agent()
+    }
+
+    fn run_agent(
+        &self,
+        prompt: Option<String>,
+        consent: compass_ui::backend::AgentConsent,
+    ) -> BackendFuture<'_, compass_ui::backend::AgentRun> {
+        self.run_agent(prompt, consent)
+    }
+
     fn list_openers(
         &self,
         target: String,

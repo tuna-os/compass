@@ -50,6 +50,11 @@ impl LauncherApp {
             CommandKind::ScriptPermissions => Task::batch([record, self.open_script_grants()]),
             CommandKind::SearchTray => Task::batch([record, self.open_search_tray()]),
             CommandKind::OpenSettings => Task::batch([record, self.open_settings(None)]),
+            CommandKind::AskAgent => Task::batch([record, self.open_agent_prompt(None)]),
+            CommandKind::OpenAgent => Task::batch([
+                record,
+                self.run_agent(None, crate::backend::AgentConsent::Remembered),
+            ]),
             CommandKind::Compass(id) => Task::batch([record, self.open_compass_command(id)]),
             CommandKind::CalculatorHistory => Task::batch([record, self.open_calculator_history()]),
             CommandKind::RefreshExchangeRates => {

@@ -396,6 +396,23 @@ pub fn catalog() -> Vec<Setting> {
             )
             .kind(Kind::Names, json!([]))
             .placeholder("org.gnome.Boxes.desktop"),
+        Setting::new("agent.default", core(General), "Coding agent")
+            .label(
+                "Default agent",
+                "The coding agent Ask Agent opens, with your search as its prompt. None hides the agent commands. On a desktop with a default agent setting of its own, that setting is used instead.",
+            )
+            .kind(
+                Kind::Choice(
+                    std::iter::once(("", "None"))
+                        .chain(
+                            crate::agents::AGENTS
+                                .iter()
+                                .map(|agent| (agent.id, agent.name)),
+                        )
+                        .collect(),
+                ),
+                json!(""),
+            ),
         Setting::new("launcher.close_on_focus_loss", core(General), "Behavior")
             .label("Close on focus loss", "")
             .kind(

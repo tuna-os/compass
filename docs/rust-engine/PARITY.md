@@ -1634,6 +1634,41 @@ IPC v22: `ExtensionAlert::remember_text` and `Request::ExtensionAlertRemember`
 and Search against a Linuxbrew `brew`; Suite 1's ledger is unchanged, since its
 corpus leaves macOS-only listings out.
 
+### The default coding agent (2026-12-15, compass#532)
+
+Compass-only, with no C++ counterpart: Omarchy's "open your default agent" key, moved into the
+launcher. Off until an agent is chosen (`agent.default`, empty by default, or Tuna Desktop's
+`org.tuna.shell default-agent`, which wins when Tuna answers, an empty answer included; read
+through the Settings portal's `ReadOne`, then `gsettings` on the host, behind
+`compass_platform::DesktopAgentSetting`). With an installed agent, root search offers **Ask
+Agent** (a prompt form; Tab or Enter opens it), **Open Agent**, and an "Ask <agent> about
+“<query>”" fallback after every other row (Tab edits the query in the form first).
+
+- The registry is `compass_core::agents::AGENTS`, with Tuna's ids: desktop apps (`agents`, which
+  takes `--prompt=`; `claude-desktop`, `codex-desktop`, `antigravity`, which are opened with the
+  prompt copied and a HUD saying so) offered only when their desktop entry is indexed, and CLIs
+  offered only when on the host's `PATH` (plus Linuxbrew and `~/.local/bin`), run in the terminal
+  Run Program uses through `flatpak-spawn --host`'s session-helper call.
+- A prompt never reaches an option position. Per CLI: `--` where the parser stops options and
+  subcommands there (codex, crush run, pi, with Pi's `@file` padded), `--flag=prompt` where the
+  positional is not a prompt (opencode, copilot, agy), and otherwise a single leading space for
+  any prompt that starts with `-`/`@` or is one word (claude, gemini, grok, omp): commander.js
+  still dispatches `claude update` after `--`. The choice per CLI is documented on `AGENTS`.
+- Opening it is a host program: Allow Once, Always Allow (kept under `compass.agent` in
+  `host-command-grants.json`, listed as "Coding agent" in Script Permissions) or Deny. IPC v29:
+  `Request::DefaultAgent`, `Request::RunAgent`, `Response::DefaultAgent`,
+  `Response::AgentConsentNeeded`.
+
+Tests: `an_agent_prompt_is_never_an_option_a_file_or_a_subcommand`,
+`a_normalised_prompt_is_stable_and_has_no_control_characters` (properties);
+`the_agent_commands_are_hidden_until_an_agent_is_chosen`,
+`the_desktop_setting_wins_when_the_desktop_answered`, `each_cli_is_given_its_prompt_its_own_way`,
+`only_the_agents_app_is_given_a_prompt_and_the_others_are_opened`,
+`the_setting_is_unset_by_default_and_takes_only_known_ids`;
+`gsettings_strings_are_read_and_anything_else_is_not`;
+`an_agent_cli_is_found_by_its_plain_name_in_the_first_directory_that_has_it`,
+`only_an_explicit_answer_or_a_kept_grant_runs_the_agent`.
+
 ### The accessibility tree (2026-11-06)
 
 Against what the C++'s QML exposed through Qt's `Accessible` properties (ADR-0018 counts 15 files:

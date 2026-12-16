@@ -148,8 +148,12 @@ fn all_grants(
 ) -> Vec<compass_ipc::ScriptGrantEntry> {
     let mut grants = rhai.grants();
     grants.extend(
-        crate::host_commands::Grants::from_environment()
-            .entries(|id| titles.get(id).filter(|title| !title.is_empty()).cloned()),
+        crate::host_commands::Grants::from_environment().entries(|id| {
+            if id == compass_core::agents::GRANT_ID {
+                return Some(compass_core::agents::GRANT_TITLE.to_owned());
+            }
+            titles.get(id).filter(|title| !title.is_empty()).cloned()
+        }),
     );
     grants.extend(crate::host_commands::Grants::link_grants().link_entries());
     grants

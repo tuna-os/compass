@@ -320,6 +320,32 @@ script was allowed and revokes it.
 
 To write one, start from an example: [Writing Rhai scripts](rust-engine/RHAI-SCRIPTS.md).
 
+## Coding agent
+
+Compass can open your coding agent with what you typed as its prompt. Choose one under **Default
+agent** in **Settings › General**, or set `agent.default` in the configuration file:
+
+```json
+{ "agent": { "default": "claude" } }
+```
+
+The agent is a desktop app or a command-line agent:
+
+- Apps: `agents` (Agents, the recommended choice), `claude-desktop` (Claude), `codex-desktop`
+  (ChatGPT) and `antigravity` (Antigravity). Only Agents takes a prompt; for the others Compass
+  copies it to the clipboard and opens the app for you to paste it.
+- Command-line agents, opened in your terminal: `omp`, `claude`, `codex`, `gemini`, `opencode`,
+  `copilot`, `agy`, `crush`, `grok` and `pi`.
+
+Once the agent is installed (an app's Flatpak, or a command on your `PATH`), root search offers
+**Ask Agent**, which takes a prompt, **Open Agent**, which opens it with none, and a row such as
+**Ask Claude Code about "…"** under the results of any search. Nothing is offered while no agent
+is chosen, which is the default. On Tuna Desktop, Compass follows Tuna's own default-agent setting
+instead of its own.
+
+The first time Compass opens the agent, it asks, with Allow Once, Always Allow or Deny. **Script
+Permissions** lists an Always Allow as "Coding agent" and takes it back.
+
 ## Configuration
 
 Settings are stored in `~/.config/compass/compass.json`. The Flatpak keeps its own copy in

@@ -183,6 +183,8 @@ async fn echo_handler(request: Request) -> Response {
         },
         Request::BrowserTabs { .. } => Response::Ack,
         Request::BrowserFocusWait { .. } => Response::BrowserFocus { tab_id: None },
+        Request::DefaultAgent => Response::DefaultAgent { agent: None },
+        Request::RunAgent { .. } => Response::Ack,
         Request::ClipboardStatus => Response::ClipboardStatus(compass_ipc::ClipboardStatus {
             backend: None,
             capturing: false,

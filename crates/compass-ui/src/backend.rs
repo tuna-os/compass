@@ -122,6 +122,23 @@ pub trait ApplicationBackend: std::fmt::Debug + Send + Sync {
         Box::pin(async { Err(NEEDS_ENGINE.to_owned()) })
     }
 
+    /// The default coding agent's id (`compass_core::agents`), when one is
+    /// chosen and installed. Without an engine, none: nothing is offered.
+    fn default_agent(&self) -> BackendFuture<'_, Option<String>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// Opens the default coding agent with `prompt`, as far as `consent`
+    /// allows.
+    fn run_agent(
+        &self,
+        prompt: Option<String>,
+        consent: AgentConsent,
+    ) -> BackendFuture<'_, AgentRun> {
+        let _ = (prompt, consent);
+        Box::pin(async { Err(NEEDS_ENGINE.to_owned()) })
+    }
+
     /// How many times the engine has rescanned its catalog because an
     /// application or extension directory changed. A window whose last
     /// answer differs scans its own copy again.
@@ -641,6 +658,32 @@ pub trait ApplicationBackend: std::fmt::Debug + Send + Sync {
         let _ = tag;
         Box::pin(async { Err("Skipping an update needs the Compass engine".to_owned()) })
     }
+}
+
+/// What the person allowed the default agent to do, for
+/// [`ApplicationBackend::run_agent`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentConsent {
+    /// Nothing asked yet: run only with a kept "Always Allow".
+    Remembered,
+    /// Allow Once.
+    Once,
+    /// Always Allow, kept and revocable in Script Permissions.
+    Always,
+}
+
+/// What asking to open the default agent came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentRun {
+    /// It opened.
+    Started,
+    /// The person has not allowed it yet: ask, then ask again with the answer.
+    ConsentNeeded {
+        /// The agent's name.
+        name: String,
+        /// What would run on the host.
+        program: String,
+    },
 }
 
 /// A newer Compass release, as the root search's Update section offers it.
