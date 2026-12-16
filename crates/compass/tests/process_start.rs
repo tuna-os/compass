@@ -234,6 +234,12 @@ const SITES: &[Site] = &[
         why: "test fixture starts a fixed program, not text from outside the app",
     },
     Site {
+        path: "crates/compass/src/serve/provider_search.rs",
+        call: "Command::new(\"dbus-daemon\")",
+        builder: None,
+        why: "test fixture starts a fixed program with fixed arguments",
+    },
+    Site {
         path: "crates/compass/src/supervise.rs",
         call: "Command::new(exe);",
         builder: Some("launcher"),
