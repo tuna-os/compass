@@ -363,8 +363,16 @@ impl LauncherApp {
     /// Puts the provider rows after the local results and before the
     /// fallbacks, keeping the selection on the row it was on.
     fn apply_providers(&mut self) {
+        // Anchor the selection by the row under it: the old provider rows
+        // are about to go, so an index past them would land on another row.
+        let leading = self.results[..self.selected.min(self.results.len())]
+            .iter()
+            .filter(|row| matches!(row, RootRow::Provider(_)))
+            .count();
         self.results
             .retain(|row| !matches!(row, RootRow::Provider(_)));
+        self.selected -= leading.min(self.selected);
+        self.selected = self.selected.min(self.results.len().saturating_sub(1));
         if self.query.trim().is_empty() || self.provider_scope.is_some() {
             return;
         }
@@ -376,7 +384,7 @@ impl LauncherApp {
         let count = self.provider_rows.len();
         self.results
             .splice(at..at, (0..count).map(RootRow::Provider));
-        if self.selected >= at && self.selected < self.results.len() - count && count > 0 {
+        if count > 0 && self.selected >= at {
             self.selected += count;
         }
     }

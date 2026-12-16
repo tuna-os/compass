@@ -670,7 +670,10 @@ impl ApplicationBackend for DaemonBackend {
                     query,
                 },
             };
-            match self.ask_within(request, "Opening the result", OPEN_TIMEOUT).await? {
+            match self
+                .ask_within(request, "Opening the result", OPEN_TIMEOUT)
+                .await?
+            {
                 compass_ipc::Response::Ack => Ok(()),
                 other => Err(format!("Unexpected answer from the engine: {other:?}")),
             }

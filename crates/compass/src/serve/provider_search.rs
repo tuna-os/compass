@@ -10,9 +10,7 @@
 //! description files is cheaper than getting a stale list wrong after an
 //! install.
 
-use compass_ipc::{
-    ErrorKind, ProtocolError, ProviderGroup, ProviderHit, ProviderIcon, Response,
-};
+use compass_ipc::{ErrorKind, ProtocolError, ProviderGroup, ProviderHit, ProviderIcon, Response};
 use compass_search_provider::{Icon, ProviderInfo, SearchProviders, terms};
 use tokio::sync::OnceCell;
 
@@ -146,7 +144,10 @@ mod tests {
 
     #[test]
     fn a_provider_is_titled_by_its_application_else_its_id() {
-        assert_eq!(title(&info(Some("org.example.App.desktop"))), "org.example.App");
+        assert_eq!(
+            title(&info(Some("org.example.App.desktop"))),
+            "org.example.App"
+        );
         assert_eq!(title(&info(Some("plain"))), "plain");
         assert_eq!(title(&info(None)), "org.example.App.search-provider");
     }
