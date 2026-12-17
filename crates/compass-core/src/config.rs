@@ -168,6 +168,80 @@ pub const DEFAULT_CLOCK_INTERVAL: u64 = 60;
 /// "localized hh:mm", as a Qt format.
 pub const DEFAULT_CLOCK_FORMAT: &str = "hh:mm";
 
+/// Default for `clipboard.backend`: the desktop's own clipboard history where
+/// it offers one, is on and lets Compass read it; Compass's own otherwise.
+pub const DEFAULT_CLIPBOARD_BACKEND: ClipboardHistorySource = ClipboardHistorySource::Automatic;
+
+/// Which clipboard history Clipboard History shows.
+///
+/// `compass-core` keeps the setting only; finding the desktop's history and
+/// deciding is the engine's (Tuna Desktop's `org.tuna.Shell.ClipboardHistory1`
+/// is the one such desktop today).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipboardHistorySource {
+    /// The desktop's history where it offers one, is on and has let Compass
+    /// read it; Compass's own otherwise.
+    #[default]
+    Automatic,
+    /// Prefer the desktop's history whenever it can be read.
+    Desktop,
+    /// Always Compass's own history, and never ask the desktop.
+    Compass,
+}
+
+impl ClipboardHistorySource {
+    /// The value as it is written in `compass.json`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Automatic => "automatic",
+            Self::Desktop => "desktop",
+            Self::Compass => "compass",
+        }
+    }
+}
+
+/// The `clipboard` section: which history Clipboard History shows.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ClipboardConfig {
+    /// Where clipboard history comes from: `automatic`, `desktop` or `compass`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("default" = "automatic"))]
+    backend: Option<ClipboardHistorySource>,
+
+    /// Keys this build does not know about, preserved verbatim.
+    #[serde(flatten)]
+    unknown: BTreeMap<String, Value>,
+}
+
+impl ClipboardConfig {
+    /// The configured source. Defaults to [`DEFAULT_CLIPBOARD_BACKEND`].
+    #[must_use]
+    pub fn backend(&self) -> ClipboardHistorySource {
+        self.backend.unwrap_or(DEFAULT_CLIPBOARD_BACKEND)
+    }
+
+    /// Sets `clipboard.backend`. `None` removes the key.
+    pub fn set_backend(&mut self, value: Option<ClipboardHistorySource>) -> &mut Self {
+        self.backend = value;
+        self
+    }
+
+    /// Keys present in the file that this build does not understand.
+    #[must_use]
+    pub fn unknown_fields(&self) -> &BTreeMap<String, Value> {
+        &self.unknown
+    }
+
+    /// Whether the section carries nothing at all, known or unknown.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        let Self { backend, unknown } = self;
+        backend.is_none() && unknown.is_empty()
+    }
+}
+
 /// Path of the config file relative to `$XDG_CONFIG_HOME`.
 pub const CONFIG_RELATIVE_PATH: &str = "compass/compass.json";
 
@@ -1063,6 +1137,9 @@ pub struct Config {
     /// The local model server AI features use; off by default.
     #[serde(default, skip_serializing_if = "AiConfig::is_empty")]
     ai: AiConfig,
+    /// Which clipboard history Clipboard History shows.
+    #[serde(default, skip_serializing_if = "ClipboardConfig::is_empty")]
+    clipboard: ClipboardConfig,
     /// The interface font: `font.normal.family` names a family, and `auto` or `system` follow
     /// the desktop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1333,6 +1410,17 @@ impl Config {
         &mut self.extensions
     }
 
+    /// The `clipboard` section.
+    #[must_use]
+    pub fn clipboard(&self) -> &ClipboardConfig {
+        &self.clipboard
+    }
+
+    /// The `clipboard` section, mutably.
+    pub fn clipboard_mut(&mut self) -> &mut ClipboardConfig {
+        &mut self.clipboard
+    }
+
     /// Top level keys present in the file that this build does not understand.
     #[must_use]
     pub fn unknown_fields(&self) -> &BTreeMap<String, Value> {
@@ -1363,6 +1451,7 @@ impl Config {
             ["tray"] => &mut self.tray.unknown,
             ["global_shortcuts"] => &mut self.global_shortcuts.unknown,
             ["ai"] => &mut self.ai.unknown,
+            ["clipboard"] => &mut self.clipboard.unknown,
             ["providers", provider] => {
                 &mut self
                     .providers

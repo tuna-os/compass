@@ -633,12 +633,21 @@ impl SettingsPage {
     /// A provider's switch, in the view.
     pub fn set_provider_enabled(&mut self, provider: &str, enabled: bool) {
         self.config.set_provider_enabled(provider, enabled);
-        let infos = {
-            if let Some(entry) = self.providers.iter_mut().find(|p| p.id == provider) {
-                entry.enabled = enabled;
-            }
-            provider_infos(&self.providers)
-        };
+        if let Some(entry) = self.providers.iter_mut().find(|p| p.id == provider) {
+            entry.enabled = enabled;
+        }
+        self.rebuild_sidebar();
+    }
+
+    /// Replaces the provider list and rebuilds the sidebar, keeping the
+    /// current selection when its key is still present.
+    pub fn set_providers(&mut self, providers: Vec<ProviderEntry>) {
+        self.providers = providers;
+        self.rebuild_sidebar();
+    }
+
+    fn rebuild_sidebar(&mut self) {
+        let infos = provider_infos(&self.providers);
         let key = self.selected_key().to_owned();
         let query = self.query.clone();
         self.sidebar = SidebarModel::new(&infos);
@@ -705,6 +714,17 @@ pub fn providers_of(
     index: &compass_core::AppIndex,
     config: &compass_core::root_items::RootConfig,
 ) -> Vec<ProviderEntry> {
+    providers_of_with_search(index, config, &[])
+}
+
+/// Like [`providers_of`], also appending discovered `SearchProvider2` providers
+/// so each has an enable/disable toggle in Settings.
+#[must_use]
+pub fn providers_of_with_search(
+    index: &compass_core::AppIndex,
+    config: &compass_core::root_items::RootConfig,
+    search_providers: &[crate::backend::SearchProviderSummary],
+) -> Vec<ProviderEntry> {
     let mut providers: Vec<ProviderEntry> = Vec::new();
     for root in index.roots() {
         let provider_id = &root.meta.provider_id;
@@ -762,6 +782,32 @@ pub fn providers_of(
                 items: Vec::new(),
             });
         }
+    }
+    for sp in search_providers {
+        if providers.iter().any(|provider| provider.id == sp.id) {
+            continue;
+        }
+        let title = sp
+            .desktop_id
+            .as_deref()
+            .and_then(|desktop_id| {
+                compass_core::search_providers::app_for_desktop_id(index, desktop_id)
+            })
+            .map(|item| item.name().to_owned())
+            .unwrap_or_else(|| sp.id.clone());
+        let enabled = config
+            .providers
+            .get(&sp.id)
+            .and_then(|provider| provider.enabled)
+            .unwrap_or(sp.enabled);
+        providers.push(ProviderEntry {
+            id: sp.id.clone(),
+            title,
+            provenance: "Search Provider",
+            enabled,
+            is_group: false,
+            items: Vec::new(),
+        });
     }
     providers
 }

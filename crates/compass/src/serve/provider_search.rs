@@ -90,7 +90,7 @@ pub(super) async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -
     // queries.
     let providers = state.read().await.provider_search.clone();
     match request {
-        Request::SearchProviders => Response::SearchProviders {
+        Request::ProviderList => Response::ProviderList {
             providers: providers
                 .discover()
                 .await
@@ -411,8 +411,8 @@ mod tests {
         state.write().await.provider_search =
             Providers::with_client(client, vec![data.path().to_owned()]);
 
-        let Response::SearchProviders { providers } =
-            handle(&state, Request::SearchProviders).await
+        let Response::ProviderList { providers } =
+            handle(&state, Request::ProviderList).await
         else {
             panic!("expected the provider list");
         };

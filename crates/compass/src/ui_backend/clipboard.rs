@@ -7,6 +7,7 @@
 use compass_ipc::Request;
 use compass_ui::backend::{
     BackendFuture, ClipboardBackend, ClipboardContent, ClipboardRow, ClipboardRowKind,
+    HistoryNotice,
 };
 
 use super::DaemonBackend;
@@ -166,12 +167,46 @@ impl ClipboardBackend for DaemonBackend {
                 )
                 .await?
             {
-                compass_ipc::Response::ClipboardMonitoring { supported, enabled } => {
-                    Ok(compass_ui::backend::ClipboardMonitoring { supported, enabled })
-                }
+                answer @ compass_ipc::Response::ClipboardMonitoring { .. } => monitoring(answer),
                 other => Err(format!("Unexpected answer from the engine: {other:?}")),
             }
         })
+    }
+
+    fn clipboard_ask_again(&self) -> BackendFuture<'_, compass_ui::backend::ClipboardMonitoring> {
+        Box::pin(async move {
+            monitoring(
+                self.ask(Request::ClipboardAskAgain, "Asking for clipboard history")
+                    .await?,
+            )
+        })
+    }
+}
+
+fn monitoring(
+    answer: compass_ipc::Response,
+) -> Result<compass_ui::backend::ClipboardMonitoring, String> {
+    match answer {
+        compass_ipc::Response::ClipboardMonitoring {
+            supported,
+            enabled,
+            notice,
+        } => Ok(compass_ui::backend::ClipboardMonitoring {
+            supported,
+            enabled,
+            notice: notice.map(history_notice),
+        }),
+        other => Err(format!("Unexpected answer from the engine: {other:?}")),
+    }
+}
+
+/// The desktop's history notice in the window's terms, which name no desktop.
+const fn history_notice(notice: compass_ipc::ClipboardNotice) -> HistoryNotice {
+    match notice {
+        compass_ipc::ClipboardNotice::DesktopHistory => HistoryNotice::DesktopHistory,
+        compass_ipc::ClipboardNotice::NotAllowed => HistoryNotice::NotShared,
+        compass_ipc::ClipboardNotice::Disabled => HistoryNotice::TurnedOff,
+        compass_ipc::ClipboardNotice::Locked => HistoryNotice::Locked,
     }
 }
 

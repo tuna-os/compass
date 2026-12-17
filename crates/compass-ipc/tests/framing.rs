@@ -497,6 +497,7 @@ fn all_requests() -> Vec<Request> {
             hold: false,
         },
         Request::ClipboardStatus,
+        Request::ClipboardAskAgain,
         Request::BrowserTabs {
             browser_id: "org.mozilla.firefox".into(),
             tabs: vec![compass_ipc::BrowserTab {
@@ -518,7 +519,7 @@ fn all_requests() -> Vec<Request> {
             prompt: None,
             consent: compass_ipc::AgentConsent::Always,
         },
-        Request::SearchProviders,
+        Request::ProviderList,
         Request::ProviderSearch {
             query: "relevé 🚀".into(),
         },
@@ -526,6 +527,19 @@ fn all_requests() -> Vec<Request> {
             provider_id: "org.example.Notes".into(),
             result_id: "note:42".into(),
             query: "relevé".into(),
+        },
+        Request::ListSearchProviders,
+        Request::SearchProviders {
+            query: "quarterly report".into(),
+        },
+        Request::ActivateSearchProviderResult {
+            provider_id: "org.tunaos.letters".into(),
+            result_id: "doc-1".into(),
+            terms: vec!["quarterly".into(), "report".into()],
+        },
+        Request::LaunchSearchProvider {
+            provider_id: "org.tunaos.letters".into(),
+            terms: vec!["quarterly".into()],
         },
     ]
 }
@@ -1087,6 +1101,12 @@ fn all_responses() -> Vec<Response> {
         Response::ClipboardMonitoring {
             supported: true,
             enabled: false,
+            notice: None,
+        },
+        Response::ClipboardMonitoring {
+            supported: true,
+            enabled: true,
+            notice: Some(compass_ipc::ClipboardNotice::NotAllowed),
         },
         Response::Fonts {
             fonts: vec![compass_ipc::FontEntry {
@@ -1164,7 +1184,7 @@ fn all_responses() -> Vec<Response> {
             program: "claude".into(),
             name: "Claude Code".into(),
         },
-        Response::SearchProviders {
+        Response::ProviderList {
             providers: vec![compass_ipc::ProviderEntry {
                 id: "org.example.Notes".into(),
                 desktop_id: Some("org.example.Notes.desktop".into()),
@@ -1194,6 +1214,27 @@ fn all_responses() -> Vec<Response> {
         },
         Response::ProviderResults {
             sections: Vec::new(),
+        },
+        Response::SearchProviders {
+            providers: vec![compass_ipc::SearchProviderSummary {
+                id: "org.tunaos.letters".into(),
+                desktop_id: Some("org.tunaos.letters.desktop".into()),
+                enabled: true,
+            }],
+        },
+        Response::SearchProviderResults {
+            groups: vec![compass_ipc::SearchProviderGroup {
+                provider_id: "org.tunaos.letters".into(),
+                desktop_id: Some("org.tunaos.letters.desktop".into()),
+                results: vec![compass_ipc::SearchProviderHit {
+                    id: "doc-1".into(),
+                    name: "Quarterly Report".into(),
+                    description: Some("~/Documents/report.odt".into()),
+                    icon: Some(compass_ipc::SearchProviderIcon::Themed(
+                        "x-office-document".into(),
+                    )),
+                }],
+            }],
         },
     ]
 }
@@ -1329,13 +1370,18 @@ fn request_variants_are_exhaustive() {
             | Request::LauncherShortcut { .. }
             | Request::LoginStart { .. }
             | Request::ClipboardStatus
+            | Request::ClipboardAskAgain
             | Request::BrowserTabs { .. }
             | Request::BrowserFocusWait { .. }
             | Request::DefaultAgent
             | Request::RunAgent { .. }
-            | Request::SearchProviders
+            | Request::ProviderList
             | Request::ProviderSearch { .. }
             | Request::ProviderActivate { .. }
+            | Request::ListSearchProviders
+            | Request::SearchProviders { .. }
+            | Request::ActivateSearchProviderResult { .. }
+            | Request::LaunchSearchProvider { .. }
             | Request::WindowOutcome(_) => {}
         }
     }
@@ -1411,7 +1457,9 @@ fn response_variants_are_exhaustive() {
             | Response::DefaultAgent { .. }
             | Response::AgentConsentNeeded { .. }
             | Response::SearchProviders { .. }
+            | Response::ProviderList { .. }
             | Response::ProviderResults { .. }
+            | Response::SearchProviderResults { .. }
             | Response::Window(_) => {}
         }
     }

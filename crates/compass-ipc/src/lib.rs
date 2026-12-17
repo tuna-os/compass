@@ -59,16 +59,17 @@ pub use error::{Error, Result};
 pub use path::{SocketPath, ensure_private_dir};
 pub use protocol::{
     AgentConsent, AgentInfo, BrowserTab, CalculatorEdit, CalculatorGroup, CalculatorRecord,
-    ClipboardBackend, ClipboardDetail, ClipboardEntry, ClipboardKind, ClipboardStatus,
-    ClipboardStorage, CommandInfo, DefaultAppEntry, DefaultAppKind, DmenuSpec, DoctorCheck,
-    DoctorStatus, EXTENSION_VIEW_HOLD, ErrorKind, ExchangeRateTable, ExtensionAlert,
+    ClipboardBackend, ClipboardDetail, ClipboardEntry, ClipboardKind, ClipboardNotice,
+    ClipboardStatus, ClipboardStorage, CommandInfo, DefaultAppEntry, DefaultAppKind, DmenuSpec,
+    DoctorCheck, DoctorStatus, EXTENSION_VIEW_HOLD, ErrorKind, ExchangeRateTable, ExtensionAlert,
     ExtensionToast, ExtensionToastStyle, FileActionInfo, FileHit, FontEntry, InputServerStatus,
     LONG_POLL_MARGIN, LauncherShortcutState, LocalStorageEntry, LoginStartState, LoginStartUnit,
     MediaPlayerAction, MediaPlayerEntry, OAuthTokenSetEntry, OpenerEntry, PROTOCOL_VERSION,
     PreferenceField, PreferenceFieldKind, ProtocolError, ProviderEntry, ProviderIcon,
     ProviderResult, ProviderSection, QueryHit, Request, RequestEnvelope, Response,
     ResponseEnvelope, RhaiScriptEntry, RootItemEdit, ScriptArgumentEntry, ScriptEntry,
-    ScriptGrantEntry, ShortcutEntry, SnippetEntry, StoreDetail, StoreEntry, StoreKind,
+    ScriptGrantEntry, SearchProviderGroup, SearchProviderHit, SearchProviderIcon,
+    SearchProviderSummary, ShortcutEntry, SnippetEntry, StoreDetail, StoreEntry, StoreKind,
     TrayItemInfo, TrayMenuEntry, UpdateOffer, WindowCommand, WindowInfo, WindowManagerCapabilities,
     WindowOutcome, WindowToggle, WorkspaceApp, WorkspaceEntry, long_poll_deadline,
 };

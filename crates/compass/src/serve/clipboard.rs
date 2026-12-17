@@ -12,6 +12,7 @@ use compass_ipc::{ErrorKind, ProtocolError, Request, Response};
 use tokio::sync::RwLock;
 
 use super::EngineState;
+use crate::clipboard_service::tuna;
 
 /// Clipboard history and its service's controls.
 pub(super) struct Clipboard {
@@ -47,6 +48,10 @@ pub(super) async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -
         }
 
         Request::ClipboardDetail { id } => {
+            let control = state.read().await.clipboard_control();
+            if let Some((client, id)) = tuna::entry_of(&control, &id) {
+                return tuna::detail(&control, client, id).await;
+            }
             let Some(store) = state.read().await.clipboard.store.clone() else {
                 return clipboard_unavailable();
             };
@@ -67,6 +72,9 @@ pub(super) async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -
         }
 
         Request::ClipboardSetKeywords { id, keywords } => {
+            if id.starts_with(tuna::ID_PREFIX) {
+                return tuna::not_kept();
+            }
             let Some(store) = state.read().await.clipboard.store.clone() else {
                 return clipboard_unavailable();
             };
@@ -91,6 +99,9 @@ pub(super) async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -
                 let state = state.read().await;
                 (state.clipboard.store.clone(), state.clipboard_control())
             };
+            if let Some(client) = tuna::serving(&control) {
+                return tuna::remove_all(&control, &client).await;
+            }
             let Some(store) = store else {
                 return clipboard_unavailable();
             };
@@ -132,13 +143,20 @@ pub(super) async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -
                     Err(err) => tracing::warn!(error = %err, "the monitoring save task failed"),
                 }
             }
-            Response::ClipboardMonitoring {
-                supported: control.supported(),
-                enabled: control.monitoring(),
-            }
+            monitoring_answer(&control)
+        }
+
+        Request::ClipboardAskAgain => {
+            let control = state.read().await.clipboard_control();
+            tuna::ask_again(&control).await;
+            monitoring_answer(&control)
         }
 
         Request::ClipboardContent { id } => {
+            let control = state.read().await.clipboard_control();
+            if let Some((client, id)) = tuna::entry_of(&control, &id) {
+                return tuna::content(&control, client, id).await;
+            }
             let Some(store) = state.read().await.clipboard.store.clone() else {
                 return Response::Error(ProtocolError::new(
                     ErrorKind::Unsupported,
@@ -165,6 +183,21 @@ pub(super) async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -
         Request::CopyText { text } => copy_text(state, text).await,
         Request::ClipboardStatus => {
             Response::ClipboardStatus(state.read().await.clipboard_control().status())
+        }
+
+        Request::ClipboardSetPinned { ref id, .. } if id.starts_with(tuna::ID_PREFIX) => {
+            tuna::not_kept()
+        }
+
+        Request::ClipboardRemove { ref id } if id.starts_with(tuna::ID_PREFIX) => {
+            let control = state.read().await.clipboard_control();
+            match tuna::entry_of(&control, id) {
+                Some((client, id)) => tuna::remove(&control, client, id).await,
+                None => Response::Error(ProtocolError::new(
+                    ErrorKind::BadRequest,
+                    "no clipboard history entry has that id",
+                )),
+            }
         }
 
         Request::ClipboardSetPinned { .. } | Request::ClipboardRemove { .. } => {
@@ -198,6 +231,16 @@ pub(super) async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -
 
         Request::ClipboardPaste { id } => {
             const WHAT: &str = "Pasting";
+            let control = state.read().await.clipboard_control();
+            if let Some((client, id)) = tuna::entry_of(&control, &id) {
+                let terminals = {
+                    let state = state.read().await;
+                    compass_core::app_service::AppService::new(state.app_index())
+                        .terminal_window_classes()
+                };
+                let terminals: Vec<&str> = terminals.iter().map(String::as_str).collect();
+                return tuna::paste(&control, client, id, &terminals).await;
+            }
             if let Some(refused) = crate::paste::no_clipboard(state, WHAT).await {
                 return refused;
             }
@@ -301,6 +344,16 @@ fn text_offers(text: &str) -> Vec<compass_wayland::data_control::Offer> {
         .collect()
 }
 
+/// The answer to `ClipboardMonitoring` and `ClipboardAskAgain`.
+fn monitoring_answer(control: &crate::clipboard_service::Control) -> Response {
+    let (supported, enabled, notice) = control.monitoring_answer();
+    Response::ClipboardMonitoring {
+        supported,
+        enabled,
+        notice,
+    }
+}
+
 /// Why clipboard history answers nothing: almost always a keyring that is
 /// missing or locked, which `compass doctor` explains.
 const CLIPBOARD_UNAVAILABLE: &str = "clipboard history is unavailable: Compass needs an unlocked \
@@ -326,7 +379,14 @@ async fn clipboard_history(
             "a clipboard history request must ask for at least one entry",
         ));
     }
-    let Some(store) = state.read().await.clipboard.store.clone() else {
+    let (store, control) = {
+        let state = state.read().await;
+        (state.clipboard.store.clone(), state.clipboard_control())
+    };
+    if let Some(client) = tuna::serving(&control) {
+        return tuna::list(&control, &client, &query, limit, kind).await;
+    }
+    let Some(store) = store else {
         return clipboard_unavailable();
     };
     // SQLite is blocking I/O; keep it off the executor.

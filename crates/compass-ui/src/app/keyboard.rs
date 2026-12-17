@@ -878,6 +878,7 @@ mod quick_launch_tests {
                 | RootRow::Script(_)
                 | RootRow::RhaiScript(_)
                 | RootRow::Fallback(_)
+                | RootRow::SearchProvider(_, _)
                 | RootRow::Calculator
                 | RootRow::Update => None,
             })

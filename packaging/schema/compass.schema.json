@@ -123,6 +123,45 @@
       },
       "type": "object"
     },
+    "ClipboardConfig": {
+      "additionalProperties": false,
+      "description": "The `clipboard` section: which history Clipboard History shows.",
+      "properties": {
+        "backend": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClipboardHistorySource"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "automatic",
+          "description": "Where clipboard history comes from: `automatic`, `desktop` or `compass`."
+        }
+      },
+      "type": "object"
+    },
+    "ClipboardHistorySource": {
+      "description": "Which clipboard history Clipboard History shows.\n\n`compass-core` keeps the setting only; finding the desktop's history and\ndeciding is the engine's (Tuna Desktop's `org.tuna.Shell.ClipboardHistory1`\nis the one such desktop today).",
+      "oneOf": [
+        {
+          "const": "automatic",
+          "description": "The desktop's history where it offers one, is on and has let Compass\nread it; Compass's own otherwise.",
+          "type": "string"
+        },
+        {
+          "const": "desktop",
+          "description": "Prefer the desktop's history whenever it can be read.",
+          "type": "string"
+        },
+        {
+          "const": "compass",
+          "description": "Always Compass's own history, and never ask the desktop.",
+          "type": "string"
+        }
+      ]
+    },
     "ClockConfig": {
       "additionalProperties": false,
       "description": "The `launcher.clock` section: the clock in the search's status bar.",
@@ -473,6 +512,10 @@
     "ai": {
       "$ref": "#/$defs/AiConfig",
       "description": "The local model server AI features use; off by default."
+    },
+    "clipboard": {
+      "$ref": "#/$defs/ClipboardConfig",
+      "description": "Which clipboard history Clipboard History shows."
     },
     "extensions": {
       "$ref": "#/$defs/ExtensionsConfig",

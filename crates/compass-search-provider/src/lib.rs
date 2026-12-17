@@ -1,8 +1,8 @@
 //! Search results from other applications, over GNOME Shell's
 //! `org.gnome.Shell.SearchProvider2`.
 //!
-//! An application that wants to answer launcher searches installs a
-//! `<desktop-id>.search-provider.ini` under
+//! An application that wants to answer launcher searches installs a key file,
+//! usually `<desktop-id>.search-provider.ini`, under
 //! `$XDG_DATA_DIRS/gnome-shell/search-providers/` that names the bus, the
 //! object and the interface version. Nothing about any application is known
 //! here: [`discover`] reads whatever is installed, and [`SearchProviders`]
@@ -12,8 +12,9 @@
 //!
 //! Providers are third-party programs, and calling a bus name nobody owns
 //! starts the application through bus activation. Every call is bounded by
-//! [`SearchProviders::timeout`], providers are queried concurrently, and one
-//! that fails or times out is logged and left out of the answer.
+//! [`SearchProviders::timeout`], and so is each provider's whole search, the
+//! ids and their descriptions together. Providers are queried concurrently,
+//! and one that fails or times out is logged and left out of the answer.
 //!
 //! # The `.ini` reader is hand-written
 //!
@@ -32,8 +33,22 @@ use zbus::zvariant::{OwnedValue, Value};
 
 /// The directory under each data directory that holds the `.ini` files.
 pub const PROVIDERS_SUBDIR: &str = "gnome-shell/search-providers";
-/// The file suffix of a provider description.
+/// The usual file suffix of a provider description. GNOME Shell reads every
+/// file in the directory, and some applications (Calculator, Software) name
+/// theirs `<id>-search-provider.ini`, so [`provider_id`] accepts any `.ini`.
 pub const INI_SUFFIX: &str = ".search-provider.ini";
+
+/// The id of the description in `file_name`: the name without
+/// [`INI_SUFFIX`], `-search-provider.ini` or `.ini`. `None` for a file that is
+/// not a key file.
+#[must_use]
+pub fn provider_id(file_name: &str) -> Option<&str> {
+    file_name
+        .strip_suffix(INI_SUFFIX)
+        .or_else(|| file_name.strip_suffix("-search-provider.ini"))
+        .or_else(|| file_name.strip_suffix(".ini"))
+        .filter(|id| !id.is_empty())
+}
 /// The only interface version this crate speaks.
 pub const SUPPORTED_VERSION: u32 = 2;
 /// How long one call on one provider may take, bus activation included.
@@ -61,8 +76,8 @@ pub enum Error {
 /// One installed provider, as its `.ini` describes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderInfo {
-    /// The file name without [`INI_SUFFIX`]. It is the key a per-provider
-    /// setting is stored under.
+    /// The file name without its suffix ([`provider_id`]). It is the key a
+    /// per-provider setting is stored under.
     pub id: String,
     /// The application's desktop file, when the description names one.
     pub desktop_id: Option<String>,
@@ -72,6 +87,8 @@ pub struct ProviderInfo {
     pub object_path: String,
     /// The interface version.
     pub version: u32,
+    /// Whether the provider asks to start disabled (`DefaultDisabled=true`).
+    pub default_disabled: bool,
 }
 
 /// Reads one description. `id` is the file's name without its suffix.
@@ -112,12 +129,16 @@ pub fn parse_provider(id: &str, text: &str) -> Result<ProviderInfo, Error> {
             .map_err(|_| Error::Description(format!("{id}: Version {raw:?} is not a number")))?,
         None => 1,
     };
+    let default_disabled = values
+        .get("DefaultDisabled")
+        .is_some_and(|value| value.eq_ignore_ascii_case("true"));
     Ok(ProviderInfo {
         id: id.to_owned(),
         desktop_id: values.get("DesktopId").map(|value| (*value).to_owned()),
         bus_name,
         object_path,
         version,
+        default_disabled,
     })
 }
 
@@ -138,7 +159,7 @@ pub fn discover(data_dirs: &[PathBuf]) -> Vec<ProviderInfo> {
         };
         for entry in entries.flatten() {
             let file_name = entry.file_name().to_string_lossy().into_owned();
-            let Some(id) = file_name.strip_suffix(INI_SUFFIX) else {
+            let Some(id) = provider_id(&file_name) else {
                 continue;
             };
             if !hidden.insert(id.to_owned()) {
@@ -358,9 +379,27 @@ impl SearchProviders {
         terms: &[String],
         previous: Option<&[String]>,
     ) -> Result<ProviderResults, Error> {
+        self.search_one_with_ids(provider, terms, previous)
+            .await
+            .map(|(results, _)| results)
+    }
+
+    /// Like [`Self::search_one`], also returning the full untruncated id list
+    /// from the provider so callers can pass it back on refinement
+    /// (`GetSubsearchResultSet`).
+    ///
+    /// # Errors
+    ///
+    /// As [`search_one`](Self::search_one).
+    pub async fn search_one_with_ids(
+        &self,
+        provider: &ProviderInfo,
+        terms: &[String],
+        previous: Option<&[String]>,
+    ) -> Result<(ProviderResults, Vec<String>), Error> {
         let proxy = self.proxy(provider).await?;
         let terms: Vec<&str> = terms.iter().map(String::as_str).collect();
-        let ids = match previous {
+        let all_ids = match previous {
             Some(previous) => {
                 let previous: Vec<&str> = previous.iter().map(String::as_str).collect();
                 self.bounded(provider, proxy.get_subsearch_result_set(&previous, &terms))
@@ -371,7 +410,7 @@ impl SearchProviders {
                     .await?
             }
         };
-        let ids: Vec<&str> = ids
+        let ids: Vec<&str> = all_ids
             .iter()
             .take(self.max_results)
             .map(String::as_str)
@@ -385,10 +424,13 @@ impl SearchProviders {
                 .filter_map(meta_from_dict)
                 .collect()
         };
-        Ok(ProviderResults {
-            provider: provider.clone(),
-            results,
-        })
+        Ok((
+            ProviderResults {
+                provider: provider.clone(),
+                results,
+            },
+            all_ids,
+        ))
     }
 
     /// Searches every provider at once and returns the ones that answered
@@ -399,19 +441,48 @@ impl SearchProviders {
         providers: &[ProviderInfo],
         terms: &[String],
     ) -> Vec<ProviderResults> {
-        join_all(providers.iter().map(|provider| async move {
-            match self.search_one(provider, terms, None).await {
-                Ok(answer) => Some(answer),
-                Err(err) => {
-                    tracing::warn!(provider = %provider.id, %err, "search provider failed");
-                    None
+        self.search_with_previous(providers, terms, &HashMap::new())
+            .await
+            .into_iter()
+            .map(|(answer, _)| answer)
+            .collect()
+    }
+
+    /// Searches every provider at once, passing any cached `previous` id list
+    /// per provider id (`GetSubsearchResultSet`), and returning each
+    /// provider's answer alongside its untruncated id list for the next
+    /// refinement. Each provider has [`Self::timeout`] for its whole search,
+    /// so the answer never waits longer than that for a slow one.
+    pub async fn search_with_previous(
+        &self,
+        providers: &[ProviderInfo],
+        terms: &[String],
+        previous: &HashMap<String, Vec<String>>,
+    ) -> Vec<(ProviderResults, Vec<String>)> {
+        join_all(providers.iter().map(|provider| {
+            let prev = previous.get(&provider.id).map(Vec::as_slice);
+            async move {
+                let search = self.search_one_with_ids(provider, terms, prev);
+                let answer = tokio::time::timeout(self.timeout, search)
+                    .await
+                    .unwrap_or_else(|_| {
+                        Err(Error::Timeout {
+                            bus_name: provider.bus_name.clone(),
+                        })
+                    });
+                match answer {
+                    Ok(answer) => Some(answer),
+                    Err(err) => {
+                        tracing::warn!(provider = %provider.id, %err, "search provider failed");
+                        None
+                    }
                 }
             }
         }))
         .await
         .into_iter()
         .flatten()
-        .filter(|answer| !answer.results.is_empty())
+        .filter(|(answer, _)| !answer.results.is_empty())
         .collect()
     }
 
@@ -478,6 +549,17 @@ mod tests {
             info.desktop_id.as_deref(),
             Some("org.tunaos.Letters.desktop")
         );
+        assert!(!info.default_disabled);
+    }
+
+    #[test]
+    fn parses_default_disabled() {
+        let disabled =
+            "[Shell Search Provider]\nBusName=a.b\nObjectPath=/a\nDefaultDisabled=true\n";
+        assert!(parse_provider("x", disabled).unwrap().default_disabled);
+        let enabled =
+            "[Shell Search Provider]\nBusName=a.b\nObjectPath=/a\nDefaultDisabled=false\n";
+        assert!(!parse_provider("x", enabled).unwrap().default_disabled);
     }
 
     #[test]
@@ -549,6 +631,7 @@ mod tests {
             ),
             (&second, "broken.search-provider.ini", "nonsense"),
             (&second, "readme.txt", "x"),
+            (&second, "org.gnome.Calculator-search-provider.ini", INI),
         ] {
             let path = dir.path().join(PROVIDERS_SUBDIR);
             std::fs::create_dir_all(&path).unwrap();
@@ -556,8 +639,26 @@ mod tests {
         }
         let found = discover(&[first.path().into(), second.path().into()]);
         let ids: Vec<_> = found.iter().map(|p| p.id.as_str()).collect();
-        assert_eq!(ids, ["a", "b"]);
+        assert_eq!(ids, ["a", "b", "org.gnome.Calculator"]);
         assert_eq!(found[0].bus_name, "org.tunaos.Letters.SearchProvider");
+    }
+
+    #[test]
+    fn provider_ids_drop_every_suffix_gnome_ships() {
+        assert_eq!(
+            provider_id("org.gnome.Nautilus.search-provider.ini"),
+            Some("org.gnome.Nautilus")
+        );
+        assert_eq!(
+            provider_id("org.gnome.Calculator-search-provider.ini"),
+            Some("org.gnome.Calculator")
+        );
+        assert_eq!(
+            provider_id("io.github.Example.ini"),
+            Some("io.github.Example")
+        );
+        assert_eq!(provider_id("readme.txt"), None);
+        assert_eq!(provider_id(".ini"), None);
     }
 
     #[test]
