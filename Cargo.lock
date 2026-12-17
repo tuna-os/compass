@@ -1436,6 +1436,7 @@ dependencies = [
  "unicode-segmentation",
  "ureq",
  "url",
+ "wgpu",
  "winit",
 ]
 

@@ -184,6 +184,25 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
                  nothing to open a window on. Run `compass doctor` for the full picture"
             );
         }
+        // On an adapter that cannot run Iced's shaders the launcher panics in
+        // wgpu, where Iced's own fallback never runs, so every start would end
+        // the same way. Steered round it here, before anything is held, by
+        // running this same command again with the backend that can
+        // (`compass_ui::renderer_choice`); the variable is then set, so the
+        // second run keeps it. `start` opens no window: its launcher child
+        // checks for itself.
+        let opens_window = !matches!(cli.command, Command::Start { .. });
+        if let Some((name, value)) = opens_window
+            .then(compass_ui::renderer_choice::fallback_env)
+            .flatten()
+        {
+            use std::os::unix::process::CommandExt as _;
+            let error = std::process::Command::new(std::env::current_exe()?)
+                .args(std::env::args_os().skip(1))
+                .env(name, value)
+                .exec();
+            return Err(error).context("starting the launcher again with another renderer");
+        }
         // A child of `start` runs under its parent's lease and engine.
         let child = matches!(cli.command, Command::LauncherChild { .. });
         if child {

@@ -31,6 +31,10 @@ iced_winit = { version = "0.14", features = ["wayland"] }
 # whose `advanced` re-export would rebuild it with another feature set).
 iced_core = "0.14"
 winit = { version = "0.30", features = ["wayland"] }
+# Asking the adapter Iced would pick whether it can run Iced's shaders
+# (`crate::renderer_choice`). Already in the tree through Iced; no features of
+# its own, so Iced's set is the one that is built.
+wgpu = { version = "27", default-features = false }
 compass-core.workspace = true
 compass-search.workspace = true
 compass-extension-api = { path = "../compass-extension-api" }

@@ -234,6 +234,12 @@ const SITES: &[Site] = &[
         why: "the engine starts its own binary by absolute path",
     },
     Site {
+        path: "crates/compass/src/lib.rs",
+        call: "Command::new(std::env::current_exe()?)",
+        builder: None,
+        why: "the launcher runs its own binary again, by absolute path, with its own arguments",
+    },
+    Site {
         path: "crates/compass/src/serve/app_runtime.rs",
         call: "Command::new(\"sleep\")",
         builder: None,

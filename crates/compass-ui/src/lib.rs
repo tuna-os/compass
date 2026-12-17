@@ -52,6 +52,7 @@ pub mod preferences_page;
 pub mod preset;
 pub mod programs_page;
 pub mod remote_image;
+pub mod renderer_choice;
 pub mod resident;
 pub mod root_list;
 pub mod script_page;
