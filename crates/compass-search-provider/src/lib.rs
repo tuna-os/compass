@@ -15,6 +15,7 @@
 //! [`SearchProviders::timeout`], and so is each provider's whole search, the
 //! ids and their descriptions together. Providers are queried concurrently,
 //! and one that fails or times out is logged and left out of the answer.
+//! [`SearchProviders::search_each`] reports each answer as it arrives.
 //!
 //! # The `.ini` reader is hand-written
 //!
@@ -28,7 +29,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use futures_util::future::join_all;
+use futures_util::StreamExt;
+use futures_util::stream::FuturesUnordered;
 use zbus::zvariant::{OwnedValue, Value};
 
 /// The directory under each data directory that holds the `.ini` files.
@@ -459,38 +461,65 @@ impl SearchProviders {
         terms: &[String],
         previous: &HashMap<String, Vec<String>>,
     ) -> Vec<(ProviderResults, Vec<String>)> {
-        join_all(providers.iter().map(|provider| {
-            let prev = previous.get(&provider.id).map(Vec::as_slice);
-            async move {
-                let search = self.search_one_with_ids(provider, terms, prev);
-                let answer = tokio::time::timeout(self.timeout, search)
-                    .await
-                    .unwrap_or_else(|_| {
-                        Err(Error::Timeout {
-                            bus_name: provider.bus_name.clone(),
-                        })
-                    });
-                match answer {
-                    Ok(answer) => Some(answer),
-                    Err(err) => {
-                        tracing::warn!(provider = %provider.id, %err, "search provider failed");
-                        None
+        let mut answers = Vec::new();
+        self.search_each(providers, terms, previous, |answer| answers.push(answer))
+            .await;
+        answers
+    }
+
+    /// Like [`Self::search_with_previous`], but hands each provider's answer
+    /// to `on_answer` the moment it arrives, so a caller can show the fast
+    /// providers' results without waiting for the slow ones. Answers come in
+    /// completion order, and providers that found nothing, failed or timed
+    /// out are not reported. Returns once every provider has finished or hit
+    /// [`Self::timeout`].
+    pub async fn search_each(
+        &self,
+        providers: &[ProviderInfo],
+        terms: &[String],
+        previous: &HashMap<String, Vec<String>>,
+        mut on_answer: impl FnMut((ProviderResults, Vec<String>)),
+    ) {
+        let mut pending: FuturesUnordered<_> = providers
+            .iter()
+            .map(|provider| {
+                let prev = previous.get(&provider.id).map(Vec::as_slice);
+                async move {
+                    let search = self.search_one_with_ids(provider, terms, prev);
+                    let answer = tokio::time::timeout(self.timeout, search)
+                        .await
+                        .unwrap_or_else(|_| {
+                            Err(Error::Timeout {
+                                bus_name: provider.bus_name.clone(),
+                            })
+                        });
+                    match answer {
+                        Ok(answer) => Some(answer),
+                        Err(err) => {
+                            tracing::warn!(provider = %provider.id, %err, "search provider failed");
+                            None
+                        }
                     }
                 }
+            })
+            .collect();
+        while let Some(answer) = pending.next().await {
+            if let Some(answer) = answer.filter(|(answer, _)| !answer.results.is_empty()) {
+                on_answer(answer);
             }
-        }))
-        .await
-        .into_iter()
-        .flatten()
-        .filter(|(answer, _)| !answer.results.is_empty())
-        .collect()
+        }
     }
 
     /// Asks the provider to open a result (`ActivateResult`).
     ///
+    /// An application that is still starting may take longer than
+    /// [`Self::timeout`] to answer while it opens the result anyway, and GNOME
+    /// Shell does not treat that as a failure, so a timeout here is logged and
+    /// returns `Ok`.
+    ///
     /// # Errors
     ///
-    /// As [`search_one`](Self::search_one).
+    /// [`Error::Bus`] when the provider cannot be reached or refuses.
     pub async fn activate(
         &self,
         provider: &ProviderInfo,
@@ -500,11 +529,19 @@ impl SearchProviders {
     ) -> Result<(), Error> {
         let proxy = self.proxy(provider).await?;
         let terms: Vec<&str> = terms.iter().map(String::as_str).collect();
-        self.bounded(
-            provider,
-            proxy.activate_result(result_id, &terms, timestamp),
-        )
-        .await
+        match self
+            .bounded(
+                provider,
+                proxy.activate_result(result_id, &terms, timestamp),
+            )
+            .await
+        {
+            Err(Error::Timeout { bus_name }) => {
+                tracing::debug!(%bus_name, "ActivateResult did not answer in time; assuming it opened");
+                Ok(())
+            }
+            other => other,
+        }
     }
 
     /// Asks the provider to show its own search for `terms`
