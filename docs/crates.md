@@ -28,6 +28,7 @@ has the full rules.
 | `compass-core` | Application state and the decisions about it: the app index and ranking, frecency, `compass.json`, commands, the calculator, snippets, themes, the extension stores, Rhai and script commands' manifests, and more. No UI dependency. |
 | `compass-search` | Fuzzy matching: the matcher and the weighted-field searchable trait every list uses. |
 | `compass-xdg` | Desktop entries, MIME associations, XDG directories and terminals. |
+| `compass-ai` | Local AI, off by default: the client for an OpenAI-compatible model server the person runs on this computer (llama.cpp, Ollama, Lemonade, LM Studio), the locality guard that refuses an endpoint off this computer unless `ai.allow_remote` is on, the default coding agent, and AI Search's passage index. Extensions' `AI.ask` and `AI.getModels` go through it. Compass ships and downloads no model. |
 
 ## Storage
 
