@@ -221,6 +221,7 @@ mod tests {
             bus_name: format!("org.example.{id}"),
             object_path: "/org/example/SearchProvider".to_owned(),
             version: 2,
+            default_disabled: false,
         }
     }
 
@@ -411,8 +412,7 @@ mod tests {
         state.write().await.provider_search =
             Providers::with_client(client, vec![data.path().to_owned()]);
 
-        let Response::ProviderList { providers } =
-            handle(&state, Request::ProviderList).await
+        let Response::ProviderList { providers } = handle(&state, Request::ProviderList).await
         else {
             panic!("expected the provider list");
         };
