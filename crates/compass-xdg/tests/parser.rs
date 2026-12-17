@@ -53,6 +53,20 @@ fn blanks_around_the_separator_are_not_part_of_the_value() {
 }
 
 #[test]
+fn blanks_around_the_separator_of_a_localized_key_are_ignored_too() {
+    // Desktop Entry spec, "Basic format of the file": "Space before and after the equals sign
+    // should be ignored; the = sign is the actual delimiter." That holds for `Key[locale]` too.
+    let reader = Reader::parse(
+        "[Desktop Entry]\nName=Files\nName[de] = Dateien\nComment[de]\t=\tDateien verwalten\n",
+        Locale::parse("de_DE.UTF-8"),
+    );
+    let group = reader.group("Desktop Entry").unwrap();
+
+    assert_eq!(group.raw("Name"), Some("Dateien"));
+    assert_eq!(group.raw("Comment"), Some("Dateien verwalten"));
+}
+
+#[test]
 fn crlf_line_endings_are_tolerated() {
     let entry = parse("[Desktop Entry]\r\nName=Windows\r\nExec=cmd\r\n");
 

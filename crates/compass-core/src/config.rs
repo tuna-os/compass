@@ -1598,7 +1598,16 @@ impl Config {
             message: parse_message(&source),
             source,
         };
-        let mut document: Value = serde_json::from_str(data).map_err(parse_error)?;
+        // Comments and trailing commas are allowed, as in the system file. Strict JSON is tried
+        // first so a broken file is still reported with serde's line and column.
+        let mut document: Value = match serde_json::from_str(data) {
+            Ok(document) => document,
+            Err(strict) => jsonc_parser::parse_to_serde_value(data, &Default::default())
+                .ok()
+                .flatten()
+                .ok_or(strict)
+                .map_err(parse_error)?,
+        };
         if !document.is_object() {
             // Not an object at all: the strict parse names what it is.
             return serde_json::from_value::<Config>(document)

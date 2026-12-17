@@ -38,6 +38,48 @@ pub struct ClipboardFacts {
     pub engine: Option<ClipboardStatus>,
 }
 
+/// `keyring` inside a Flatpak: the Secret portal, whose backend keeps the
+/// sandbox's secret in the host's keyring.
+async fn secret_portal<B: BusProbe>(bus: &B) -> DoctorCheck {
+    use super::portal::{PORTAL_BUS_NAME, PORTAL_OBJECT_PATH};
+    const NAME: &str = "keyring";
+    let lost = "clipboard history, extension preferences and extension storage are off";
+    match bus
+        .property(
+            PORTAL_BUS_NAME,
+            PORTAL_OBJECT_PATH,
+            SECRET_PORTAL_INTERFACE,
+            "version",
+        )
+        .await
+    {
+        Ok(Some(version)) => check(
+            NAME,
+            DoctorStatus::Ok,
+            format!(
+                "inside the Flatpak, Compass keeps the key that encrypts clipboard history and \
+                 extension data through the Secret portal ({SECRET_PORTAL_INTERFACE} \
+                 v{version}), which stores it in your keyring"
+            ),
+        ),
+        Ok(None) => check(
+            NAME,
+            DoctorStatus::Warn,
+            format!(
+                "inside the Flatpak, Compass keeps its key through the Secret portal, and \
+                 {PORTAL_BUS_NAME} does not offer {SECRET_PORTAL_INTERFACE}, so {lost}. \
+                 Install a keyring with a portal backend on the host, such as GNOME Keyring \
+                 or oo7"
+            ),
+        ),
+        Err(err) => check(
+            NAME,
+            DoctorStatus::Warn,
+            format!("could not ask {PORTAL_BUS_NAME} for the Secret portal ({err}), so {lost}"),
+        ),
+    }
+}
+
 /// `clipboard.history`: whether copies made in other applications reach the
 /// history, and through what.
 #[must_use]
@@ -175,9 +217,18 @@ fn running_history(status: &ClipboardStatus) -> (DoctorStatus, String) {
     }
 }
 
-/// `keyring`: whether a keyring answers, and is unlocked.
-pub async fn keyring<B: BusProbe>(env: &Env, bus: &B) -> DoctorCheck {
+/// The Secret portal's interface: inside a Flatpak the engine keeps its key
+/// through it (`oo7` switches to it on its own), not through the Secret
+/// Service, which the sandbox cannot see.
+pub const SECRET_PORTAL_INTERFACE: &str = "org.freedesktop.portal.Secret";
+
+/// `keyring`: whether a keyring answers, and is unlocked. Inside a Flatpak,
+/// whether the Secret portal is there, which is what the engine uses.
+pub async fn keyring<B: BusProbe>(env: &Env, flatpak: bool, bus: &B) -> DoctorCheck {
     const NAME: &str = "keyring";
+    if flatpak {
+        return secret_portal(bus).await;
+    }
     let advice = match super::desktop::wlroots_compositor(env) {
         Some(compositor) => format!(
             "Install GNOME Keyring (or KeePassXC with its Secret Service integration on) and \
@@ -444,7 +495,10 @@ mod tests {
             "Locked",
             "false",
         );
-        assert_eq!(keyring(&sway(), &unlocked).await.status, DoctorStatus::Ok);
+        assert_eq!(
+            keyring(&sway(), false, &unlocked).await.status,
+            DoctorStatus::Ok
+        );
         let locked = FakeBus::new().with_property(
             SECRET_SERVICE_BUS_NAME,
             DEFAULT_COLLECTION_PATH,
@@ -452,19 +506,44 @@ mod tests {
             "Locked",
             "true",
         );
-        let c = keyring(&sway(), &locked).await;
+        let c = keyring(&sway(), false, &locked).await;
         assert_eq!(c.status, DoctorStatus::Warn);
         assert!(detail(&c).contains("is locked"));
     }
 
     #[tokio::test]
     async fn no_keyring_on_sway_says_what_to_install_and_where_to_start_it() {
-        let c = keyring(&sway(), &FakeBus::new()).await;
+        let c = keyring(&sway(), false, &FakeBus::new()).await;
         assert_eq!(c.status, DoctorStatus::Warn);
         let d = detail(&c);
         assert!(d.contains("no keyring answers"), "{d}");
         assert!(d.contains("gnome-keyring-daemon"), "{d}");
         assert!(d.contains("~/.config/sway/config"), "{d}");
+    }
+
+    /// The engine reaches the keyring through the Secret portal inside a
+    /// Flatpak, where the Secret Service's name is not visible: a portal that
+    /// offers it passes, whatever the bus says about org.freedesktop.secrets.
+    #[tokio::test]
+    async fn inside_a_flatpak_the_secret_portal_is_the_keyring() {
+        use crate::doctor::checks::portal::{PORTAL_BUS_NAME, PORTAL_OBJECT_PATH};
+        let portal = FakeBus::new().with_name(PORTAL_BUS_NAME).with_property(
+            PORTAL_BUS_NAME,
+            PORTAL_OBJECT_PATH,
+            SECRET_PORTAL_INTERFACE,
+            "version",
+            "1",
+        );
+        let c = keyring(&Env::empty(), true, &portal).await;
+        assert_eq!(c.status, DoctorStatus::Ok, "{}", detail(&c));
+        assert!(detail(&c).contains("Secret portal"));
+        assert!(!detail(&c).contains("no keyring answers"));
+
+        let c = keyring(&Env::empty(), true, &FakeBus::new()).await;
+        assert_eq!(c.status, DoctorStatus::Warn);
+        let d = detail(&c);
+        assert!(d.contains(SECRET_PORTAL_INTERFACE), "{d}");
+        assert!(!d.contains("make sure it starts with your session"), "{d}");
     }
 
     #[test]

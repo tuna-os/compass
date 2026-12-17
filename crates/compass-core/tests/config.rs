@@ -491,6 +491,17 @@ fn malformed_json_names_the_problem_and_where_it_is() {
 }
 
 #[test]
+fn comments_and_trailing_commas_in_compass_json_are_accepted() {
+    // The system file allows comments "as in the user's file" (`system_defaults_in`), saving
+    // keeps a hand-written file's comments (`config_edit`), and the C++ engine writes its user
+    // file with a `//` header. A file written that way must load, not fall back to defaults.
+    let config = parse(
+        "// my launcher\n{\n  /* the hotkey */\n  \"launcher\": {\"hotkey\": \"alt+space\",},\n}\n",
+    );
+    assert_eq!(config.launcher().hotkey(), "alt+space");
+}
+
+#[test]
 fn a_wrongly_typed_field_is_reported_and_the_rest_is_kept() {
     let (config, issues) = Config::parse_checked(
         r#"{"launcher": {"max_results": "lots", "hotkey": "alt+space"}}"#,

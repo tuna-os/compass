@@ -320,6 +320,8 @@ impl Parser {
 
         let locale = (self.peek() == Some('[')).then(|| Locale::parse(&self.parse_raw_locale()));
 
+        self.skip_space();
+
         // If we don't get the expected '=' separator we just skip the current
         // line. When the separator we got *is* the end of the line there is
         // nothing left to skip: the C++ reader unconditionally skips ahead here

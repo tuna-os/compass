@@ -242,7 +242,10 @@ pub fn copied_value(answer: &str) -> String {
     let value = shown.strip_prefix("approx. ").unwrap_or(shown);
     match value.split_once(' ') {
         Some((number, unit))
-            if number.parse::<f64>().is_ok() && !unit.chars().any(|c| c.is_ascii_digit()) =>
+            if number.parse::<f64>().is_ok()
+                && !unit
+                    .split_whitespace()
+                    .any(|word| word.starts_with(|c: char| c.is_ascii_digit())) =>
         {
             number.to_owned()
         }
@@ -263,6 +266,13 @@ mod tests {
         assert_eq!(copied_value("4"), "4");
         assert_eq!(copied_value("2 days, 3 hours"), "2 days, 3 hours");
         assert_eq!(copied_value("true"), "true");
+        assert_eq!(
+            copied_value("0.4645152 m^2"),
+            "0.4645152",
+            "a power in the unit is still the unit"
+        );
+        assert_eq!(copied_value("approx. 53.8195520835 ft^2"), "53.8195520835");
+        assert_eq!(copied_value("6 m^3"), "6");
     }
 
     #[test]

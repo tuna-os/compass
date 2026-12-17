@@ -117,7 +117,12 @@ pub async fn run<B: BusProbe, F: FsProbe>(inputs: &Inputs<'_, B, F>) -> Report {
         checks::kwin(env, bus).await,
         checks::wlroots(env, wayland.as_ref(), bus).await,
         checks::clipboard_history(env, wayland.as_ref(), clipboard.engine.as_ref()),
-        checks::keyring(env, bus).await,
+        checks::keyring(
+            env,
+            fs.exists(std::path::Path::new(checks::FLATPAK_INFO_PATH)),
+            bus,
+        )
+        .await,
         checks::clipboard_storage(clipboard),
         checks::flatpak(fs),
         checks::input_server(fs, input_server),

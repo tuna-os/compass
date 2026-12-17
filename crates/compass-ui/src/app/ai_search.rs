@@ -437,6 +437,33 @@ mod tests {
     }
 
     #[test]
+    fn enter_asks_the_same_question_again_after_it_failed() {
+        let (mut app, backend) = ai_search_app(Err("AI is turned off.".into()));
+        let _ = app.update(Message::AiSearchQueryChanged("tomatoes".into()));
+        let task = app.update(pressed(Named::Enter));
+        settle(&mut app, task);
+        // The person turns AI on and presses Enter again, question unchanged.
+        *backend.ai_search.lock().unwrap() = Some(Ok(answered()));
+        let task = app.update(pressed(Named::Enter));
+        settle(&mut app, task);
+        assert_eq!(
+            *backend.ai_search_asks.lock().unwrap(),
+            [
+                ("tomatoes".to_owned(), false),
+                ("tomatoes".to_owned(), false)
+            ],
+            "the second Enter asks again"
+        );
+        let Page::AiSearch(page) = &app.page else {
+            panic!("left AI Search");
+        };
+        assert_eq!(
+            page.selected_source().map(|s| s.title.as_str()),
+            Some("garden.md")
+        );
+    }
+
+    #[test]
     fn with_no_model_the_sources_still_show_and_say_why() {
         let (mut app, _backend) = ai_search_app(Ok(AiSearchAnswer {
             answer: None,
