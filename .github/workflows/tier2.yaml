@@ -111,7 +111,7 @@ jobs:
         fedora: ["44", "45"]
 
     container:
-      image: fedora:${{ matrix.fedora }}
+      image: quay.io/fedora/fedora:${{ matrix.fedora }}
       # The shell needs a writable runtime dir and its own tmpfs; without
       # --privileged this is the smaller hammer that usually suffices.
       options: --shm-size=2g
@@ -214,7 +214,7 @@ jobs:
             gnome: "51"
 
     container:
-      image: fedora:${{ matrix.fedora }}
+      image: quay.io/fedora/fedora:${{ matrix.fedora }}
       # --privileged, and the smaller hammer was tried first.
       #
       # `--security-opt seccomp=unconfined --cap-add SYS_ADMIN` was not enough:

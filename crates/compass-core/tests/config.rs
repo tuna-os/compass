@@ -47,6 +47,56 @@ fn root_settings_use_upstream_ids_and_preserve_provider_preferences() {
 }
 
 #[test]
+fn the_clipboard_source_round_trips_and_unknown_values_are_automatic() {
+    use compass_core::ClipboardHistorySource;
+
+    assert_eq!(
+        parse("{}").clipboard().backend(),
+        ClipboardHistorySource::Automatic
+    );
+    for (written, expected) in [
+        ("automatic", ClipboardHistorySource::Automatic),
+        ("desktop", ClipboardHistorySource::Desktop),
+        ("compass", ClipboardHistorySource::Compass),
+    ] {
+        let config = parse(&format!(r#"{{"clipboard":{{"backend":"{written}"}}}}"#));
+        assert_eq!(config.clipboard().backend(), expected);
+        assert_eq!(expected.as_str(), written);
+        let back = serde_json::to_value(&config).unwrap();
+        assert_eq!(back["clipboard"]["backend"], written);
+    }
+
+    // A value from a newer build is not ours to interpret: the setting is
+    // automatic, and the file keeps what was written.
+    let (config, issues) =
+        Config::parse_checked(r#"{"clipboard":{"backend":"tuna"}}"#, Path::new("c.json")).unwrap();
+    assert_eq!(
+        config.clipboard().backend(),
+        ClipboardHistorySource::Automatic
+    );
+    assert!(issues.iter().any(|issue| issue.is_invalid_value()));
+    assert_eq!(
+        serde_json::to_value(&config).unwrap()["clipboard"]["backend"],
+        "tuna"
+    );
+
+    let mut config = parse("{}");
+    config
+        .clipboard_mut()
+        .set_backend(Some(ClipboardHistorySource::Compass));
+    assert_eq!(
+        config.clipboard().backend(),
+        ClipboardHistorySource::Compass
+    );
+    config.clipboard_mut().set_backend(None);
+    assert_eq!(
+        serde_json::to_value(&config).unwrap(),
+        serde_json::json!({}),
+        "removing the only key drops the section"
+    );
+}
+
+#[test]
 fn absent_root_settings_stay_absent_and_malformed_settings_are_rejected() {
     // The default file's favourites, Clipboard History by its C++ id, read
     // as the Compass command.

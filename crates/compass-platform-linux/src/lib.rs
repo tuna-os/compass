@@ -14,6 +14,7 @@
 
 pub mod compositor;
 pub mod dir_watcher;
+pub mod gnome_search;
 pub mod keyboard;
 mod launch;
 mod login_start;

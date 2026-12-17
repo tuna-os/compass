@@ -260,7 +260,8 @@ pub fn classify(mime_type: &str, data: &[u8]) -> OfferKind {
 
 /// The host of an `http(s)` URL, so history can fetch a favicon without
 /// parsing. `None` when there is nothing worth storing.
-fn url_host(data: &[u8]) -> Option<String> {
+#[must_use]
+pub fn url_host(data: &[u8]) -> Option<String> {
     let text = std::str::from_utf8(data).ok()?.trim();
     if !scheme_of(text).to_ascii_lowercase().starts_with("http") {
         return None;

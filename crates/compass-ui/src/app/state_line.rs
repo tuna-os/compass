@@ -97,12 +97,11 @@ impl LauncherApp {
                 let title = self.fallback_title(fallback).unwrap_or_default();
                 line.push_str(&format!(" selected_title={title:?} fallback"));
             }
-            Some(RootRow::Provider(index)) => {
+            Some(RootRow::SearchProvider(group_idx, hit_idx)) => {
                 let title = self
-                    .provider_rows
-                    .get(index)
-                    .map_or("", |row| row.title.as_str());
-                line.push_str(&format!(" selected_title={title:?} provider"));
+                    .search_provider_hit(group_idx, hit_idx)
+                    .map_or("", |(_, hit)| hit.name.as_str());
+                line.push_str(&format!(" selected_title={title:?} search_provider"));
             }
             None => line.push_str(" selected_title=none"),
         }

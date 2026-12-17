@@ -528,6 +528,19 @@ pub fn catalog() -> Vec<Setting> {
     let clipboard = || Scope::Command("commands:clipboard-history".to_owned());
     let clipboard_key = |name: &str| format!("providers.clipboard.preferences.{name}");
     settings.extend([
+        Setting::new("clipboard.backend", clipboard(), "Clipboard")
+            .label(
+                "Clipboard history source",
+                "Which history Clipboard History shows. Automatic uses your desktop's own clipboard history when it has one, it is on, and it lets Compass read it; otherwise Compass keeps its own.",
+            )
+            .kind(
+                choice(&[
+                    ("automatic", "Automatic"),
+                    ("desktop", "Desktop's history"),
+                    ("compass", "Compass's own"),
+                ]),
+                json!(crate::config::DEFAULT_CLIPBOARD_BACKEND.as_str()),
+            ),
         Setting::new(clipboard_key("monitoring"), clipboard(), "Clipboard")
             .label(
                 "Clipboard monitoring",

@@ -341,3 +341,90 @@ proptest! {
         }
     }
 }
+
+proptest! {
+    #![proptest_config(regressions(256, "tests/regressions/properties.txt"))]
+
+    /// GNOME's provider order does not depend on the order providers were
+    /// found in, and every provider named in `sort-order` comes before every
+    /// provider that is not, in `sort-order`'s own order.
+    #[test]
+    fn search_provider_order_is_sort_order_first_and_input_independent(
+        ids in proptest::collection::btree_set("[a-e]{1,3}", 0..8),
+        listed in proptest::collection::vec("[a-e]{1,3}", 0..5),
+        seed in any::<u64>(),
+    ) {
+        use compass_core::search_providers::sort_providers;
+        #[derive(Debug, Clone, PartialEq)]
+        struct Provider(String);
+        fn key(provider: &Provider) -> (Option<&str>, &str) {
+            (Some(provider.0.as_str()), provider.0.as_str())
+        }
+        let providers: Vec<Provider> =
+            ids.into_iter().map(|id| Provider(format!("{id}.desktop"))).collect();
+        let sort_order: Vec<String> = listed.iter().map(|id| format!("{id}.desktop")).collect();
+
+        let mut forward = providers.clone();
+        sort_providers(&mut forward, &sort_order, key);
+        let mut shuffled = providers.clone();
+        let len = shuffled.len().max(1);
+        shuffled.rotate_left(usize::try_from(seed).unwrap_or(0) % len);
+        shuffled.reverse();
+        sort_providers(&mut shuffled, &sort_order, key);
+        prop_assert_eq!(&forward, &shuffled);
+
+        let rank = |provider: &Provider| sort_order.iter().position(|entry| *entry == provider.0);
+        let first_unlisted = forward.iter().position(|p| rank(p).is_none()).unwrap_or(forward.len());
+        prop_assert!(forward[first_unlisted..].iter().all(|p| rank(p).is_none()));
+        let listed_ranks: Vec<_> = forward[..first_unlisted].iter().filter_map(rank).collect();
+        prop_assert!(listed_ranks.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
+    /// GNOME's switches, as the overview reads them: `disable-external`
+    /// turns every provider off; otherwise a provider on by default is on
+    /// unless `disabled` names it, and one with `DefaultDisabled` is off
+    /// unless `enabled` names it.
+    #[test]
+    fn gnome_search_switches_match_the_shells_rule(
+        id in "[a-c]",
+        disabled in proptest::collection::vec("[a-c]", 0..3),
+        enabled in proptest::collection::vec("[a-c]", 0..3),
+        disable_external in any::<bool>(),
+        default_disabled in any::<bool>(),
+    ) {
+        use compass_core::search_providers::{GnomeSearchSettings, gnome_enables};
+        let settings = GnomeSearchSettings {
+            disable_external,
+            disabled: disabled.clone(),
+            enabled: enabled.clone(),
+            sort_order: Vec::new(),
+        };
+        let on = gnome_enables(Some(&settings), Some(&id), default_disabled);
+        let expected = !disable_external
+            && if default_disabled { enabled.contains(&id) } else { !disabled.contains(&id) };
+        prop_assert_eq!(on, expected);
+    }
+}
+
+proptest! {
+    #![proptest_config(regressions(256, "tests/regressions/properties.txt"))]
+
+    /// Any list of strings, printed the way `gsettings` prints a string
+    /// array, reads back as the same list.
+    #[test]
+    fn gsettings_string_arrays_round_trip(
+        items in proptest::collection::vec("[^\\p{Cc}]{0,12}", 0..5),
+    ) {
+        use compass_core::search_providers::parse_gvariant_strv;
+        let printed = if items.is_empty() {
+            "@as []".to_owned()
+        } else {
+            let quoted: Vec<String> = items
+                .iter()
+                .map(|item| format!("'{}'", item.replace('\\', "\\\\").replace('\'', "\\'")))
+                .collect();
+            format!("[{}]", quoted.join(", "))
+        };
+        prop_assert_eq!(parse_gvariant_strv(&printed), Some(items));
+    }
+}

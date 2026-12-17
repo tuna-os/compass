@@ -125,9 +125,6 @@ fn describe(request: &Request) -> &'static str {
         Request::RunMediaCommand { .. } => "RunMediaCommand",
         Request::SearchFiles { .. } => "SearchFiles",
         Request::OpenFile { .. } => "OpenFile",
-        Request::SearchProviders { .. } => "SearchProviders",
-        Request::ActivateProviderResult { .. } => "ActivateProviderResult",
-        Request::LaunchProviderSearch { .. } => "LaunchProviderSearch",
         Request::ListShortcuts => "ListShortcuts",
         Request::SaveShortcut { .. } => "SaveShortcut",
         Request::RemoveShortcut { .. } => "RemoveShortcut",
@@ -225,10 +222,15 @@ fn describe(request: &Request) -> &'static str {
         Request::LauncherShortcut { .. } => "LauncherShortcut",
         Request::LoginStart { .. } => "LoginStart",
         Request::ClipboardStatus => "ClipboardStatus",
+        Request::ClipboardAskAgain => "ClipboardAskAgain",
         Request::BrowserTabs { .. } => "BrowserTabs",
         Request::BrowserFocusWait { .. } => "BrowserFocusWait",
         Request::DefaultAgent => "DefaultAgent",
         Request::RunAgent { .. } => "RunAgent",
+        Request::ListSearchProviders => "ListSearchProviders",
+        Request::SearchProviders { .. } => "SearchProviders",
+        Request::ActivateSearchProviderResult { .. } => "ActivateSearchProviderResult",
+        Request::LaunchSearchProvider { .. } => "LaunchSearchProvider",
     }
 }
 

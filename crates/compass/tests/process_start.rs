@@ -180,6 +180,12 @@ const SITES: &[Site] = &[
         why: "fixed program and fixed option names; no outside text in an option slot",
     },
     Site {
+        path: "crates/compass/src/clipboard_service/tuna/tests.rs",
+        call: "Command::new(\"dbus-daemon\")",
+        builder: None,
+        why: "test-only call with a fixed program: the private bus for the fake Tuna history",
+    },
+    Site {
         path: "crates/compass/src/doctor/mod.rs",
         call: "Command::new(\"getcap\");",
         builder: Some("getcap_command_after_options"),

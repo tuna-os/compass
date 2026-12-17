@@ -39,15 +39,85 @@ pub struct HistoryItem {
     /// The service's id; the key for every other call, and for Compass's
     /// pin and keyword table.
     pub id: u64,
-    /// What the entry is (for example `text`, `image`, `files`).
+    /// What the entry is. Version 1 of the service sends `text` or `url`
+    /// only; anything else is from a newer service and is for the caller to
+    /// leave out ([`HistoryItem::kind`]).
     pub kind: String,
-    /// When it was copied, as the service reports it.
+    /// When it was copied, in seconds since the Unix epoch.
     pub copied_at: i64,
     /// At most [`MAX_PREVIEW_BYTES`] of it.
     pub preview: String,
     /// Further per-item data the service chose to add.
     pub extras: HashMap<String, OwnedValue>,
 }
+
+/// What an entry is, of the kinds this client understands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemKind {
+    /// Text.
+    Text,
+    /// Text that is a URL.
+    Url,
+}
+
+impl HistoryItem {
+    /// An entry as `List` would return it, for fakes and tests.
+    #[must_use]
+    pub fn new(
+        id: u64,
+        kind: impl Into<String>,
+        copied_at: i64,
+        preview: impl Into<String>,
+        extras: HashMap<String, OwnedValue>,
+    ) -> Self {
+        Self {
+            id,
+            kind: kind.into(),
+            copied_at,
+            preview: preview.into(),
+            extras,
+        }
+    }
+
+    /// The entry's kind, or `None` for one this client does not know (the
+    /// service sends `text` and `url`; images and files are not served).
+    #[must_use]
+    pub fn kind(&self) -> Option<ItemKind> {
+        match self.kind.as_str() {
+            "text" => Some(ItemKind::Text),
+            "url" => Some(ItemKind::Url),
+            _ => None,
+        }
+    }
+
+    /// The `mime-type` extra: the type the entry was copied as.
+    #[must_use]
+    pub fn mime_type(&self) -> Option<&str> {
+        self.extras
+            .get("mime-type")
+            .and_then(|value| <&str>::try_from(value).ok())
+    }
+
+    /// The `size` extra: the whole entry's length in bytes.
+    #[must_use]
+    pub fn size(&self) -> Option<u64> {
+        self.extras
+            .get("size")
+            .and_then(|value| u64::try_from(value).ok())
+    }
+
+    /// The whole entry, when the preview already is all of it, so it need
+    /// not be fetched with [`TunaHistory::get`].
+    #[must_use]
+    pub fn complete_preview(&self) -> Option<&str> {
+        let size = usize::try_from(self.size()?).ok()?;
+        (size == self.preview.len()).then_some(self.preview.as_str())
+    }
+}
+
+/// The type [`TunaHistory::get`] asks for an entry's text in; the service
+/// offers every entry as UTF-8 text.
+pub const TEXT_MIME: &str = "text/plain;charset=utf-8";
 
 /// Why a call failed, in the terms the fallback logic needs.
 #[derive(Debug, thiserror::Error)]
@@ -86,6 +156,24 @@ pub enum HistoryError {
 }
 
 impl HistoryError {
+    /// A short, stable name for the error kind, for logs.
+    ///
+    /// Deliberately carries no detail: a log line must never contain
+    /// clipboard content.
+    #[must_use]
+    pub const fn kind(&self) -> &'static str {
+        match self {
+            Self::NotAllowed => "not-allowed",
+            Self::Disabled => "disabled",
+            Self::Locked => "locked",
+            Self::NotFound => "not-found",
+            Self::TooBusy => "too-busy",
+            Self::Unavailable => "unavailable",
+            Self::Timeout { .. } => "timeout",
+            Self::Call(_) => "call",
+        }
+    }
+
     /// Whether Compass should use its own store instead.
     pub fn should_fall_back(&self) -> bool {
         matches!(
@@ -132,9 +220,10 @@ pub enum UserChoice {
 }
 
 /// Which store feeds the clipboard view.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
     /// `compass-clipboard`, with the monitor and the GNOME helper extension.
+    #[default]
     Compass,
     /// The Tuna shell's history.
     Tuna,
@@ -224,6 +313,24 @@ impl TunaHistory {
         }
         .map_err(HistoryError::Call)?;
         Ok(Self { conn, config })
+    }
+
+    /// The bus connection, for watching the service's owner and properties.
+    pub fn connection(&self) -> &Connection {
+        &self.conn
+    }
+
+    /// Whether the history service's bus name currently has an owner.
+    ///
+    /// Never fails: any error means "not present", which is the fallback case.
+    pub async fn service_present(&self) -> bool {
+        let Ok(dbus) = zbus::fdo::DBusProxy::new(&self.conn).await else {
+            return false;
+        };
+        let Ok(name) = zbus::names::BusName::try_from(self.config.service.as_str()) else {
+            return false;
+        };
+        dbus.name_has_owner(name).await.unwrap_or(false)
     }
 
     async fn proxy(&self) -> Result<ClipboardHistoryProxy<'static>, HistoryError> {
@@ -402,5 +509,14 @@ mod tests {
         assert!(HistoryError::Disabled.should_fall_back());
         assert!(!HistoryError::NotFound.should_fall_back());
         assert!(!HistoryError::TooBusy.should_fall_back());
+        assert_eq!(HistoryError::NotAllowed.kind(), "not-allowed");
+        assert_eq!(
+            HistoryError::Timeout {
+                method: "List",
+                timeout: Duration::from_secs(1),
+            }
+            .kind(),
+            "timeout"
+        );
     }
 }

@@ -20,7 +20,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// The bus name Tuna's shell owns.
 pub const SHELL_BUS_NAME: &str = "org.tuna.Shell";
 
-/// Tuna's clipboard history interface, served on [`SHELL_BUS_NAME`].
+/// Tuna's clipboard history interface, served on its own bus name,
+/// `org.tuna.Shell.ClipboardHistory` (`compass_shell::history`).
 pub const CLIPBOARD_HISTORY_INTERFACE: &str = "org.tuna.Shell.ClipboardHistory1";
 
 /// Whether `$XDG_CURRENT_DESKTOP` (a `:`-separated list) names Tuna, as in
@@ -102,6 +103,12 @@ impl Selection {
         } else {
             backend
         }
+    }
+
+    /// Forgets an earlier refusal, so the next probe decides afresh: the
+    /// person asked to be asked again, or turned the capability back on.
+    pub fn reset(&self) {
+        self.fell_back.store(false, Ordering::Relaxed);
     }
 
     /// The backend to use for a request made before any probe result.
@@ -329,6 +336,16 @@ mod tests {
             agents_keyfile_value("[org/gnome/desktop/interface]\ndefault-agent='codex'\n"),
             None
         );
+    }
+
+    #[test]
+    fn a_reset_lets_the_next_answer_decide() {
+        let selection = Selection::new();
+        assert_eq!(selection.report(Probe::NotAllowed), Backend::Compass);
+        assert_eq!(selection.report(Probe::Answered), Backend::Compass);
+        selection.reset();
+        assert_eq!(selection.current(), None);
+        assert_eq!(selection.report(Probe::Answered), Backend::Tuna);
     }
 
     #[test]

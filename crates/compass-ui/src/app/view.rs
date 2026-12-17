@@ -637,17 +637,6 @@ impl LauncherApp {
                             selected,
                         )
                     }
-                    RootRow::Provider(index) => {
-                        let Some(row) = self.provider_rows.get(*index) else {
-                            continue;
-                        };
-                        self.list_row(
-                            self.initial_badge(&row.title, selected),
-                            row.title.clone(),
-                            self.subtitles.then(|| row.subtitle.clone()).flatten(),
-                            selected,
-                        )
-                    }
                     RootRow::Shortcut(index) => {
                         let Some(shortcut) = self.app_index.shortcuts().get(*index) else {
                             continue;
@@ -657,6 +646,27 @@ impl LauncherApp {
                             self.url_icon(Some(&shortcut_url(&shortcut.icon)), title, selected),
                             title.to_owned(),
                             self.subtitles.then(|| "Shortcut".to_owned()),
+                            selected,
+                        )
+                    }
+                    RootRow::SearchProvider(group_idx, hit_idx) => {
+                        let Some((group, hit)) = self.search_provider_hit(*group_idx, *hit_idx)
+                        else {
+                            continue;
+                        };
+                        let starts_group = position == 0
+                            || !matches!(
+                                self.results.get(position - 1),
+                                Some(RootRow::SearchProvider(prev_group, _)) if prev_group == group_idx
+                            );
+                        if starts_group {
+                            list =
+                                list.push(self.section_heading(self.provider_display_name(group)));
+                        }
+                        self.list_row(
+                            self.search_provider_icon(group, hit, selected),
+                            hit.name.clone(),
+                            self.subtitles.then(|| hit.description.clone()).flatten(),
                             selected,
                         )
                     }

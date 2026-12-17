@@ -13,11 +13,14 @@ use std::time::Duration;
 use compass_ipc::Request;
 use compass_ui::backend::{
     ApplicationBackend, BackendFuture, DmenuList, ExtensionDraft, ExtensionStart,
-    ExtensionViewState, FileResults, FileRow, ProgramList, ProviderRow, ScriptOutputState,
-    Shortcut, ShortcutDraft, Snippet, SnippetDraft,
+    ExtensionViewState, FileResults, FileRow, ProgramList, ScriptOutputState, SearchProviderGroup,
+    SearchProviderHit, SearchProviderIcon, SearchProviderSummary, Shortcut, ShortcutDraft, Snippet,
+    SnippetDraft,
 };
 
-use super::{DaemonBackend, OPEN_TIMEOUT, REQUEST_TIMEOUT, STORE_TIMEOUT};
+use super::{
+    DaemonBackend, OPEN_TIMEOUT, REQUEST_TIMEOUT, SEARCH_PROVIDERS_TIMEOUT, STORE_TIMEOUT,
+};
 
 impl ApplicationBackend for DaemonBackend {
     fn search(&self, query: String) -> BackendFuture<'_, Vec<String>> {
@@ -645,35 +648,6 @@ impl ApplicationBackend for DaemonBackend {
         })
     }
 
-    fn search_providers(&self, query: String) -> BackendFuture<'_, Vec<ProviderRow>> {
-        Box::pin(async move {
-            match self.ask(Request::SearchProviders { query }, "Provider search").await? {
-                compass_ipc::Response::ProviderResults { groups } => Ok(provider_rows(groups)),
-                other => Err(format!("Unexpected answer from the engine: {other:?}")),
-            }
-        })
-    }
-
-    fn open_provider_row(&self, row: ProviderRow, query: String) -> BackendFuture<'_, ()> {
-        Box::pin(async move {
-            let request = match row.result {
-                Some(result) => Request::ActivateProviderResult {
-                    provider: row.provider,
-                    result,
-                    query,
-                },
-                None => Request::LaunchProviderSearch {
-                    provider: row.provider,
-                    query,
-                },
-            };
-            match self.ask_within(request, "Opening the result", OPEN_TIMEOUT).await? {
-                compass_ipc::Response::Ack => Ok(()),
-                other => Err(format!("Unexpected answer from the engine: {other:?}")),
-            }
-        })
-    }
-
     fn open_file(&self, path: String, reveal: bool) -> BackendFuture<'_, ()> {
         Box::pin(async move {
             match self
@@ -998,6 +972,109 @@ impl ApplicationBackend for DaemonBackend {
     ) -> BackendFuture<'_, Vec<String>> {
         self.choose_files(choice)
     }
+
+    fn list_search_providers(&self) -> BackendFuture<'_, Vec<SearchProviderSummary>> {
+        Box::pin(async move {
+            match self
+                .ask(Request::ListSearchProviders, "Listing search providers")
+                .await?
+            {
+                compass_ipc::Response::SearchProviders { providers } => Ok(providers
+                    .into_iter()
+                    .map(|provider| SearchProviderSummary {
+                        id: provider.id,
+                        desktop_id: provider.desktop_id,
+                        enabled: provider.enabled,
+                    })
+                    .collect()),
+                other => Err(format!("Unexpected answer from the engine: {other:?}")),
+            }
+        })
+    }
+
+    fn search_providers(&self, query: String) -> BackendFuture<'_, Vec<SearchProviderGroup>> {
+        Box::pin(async move {
+            match self
+                .ask_within(
+                    Request::SearchProviders { query },
+                    "Searching application providers",
+                    SEARCH_PROVIDERS_TIMEOUT,
+                )
+                .await?
+            {
+                compass_ipc::Response::SearchProviderResults { groups } => Ok(groups
+                    .into_iter()
+                    .map(|group| SearchProviderGroup {
+                        provider_id: group.provider_id,
+                        desktop_id: group.desktop_id,
+                        results: group
+                            .results
+                            .into_iter()
+                            .map(|hit| SearchProviderHit {
+                                id: hit.id,
+                                name: hit.name,
+                                description: hit.description,
+                                icon: hit.icon.map(|icon| match icon {
+                                    compass_ipc::SearchProviderIcon::Themed(name) => {
+                                        SearchProviderIcon::Themed(name)
+                                    }
+                                    compass_ipc::SearchProviderIcon::File(path) => {
+                                        SearchProviderIcon::File(path)
+                                    }
+                                }),
+                            })
+                            .collect(),
+                    })
+                    .collect()),
+                other => Err(format!("Unexpected answer from the engine: {other:?}")),
+            }
+        })
+    }
+
+    fn activate_search_provider_result(
+        &self,
+        provider_id: String,
+        result_id: String,
+        terms: Vec<String>,
+    ) -> BackendFuture<'_, ()> {
+        Box::pin(async move {
+            match self
+                .ask_within(
+                    Request::ActivateSearchProviderResult {
+                        provider_id,
+                        result_id,
+                        terms,
+                    },
+                    "Opening the search result",
+                    SEARCH_PROVIDERS_TIMEOUT,
+                )
+                .await?
+            {
+                compass_ipc::Response::Ack => Ok(()),
+                other => Err(format!("Unexpected answer from the engine: {other:?}")),
+            }
+        })
+    }
+
+    fn launch_search_provider(
+        &self,
+        provider_id: String,
+        terms: Vec<String>,
+    ) -> BackendFuture<'_, ()> {
+        Box::pin(async move {
+            match self
+                .ask_within(
+                    Request::LaunchSearchProvider { provider_id, terms },
+                    "Opening the search provider",
+                    SEARCH_PROVIDERS_TIMEOUT,
+                )
+                .await?
+            {
+                compass_ipc::Response::Ack => Ok(()),
+                other => Err(format!("Unexpected answer from the engine: {other:?}")),
+            }
+        })
+    }
 }
 
 /// Exchange rates as the calculator holds them, from the wire. A rate that
@@ -1013,74 +1090,5 @@ fn exchange_rates(
             .into_iter()
             .filter_map(|(code, rate)| Some((code, rate.parse::<f64>().ok()?)))
             .collect(),
-    }
-}
-
-/// Flattens each provider's answer into the rows the list shows: its results
-/// in its own order, then a row that opens the provider's own search.
-fn provider_rows(groups: Vec<compass_ipc::ProviderGroup>) -> Vec<ProviderRow> {
-    let mut rows = Vec::new();
-    for group in groups {
-        let provider = group.provider;
-        rows.extend(group.results.into_iter().map(|hit| ProviderRow {
-            provider: provider.clone(),
-            result: Some(hit.id),
-            title: hit.name,
-            subtitle: hit.description,
-        }));
-        rows.push(ProviderRow {
-            result: None,
-            title: format!("Show all results in {}", group.title),
-            subtitle: None,
-            provider,
-        });
-    }
-    rows
-}
-
-#[cfg(test)]
-mod provider_row_tests {
-    use compass_ipc::{ProviderGroup, ProviderHit};
-
-    use super::provider_rows;
-
-    fn hit(id: &str) -> ProviderHit {
-        ProviderHit {
-            id: id.into(),
-            name: id.to_uppercase(),
-            description: None,
-            icon: None,
-        }
-    }
-
-    #[test]
-    fn each_provider_lists_its_results_then_its_own_search() {
-        let rows = provider_rows(vec![
-            ProviderGroup {
-                provider: "a".into(),
-                title: "App A".into(),
-                results: vec![hit("x"), hit("y")],
-            },
-            ProviderGroup {
-                provider: "b".into(),
-                title: "App B".into(),
-                results: vec![hit("z")],
-            },
-        ]);
-        let shape: Vec<_> = rows
-            .iter()
-            .map(|row| (row.provider.as_str(), row.result.as_deref()))
-            .collect();
-        assert_eq!(
-            shape,
-            [
-                ("a", Some("x")),
-                ("a", Some("y")),
-                ("a", None),
-                ("b", Some("z")),
-                ("b", None)
-            ]
-        );
-        assert_eq!(rows[2].title, "Show all results in App A");
     }
 }

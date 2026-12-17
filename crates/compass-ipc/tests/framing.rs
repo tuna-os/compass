@@ -105,18 +105,6 @@ fn all_requests() -> Vec<Request> {
             query: String::new(),
             category: None,
         },
-        Request::SearchProviders {
-            query: "rapport é 🚀".into(),
-        },
-        Request::ActivateProviderResult {
-            provider: "org.gnome.Software".into(),
-            result: "app:é".into(),
-            query: "foo bar".into(),
-        },
-        Request::LaunchProviderSearch {
-            provider: "org.gnome.Software".into(),
-            query: String::new(),
-        },
         Request::OpenFile {
             path: "/home/me/Documents/rapport é.pdf".into(),
             reveal: true,
@@ -509,6 +497,7 @@ fn all_requests() -> Vec<Request> {
             hold: false,
         },
         Request::ClipboardStatus,
+        Request::ClipboardAskAgain,
         Request::BrowserTabs {
             browser_id: "org.mozilla.firefox".into(),
             tabs: vec![compass_ipc::BrowserTab {
@@ -529,6 +518,19 @@ fn all_requests() -> Vec<Request> {
         Request::RunAgent {
             prompt: None,
             consent: compass_ipc::AgentConsent::Always,
+        },
+        Request::ListSearchProviders,
+        Request::SearchProviders {
+            query: "quarterly report".into(),
+        },
+        Request::ActivateSearchProviderResult {
+            provider_id: "org.tunaos.letters".into(),
+            result_id: "doc-1".into(),
+            terms: vec!["quarterly".into(), "report".into()],
+        },
+        Request::LaunchSearchProvider {
+            provider_id: "org.tunaos.letters".into(),
+            terms: vec!["quarterly".into()],
         },
     ]
 }
@@ -905,26 +907,6 @@ fn all_responses() -> Vec<Response> {
             alert: None,
             toast: None,
         },
-        Response::ProviderResults {
-            groups: vec![compass_ipc::ProviderGroup {
-                provider: "org.gnome.Software".into(),
-                title: "Software é".into(),
-                results: vec![
-                    compass_ipc::ProviderHit {
-                        id: "app:é".into(),
-                        name: "Éditeur 🚀".into(),
-                        description: Some("un texte".into()),
-                        icon: Some(compass_ipc::ProviderIcon::Themed("text-editor".into())),
-                    },
-                    compass_ipc::ProviderHit {
-                        id: "b".into(),
-                        name: "B".into(),
-                        description: None,
-                        icon: Some(compass_ipc::ProviderIcon::File("/tmp/é.png".into())),
-                    },
-                ],
-            }],
-        },
         Response::Files {
             heading: "Results".into(),
             files: vec![compass_ipc::FileHit {
@@ -1110,6 +1092,12 @@ fn all_responses() -> Vec<Response> {
         Response::ClipboardMonitoring {
             supported: true,
             enabled: false,
+            notice: None,
+        },
+        Response::ClipboardMonitoring {
+            supported: true,
+            enabled: true,
+            notice: Some(compass_ipc::ClipboardNotice::NotAllowed),
         },
         Response::Fonts {
             fonts: vec![compass_ipc::FontEntry {
@@ -1187,6 +1175,27 @@ fn all_responses() -> Vec<Response> {
             program: "claude".into(),
             name: "Claude Code".into(),
         },
+        Response::SearchProviders {
+            providers: vec![compass_ipc::SearchProviderSummary {
+                id: "org.tunaos.letters".into(),
+                desktop_id: Some("org.tunaos.letters.desktop".into()),
+                enabled: true,
+            }],
+        },
+        Response::SearchProviderResults {
+            groups: vec![compass_ipc::SearchProviderGroup {
+                provider_id: "org.tunaos.letters".into(),
+                desktop_id: Some("org.tunaos.letters.desktop".into()),
+                results: vec![compass_ipc::SearchProviderHit {
+                    id: "doc-1".into(),
+                    name: "Quarterly Report".into(),
+                    description: Some("~/Documents/report.odt".into()),
+                    icon: Some(compass_ipc::SearchProviderIcon::Themed(
+                        "x-office-document".into(),
+                    )),
+                }],
+            }],
+        },
     ]
 }
 
@@ -1223,9 +1232,6 @@ fn request_variants_are_exhaustive() {
             | Request::ExtensionAlertAnswer { .. }
             | Request::CloseExtension { .. }
             | Request::SearchFiles { .. }
-            | Request::SearchProviders { .. }
-            | Request::ActivateProviderResult { .. }
-            | Request::LaunchProviderSearch { .. }
             | Request::OpenFile { .. }
             | Request::OAuthRedirect { .. }
             | Request::ListShortcuts
@@ -1324,10 +1330,15 @@ fn request_variants_are_exhaustive() {
             | Request::LauncherShortcut { .. }
             | Request::LoginStart { .. }
             | Request::ClipboardStatus
+            | Request::ClipboardAskAgain
             | Request::BrowserTabs { .. }
             | Request::BrowserFocusWait { .. }
             | Request::DefaultAgent
             | Request::RunAgent { .. }
+            | Request::ListSearchProviders
+            | Request::SearchProviders { .. }
+            | Request::ActivateSearchProviderResult { .. }
+            | Request::LaunchSearchProvider { .. }
             | Request::WindowOutcome(_) => {}
         }
     }
@@ -1352,7 +1363,6 @@ fn response_variants_are_exhaustive() {
             | Response::ExtensionNeedsArguments { .. }
             | Response::ExtensionView { .. }
             | Response::Files { .. }
-            | Response::ProviderResults { .. }
             | Response::Shortcuts { .. }
             | Response::Text { .. }
             | Response::Snippets { .. }
@@ -1403,6 +1413,8 @@ fn response_variants_are_exhaustive() {
             | Response::BrowserFocus { .. }
             | Response::DefaultAgent { .. }
             | Response::AgentConsentNeeded { .. }
+            | Response::SearchProviders { .. }
+            | Response::SearchProviderResults { .. }
             | Response::Window(_) => {}
         }
     }

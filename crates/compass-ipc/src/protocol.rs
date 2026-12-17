@@ -114,8 +114,14 @@ use serde::{Deserialize, Serialize};
 /// [`Request::BrowserFocusWait`], [`Response::BrowserFocus`]); version 29,
 /// the default coding agent ([`Request::DefaultAgent`],
 /// [`Request::RunAgent`], [`Response::DefaultAgent`],
-/// [`Response::AgentConsentNeeded`]).
-pub const PROTOCOL_VERSION: u16 = 29;
+/// [`Response::AgentConsentNeeded`]); version 30, GNOME Shell `SearchProvider2`
+/// results from other applications ([`Request::ListSearchProviders`],
+/// [`Request::SearchProviders`], [`Request::ActivateSearchProviderResult`],
+/// [`Request::LaunchSearchProvider`], [`Response::SearchProviders`],
+/// [`Response::SearchProviderResults`]); version 31, why the desktop's own
+/// clipboard history is not shown, and asking for it again
+/// ([`Response::ClipboardMonitoring`]'s `notice`, [`Request::ClipboardAskAgain`]).
+pub const PROTOCOL_VERSION: u16 = 31;
 
 /// How long the engine holds an [`Request::ExtensionView`] open waiting for a
 /// change before it answers with the version it has.
@@ -387,34 +393,6 @@ pub enum Request {
         /// `compass_core::file_search::CATEGORY_FILTER_KEYS` spells it.
         /// `None` (or `All`) filters nothing.
         category: Option<String>,
-    },
-    /// Ask every installed `org.gnome.Shell.SearchProvider2` provider for
-    /// results. Answered with [`Response::ProviderResults`], the providers
-    /// that found something, in provider-id order; a slow or failing
-    /// provider is left out rather than failing the request.
-    SearchProviders {
-        /// Search text, exactly as typed.
-        query: String,
-    },
-    /// Open one result of a search provider (`ActivateResult`). Answered
-    /// with [`Response::Ack`]; an unknown provider is
-    /// [`ErrorKind::BadRequest`], an unreachable one [`ErrorKind::Unsupported`].
-    ActivateProviderResult {
-        /// [`ProviderGroup::provider`].
-        provider: String,
-        /// [`ProviderHit::id`].
-        result: String,
-        /// The query the result was found with.
-        query: String,
-    },
-    /// Ask a search provider to show its own search (`LaunchSearch`), the
-    /// "show all results" action. Answered as
-    /// [`Request::ActivateProviderResult`] is.
-    LaunchProviderSearch {
-        /// [`ProviderGroup::provider`].
-        provider: String,
-        /// The query to show.
-        query: String,
     },
     /// Open one file with its default application, or show it in the file
     /// browser. Answered with [`Response::Ack`] once the launch started; a
@@ -1154,6 +1132,11 @@ pub enum Request {
     /// How clipboard history is capturing and storing copies, and why not
     /// when it is not. Answered with [`Response::ClipboardStatus`]. (v26.)
     ClipboardStatus,
+    /// Ask the desktop again for its clipboard history after it refused or
+    /// was turned off: the refusal is forgotten and the desktop asked once
+    /// more, which shows its access prompt where it has one. Answered with
+    /// [`Response::ClipboardMonitoring`] as it stands afterwards. (v31.)
+    ClipboardAskAgain,
     /// A browser's native messaging host reports the tabs it can see. An
     /// empty list means the browser disconnected. Answered with [`Response::Ack`]. (v28.)
     BrowserTabs {
@@ -1181,6 +1164,33 @@ pub enum Request {
         prompt: Option<String>,
         /// What the person allowed.
         consent: AgentConsent,
+    },
+    /// Lists every discovered `org.gnome.Shell.SearchProvider2` provider and
+    /// whether it is enabled. Answered with [`Response::SearchProviders`]. (v30.)
+    ListSearchProviders,
+    /// Queries enabled `org.gnome.Shell.SearchProvider2` providers for
+    /// `query`. Answered with [`Response::SearchProviderResults`]. (v30.)
+    SearchProviders {
+        /// Raw search text.
+        query: String,
+    },
+    /// Asks a `SearchProvider2` provider to open one of its results
+    /// (`ActivateResult`). Answered with [`Response::Ack`]. (v30.)
+    ActivateSearchProviderResult {
+        /// The provider id that returned the hit.
+        provider_id: String,
+        /// The hit's `id` from `GetResultMetas`.
+        result_id: String,
+        /// Search terms passed to the provider.
+        terms: Vec<String>,
+    },
+    /// Asks a `SearchProvider2` provider to open its own search UI for
+    /// `terms` (`LaunchSearch`). Answered with [`Response::Ack`]. (v30.)
+    LaunchSearchProvider {
+        /// The provider id to open.
+        provider_id: String,
+        /// Search terms passed to the provider.
+        terms: Vec<String>,
     },
 }
 
@@ -1484,11 +1494,6 @@ pub enum Response {
         /// The files, in presentation order.
         files: Vec<FileHit>,
     },
-    /// Answer to [`Request::SearchProviders`].
-    ProviderResults {
-        /// The providers that answered with something.
-        groups: Vec<ProviderGroup>,
-    },
     /// Every stored shortcut, in the store's order: the answer to
     /// [`Request::ListShortcuts`], and to a change to the list.
     Shortcuts {
@@ -1641,6 +1646,9 @@ pub enum Response {
         supported: bool,
         /// Whether it is recording them.
         enabled: bool,
+        /// Why the desktop's own history is not what the view shows, or
+        /// that it is. `None` where Compass keeps the history itself. (v31.)
+        notice: Option<ClipboardNotice>,
     },
     /// Answer to [`Request::ListCommands`]. (v17.)
     Commands {
@@ -1771,6 +1779,16 @@ pub enum Response {
         /// The tab to focus, when there is one.
         tab_id: Option<i64>,
     },
+    /// Answer to [`Request::ListSearchProviders`]. (v30.)
+    SearchProviders {
+        /// Discovered providers, sorted by id.
+        providers: Vec<SearchProviderSummary>,
+    },
+    /// Answer to [`Request::SearchProviders`]. (v30.)
+    SearchProviderResults {
+        /// Non-empty provider groups, in deterministic order.
+        groups: Vec<SearchProviderGroup>,
+    },
     /// Answer to [`Request::DefaultAgent`]: `None` when no agent is chosen,
     /// or its CLI is not installed. (v29.)
     DefaultAgent {
@@ -1785,6 +1803,50 @@ pub enum Response {
         /// The agent's name.
         name: String,
     },
+}
+
+/// Summary of one discovered `SearchProvider2` provider. (v30.)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchProviderSummary {
+    /// File stem of `<id>.search-provider.ini`, e.g. `org.tunaos.letters`.
+    pub id: String,
+    /// Associated desktop entry id when declared in the `.ini`.
+    pub desktop_id: Option<String>,
+    /// Whether the provider is currently enabled.
+    pub enabled: bool,
+}
+
+/// Icon reference for a `SearchProvider2` result. (v30.)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SearchProviderIcon {
+    /// An icon name in the desktop icon theme.
+    Themed(String),
+    /// A file path or `file://` URI.
+    File(String),
+}
+
+/// One result returned by a `SearchProvider2` provider. (v30.)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchProviderHit {
+    /// Result id passed back to [`Request::ActivateSearchProviderResult`].
+    pub id: String,
+    /// Primary title from `GetResultMetas`.
+    pub name: String,
+    /// Optional secondary line from `GetResultMetas`.
+    pub description: Option<String>,
+    /// Optional icon from `GetResultMetas`.
+    pub icon: Option<SearchProviderIcon>,
+}
+
+/// One provider's results for [`Response::SearchProviderResults`]. (v30.)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchProviderGroup {
+    /// The provider id (`<id>.search-provider.ini`).
+    pub provider_id: String,
+    /// Associated desktop entry id when declared in the `.ini`.
+    pub desktop_id: Option<String>,
+    /// Results in the provider's own order.
+    pub results: Vec<SearchProviderHit>,
 }
 
 /// The launcher hotkey's state with the desktop, in a
@@ -1873,6 +1935,29 @@ pub enum ClipboardBackend {
     },
     /// The Compass GNOME Shell extension's `ClipboardChanged` signal.
     ShellExtension,
+    /// Tuna Desktop's shell clipboard history. Compass does not record
+    /// copies itself while this is the backend; the shell's history is the
+    /// only one, and its privacy rules apply.
+    Tuna,
+}
+
+/// What the clipboard view says about a desktop that keeps its own
+/// clipboard history (Tuna Desktop's `org.tuna.Shell.ClipboardHistory1`).
+/// (v31.)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ClipboardNotice {
+    /// The desktop's history is the one shown. Compass records nothing and
+    /// cannot pause it.
+    DesktopHistory,
+    /// The desktop has not let Compass read its history, so Compass shows
+    /// its own. [`Request::ClipboardAskAgain`] asks once more.
+    NotAllowed,
+    /// The desktop's history is turned off in its settings, so Compass
+    /// shows its own.
+    Disabled,
+    /// The desktop's history is the one shown, but it is hidden while the
+    /// screen is locked.
+    Locked,
 }
 
 /// The state of the history database in the running engine. (v26.)
@@ -2260,40 +2345,6 @@ pub struct ShortcutEntry {
     pub updated_at: u64,
     /// When it was last opened, in Unix seconds, if it ever was.
     pub last_used_at: Option<u64>,
-}
-
-/// One search provider's results in a [`Response::ProviderResults`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProviderGroup {
-    /// The provider's id: its description file's name without
-    /// `.search-provider.ini`. Names the provider in later requests.
-    pub provider: String,
-    /// What to call the provider in a heading.
-    pub title: String,
-    /// What it found, in its own order.
-    pub results: Vec<ProviderHit>,
-}
-
-/// One result of a search provider.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProviderHit {
-    /// The provider's identifier for the result, for activation.
-    pub id: String,
-    /// The title.
-    pub name: String,
-    /// A second line, when the provider sent one.
-    pub description: Option<String>,
-    /// The icon, when the provider named one.
-    pub icon: Option<ProviderIcon>,
-}
-
-/// An icon a search provider named.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ProviderIcon {
-    /// A name in the icon theme.
-    Themed(String),
-    /// A file path or `file://` URI.
-    File(String),
 }
 
 /// One file in a [`Response::Files`].

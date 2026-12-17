@@ -85,6 +85,7 @@ fn every_documented_key_is_in_the_schema_with_its_default() {
         (&["launcher", "appearance", "icons"], Value::from(true)),
         (&["launcher", "appearance", "tint"], Value::from(false)),
         (&["extensions", "auto_update"], Value::from(true)),
+        (&["clipboard", "backend"], Value::from("automatic")),
         (&["tray", "enabled"], Value::from(true)),
         (&["ai", "enabled"], Value::from(false)),
         (&["ai", "allow_remote"], Value::from(false)),
@@ -119,6 +120,7 @@ fn the_published_example_is_a_config_this_build_fully_understands() {
     assert!(config.launcher().unknown_fields().is_empty());
     assert!(config.launcher().appearance().unknown_fields().is_empty());
     assert!(config.extensions().unknown_fields().is_empty());
+    assert!(config.clipboard().unknown_fields().is_empty());
 }
 
 #[test]

@@ -328,9 +328,9 @@ impl LauncherApp {
                     Some("Shortcut".to_owned()),
                 )
             }
-            RootRow::Provider(index) => {
-                let row = self.provider_rows.get(index)?;
-                (row.title.clone(), row.subtitle.clone())
+            RootRow::SearchProvider(group_idx, hit_idx) => {
+                let (_, hit) = self.search_provider_hit(group_idx, hit_idx)?;
+                (hit.name.clone(), hit.description.clone())
             }
         };
         Some(Item {
