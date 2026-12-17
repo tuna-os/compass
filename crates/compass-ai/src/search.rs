@@ -514,6 +514,29 @@ mod tests {
     }
 
     #[test]
+    fn a_document_is_read_no_further_than_the_size_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let grown = dir.path().join("grown.txt");
+        let limit = usize::try_from(MAX_FILE_BYTES).unwrap();
+        fs::write(&grown, "a".repeat(limit + 100)).unwrap();
+        let text = read_document(&grown).expect("an oversized file is cut short, not dropped");
+        assert_eq!(text.len(), limit);
+
+        let small = dir.path().join("small.txt");
+        fs::write(&small, "tomatoes").unwrap();
+        assert_eq!(read_document(&small).as_deref(), Some("tomatoes"));
+    }
+
+    #[test]
+    fn a_document_that_cannot_be_read_as_text_is_skipped() {
+        let dir = tempfile::tempdir().unwrap();
+        let binary = dir.path().join("binary.txt");
+        fs::write(&binary, [0xff, 0xfe, 0x00]).unwrap();
+        assert_eq!(read_document(&binary), None);
+        assert_eq!(read_document(&dir.path().join("missing.txt")), None);
+    }
+
+    #[test]
     fn chunks_break_at_paragraphs() {
         let text = format!("{}\n\n{}", "a".repeat(10), "b".repeat(10));
         assert_eq!(chunks(&text, 15), ["aaaaaaaaaa", "bbbbbbbbbb"]);
