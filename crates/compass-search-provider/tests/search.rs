@@ -51,7 +51,8 @@ impl Mock {
             .collect()
     }
 
-    fn activate_result(&self, id: String, terms: Vec<String>, _timestamp: u32) {
+    async fn activate_result(&self, id: String, terms: Vec<String>, _timestamp: u32) {
+        tokio::time::sleep(self.delay).await;
         self.calls
             .lock()
             .unwrap()
@@ -228,4 +229,55 @@ async fn search_with_previous_uses_subsearch_on_refinement() {
     assert_eq!(second[0].1, ["a"]);
     assert_eq!(second[0].0.results.len(), 1);
     assert_eq!(calls.lock().unwrap().len(), 1, "second call used subsearch");
+}
+
+#[tokio::test]
+async fn answers_are_reported_as_they_arrive() {
+    let Some(bus) = bus::start_or_skip("answers_are_reported_as_they_arrive") else {
+        return;
+    };
+    serve(bus.address(), "org.mock.Fast", vec!["a"], Duration::ZERO).await;
+    serve(
+        bus.address(),
+        "org.mock.Slow",
+        vec!["c"],
+        Duration::from_secs(5),
+    )
+    .await;
+    let providers = [info("slow", "org.mock.Slow"), info("fast", "org.mock.Fast")];
+    let client = client(bus.address()).await;
+    let started = std::time::Instant::now();
+    let mut first_at = None;
+    let mut ids = Vec::new();
+    client
+        .search_each(&providers, &terms("doc"), &HashMap::new(), |(answer, _)| {
+            first_at.get_or_insert(started.elapsed());
+            ids.push(answer.provider.id);
+        })
+        .await;
+    assert_eq!(ids, ["fast"]);
+    assert!(
+        first_at.unwrap() < Duration::from_millis(300),
+        "the fast answer waited for the slow provider: {first_at:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_slow_activation_is_not_an_error() {
+    let Some(bus) = bus::start_or_skip("a_slow_activation_is_not_an_error") else {
+        return;
+    };
+    serve(
+        bus.address(),
+        "org.mock.Slow",
+        vec!["c"],
+        Duration::from_secs(2),
+    )
+    .await;
+    let provider = info("slow", "org.mock.Slow");
+    client(bus.address())
+        .await
+        .activate(&provider, "c", &terms("doc"), 0)
+        .await
+        .unwrap();
 }
