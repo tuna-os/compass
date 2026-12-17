@@ -8,10 +8,7 @@
 //! launcher adds of its own: the calculator's answer first, and the
 //! fallbacks under the results for a non-empty query.
 
-use super::{
-    AppLauncher, Arc, Fallback, LauncherApp, Message, Page, RESULTS_SETTLE,
-    RootRow, Task, focus_search, next_selection,
-};
+use super::{AppLauncher, Arc, Fallback, LauncherApp, Message, Page, RESULTS_SETTLE, RootRow, Task};
 
 /// Debounce before sending keystrokes over D-Bus to `SearchProvider2`
 /// providers, so rapid typing does not wake sleeping apps on every letter.
@@ -1173,7 +1170,7 @@ mod tests {
                 | RootRow::Fallback(_)
                 | RootRow::SearchProvider(_, _)
                 | RootRow::Calculator
-                | RootRow::Update
+                | RootRow::Update => None,
             })
             .map(|item| item.name().to_owned())
             .collect();

@@ -655,7 +655,7 @@ impl LauncherApp {
                 | RootRow::Fallback(_)
                 | RootRow::SearchProvider(_, _)
                 | RootRow::Calculator
-                | RootRow::Update
+                | RootRow::Update => None,
             })
             .collect();
         for group in &self.provider_results {
@@ -1186,7 +1186,7 @@ mod icon_tests {
                 | RootRow::Fallback(_)
                 | RootRow::SearchProvider(_, _)
                 | RootRow::Calculator
-                | RootRow::Update
+                | RootRow::Update => None,
             })
             .find(|item| item.name() == name)
             .unwrap_or_else(|| panic!("{name} is not a row"))

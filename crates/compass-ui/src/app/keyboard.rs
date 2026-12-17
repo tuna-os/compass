@@ -880,7 +880,7 @@ mod quick_launch_tests {
                 | RootRow::Fallback(_)
                 | RootRow::SearchProvider(_, _)
                 | RootRow::Calculator
-                | RootRow::Update
+                | RootRow::Update => None,
             })
             .map(|item| item.name().to_owned())
             .collect();
