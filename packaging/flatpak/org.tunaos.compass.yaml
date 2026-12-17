@@ -177,8 +177,14 @@ modules:
     build-options:
       env:
         CARGO_NET_OFFLINE: 'true'
+        # `compass version` and the bug report name the build: this one, and
+        # its commit, read from the source tree's .git (a `dir` source copies
+        # it) when there is one.
+        COMPASS_PROVENANCE: flatpak
     build-commands:
-      - cargo --offline build --release --locked -p compass -p compass-sandbox -p compass-browser-host --bins
+      - if commit="$(git rev-parse --short HEAD 2>/dev/null)"; then export COMPASS_GIT_COMMIT="$commit";
+        fi; cargo --offline build --release --locked -p compass -p compass-sandbox -p compass-browser-host
+        --bins
       # The same install the AppImage, Arch and Nix packages run, so every output ships the
       # same files in the same places (Suite 5, scripts/packaging/smoke.sh, checks them):
       #   bin/compass

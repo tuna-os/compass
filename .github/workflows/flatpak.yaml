@@ -228,7 +228,7 @@ jobs:
           app="$(flatpak info --user --show-location org.tunaos.compass)/files"
           runtime_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/app/org.tunaos.compass"
           mkdir -p "$runtime_dir"
-          REQUIRE_RUNTIME=1 ./scripts/packaging/smoke.sh \
+          REQUIRE_RUNTIME=1 EXPECT_PROVENANCE=flatpak ./scripts/packaging/smoke.sh \
             --prefix "$app" --keep-env --socket "$runtime_dir/ci.sock" \
             -- flatpak run --user org.tunaos.compass
 

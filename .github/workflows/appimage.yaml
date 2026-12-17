@@ -80,7 +80,13 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq libxkbcommon-dev
       - name: Build the release binaries
-        run: cargo build --release --locked -p compass -p compass-sandbox -p compass-browser-host -p compass-input-server --bins
+        # `compass version` and the bug report name the build: its commit, and
+        # that it is the AppImage.
+        env:
+          COMPASS_PROVENANCE: appimage
+        run: |
+          COMPASS_GIT_COMMIT="$(git rev-parse --short HEAD)" \
+            cargo build --release --locked -p compass -p compass-sandbox -p compass-browser-host -p compass-input-server --bins
 
       - name: Cache the AppImage tools
         uses: actions/cache@v4.3.0
@@ -101,7 +107,7 @@ jobs:
           ./Compass-x86_64.AppImage --appimage-extract >/dev/null
           test -x squashfs-root/AppRun
           squashfs-root/usr/bin/node --version
-          REQUIRE_RUNTIME=1 scripts/packaging/smoke.sh --prefix squashfs-root/usr -- squashfs-root/AppRun
+          REQUIRE_RUNTIME=1 EXPECT_PROVENANCE=appimage scripts/packaging/smoke.sh --prefix squashfs-root/usr -- squashfs-root/AppRun
 
       - name: "Suite 5: the AppImage as a user runs it"
         run: |
@@ -112,7 +118,7 @@ jobs:
             echo "::warning::no /dev/fuse on this runner; running the AppImage extract-and-run"
             export APPIMAGE_EXTRACT_AND_RUN=1
           fi
-          scripts/packaging/smoke.sh -- ./Compass-x86_64.AppImage
+          EXPECT_PROVENANCE=appimage scripts/packaging/smoke.sh -- ./Compass-x86_64.AppImage
 
       - uses: actions/upload-artifact@v4.6.2
         with:

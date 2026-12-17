@@ -6,7 +6,8 @@
 #   1. layout  -- with --prefix, every file the Flatpak ships is where the
 #                 engine looks for it (scripts/packaging/install-rust-engine.sh
 #                 is the list);
-#   2. version -- `compass --version` runs;
+#   2. version -- `compass --version` runs, and with EXPECT_PROVENANCE set,
+#                 `compass version` names a commit and that provenance;
 #   3. schema  -- `compass config schema` is the published schema;
 #   4. doctor  -- `doctor --json` produces a report, and `doctor --check-only`
 #                 FAILS here, because a CI container has no display, bus or
@@ -24,6 +25,11 @@
 #   FUSE), or `flatpak run org.tunaos.compass`. --libexecdir defaults to
 #   PREFIX/libexec. REQUIRE_RUNTIME=1 also requires the extension runtime
 #   bundle.
+#
+#   EXPECT_PROVENANCE=NAME (appimage, flatpak) is set by the workflows that
+#   build a release output: `compass version` and the bug report name the
+#   build, so one that says `commit unknown` or `Provenance: local` was
+#   built without COMPASS_GIT_COMMIT and COMPASS_PROVENANCE.
 #
 #   --keep-env skips the private home and runtime directory, for a COMMAND
 #   that needs the real ones (flatpak run does); --socket then names a socket
@@ -124,6 +130,14 @@ if version="$("${compass[@]}" --version)" && [[ "$version" == compass\ * ]]; the
   pass "--version: $version"
 else
   fail "--version did not print a version: ${version:-<nothing>}"
+fi
+if [ -n "${EXPECT_PROVENANCE:-}" ]; then
+  about="$("${compass[@]}" version || true)"
+  if [[ "$about" == *"Provenance: $EXPECT_PROVENANCE"* && "$about" != *"(commit unknown)"* ]]; then
+    pass "version names the build: $(echo "$about" | tr '\n' ' ')"
+  else
+    fail "version does not name a commit and provenance $EXPECT_PROVENANCE: ${about:-<nothing>}"
+  fi
 fi
 
 # --- 3. schema ---------------------------------------------------------------
