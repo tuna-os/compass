@@ -53,6 +53,11 @@ const PROBE_DEADLINE: Duration = Duration::from_secs(6);
 const TRANSIENT_RETRY: Duration = Duration::from_secs(5);
 const TRANSIENT_RETRIES: u8 = 3;
 
+/// How long a `List` that found the service busy waits before it is tried
+/// again, doubling each time, and how many times.
+const BUSY_BACKOFF: Duration = Duration::from_millis(100);
+const BUSY_RETRIES: u32 = 3;
+
 /// How long [`ask_again`] waits for the probe it asked for.
 const ASK_AGAIN_DEADLINE: Duration = Duration::from_secs(8);
 
@@ -333,6 +338,10 @@ pub(super) async fn supervise(control: Arc<Control>) {
 pub(super) async fn supervise_with(control: Arc<Control>, history: TunaHistory) {
     let desktop = control.desktop();
     *lock(&desktop.client) = Some(history.clone());
+    let _follow = AbortOnDrop(tokio::spawn(forget_on_change(
+        Arc::clone(&control),
+        history.clone(),
+    )));
     let mut watcher = match Watcher::connect(&history).await {
         Ok(watcher) => Some(watcher),
         Err(error) => {
@@ -388,6 +397,27 @@ pub(crate) async fn ask_again(control: &Control) {
     probed.borrow_and_update();
     desktop.ask_again.notify_one();
     let _ = tokio::time::timeout(ASK_AGAIN_DEADLINE, probed.changed()).await;
+}
+
+/// Aborts its task when dropped, so following the service ends with the
+/// supervisor.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Drops the last listing whenever the service says the history changed. The
+/// signal carries only a generation, so the next request lists again.
+async fn forget_on_change(control: Arc<Control>, history: TunaHistory) {
+    let Ok(mut changes) = history.changes().await else {
+        return;
+    };
+    while changes.next().await.is_some() {
+        *lock(&control.desktop().listing) = Arc::default();
+    }
 }
 
 /// What made the backend worth probing again.
@@ -598,11 +628,26 @@ fn answered(control: &Control) {
     }
 }
 
+/// `List`, tried again with a growing wait while the service is too busy.
+async fn list_patiently(client: &TunaHistory) -> Result<Vec<HistoryItem>, HistoryError> {
+    let mut wait = BUSY_BACKOFF;
+    for _ in 0..BUSY_RETRIES {
+        match client.list(0, LIST_ALL).await {
+            Err(HistoryError::TooBusy) => {
+                tokio::time::sleep(wait).await;
+                wait *= 2;
+            }
+            other => return other,
+        }
+    }
+    client.list(0, LIST_ALL).await
+}
+
 async fn listing(
     control: &Control,
     client: &TunaHistory,
 ) -> Result<Arc<Vec<HistoryItem>>, Response> {
-    match client.list(0, LIST_ALL).await {
+    match list_patiently(client).await {
         Ok(items) => {
             answered(control);
             let items = Arc::new(items);
