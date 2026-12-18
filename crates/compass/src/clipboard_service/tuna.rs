@@ -53,6 +53,11 @@ const PROBE_DEADLINE: Duration = Duration::from_secs(6);
 const TRANSIENT_RETRY: Duration = Duration::from_secs(5);
 const TRANSIENT_RETRIES: u8 = 3;
 
+/// How long a `List` that found the service busy waits before it is tried
+/// again, doubling each time, and how many times.
+const BUSY_BACKOFF: Duration = Duration::from_millis(100);
+const BUSY_RETRIES: u32 = 3;
+
 /// How long [`ask_again`] waits for the probe it asked for.
 const ASK_AGAIN_DEADLINE: Duration = Duration::from_secs(8);
 
@@ -73,6 +78,9 @@ pub struct Desktop {
     /// The last listing, so the detail pane and its content need no second
     /// call for an entry the view has just listed.
     listing: Mutex<Arc<Vec<HistoryItem>>>,
+    /// Bumped on every `Changed`, so a `List` that began before it cannot
+    /// store its older answer over the clear.
+    generation: std::sync::atomic::AtomicU64,
 }
 
 impl Default for Desktop {
@@ -84,6 +92,7 @@ impl Default for Desktop {
             ask_again: tokio::sync::Notify::new(),
             probed: tokio::sync::watch::channel(0).0,
             listing: Mutex::new(Arc::new(Vec::new())),
+            generation: std::sync::atomic::AtomicU64::new(0),
         }
     }
 }
@@ -333,6 +342,10 @@ pub(super) async fn supervise(control: Arc<Control>) {
 pub(super) async fn supervise_with(control: Arc<Control>, history: TunaHistory) {
     let desktop = control.desktop();
     *lock(&desktop.client) = Some(history.clone());
+    let _follow = AbortOnDrop(tokio::spawn(forget_on_change(
+        Arc::clone(&control),
+        history.clone(),
+    )));
     let mut watcher = match Watcher::connect(&history).await {
         Ok(watcher) => Some(watcher),
         Err(error) => {
@@ -388,6 +401,40 @@ pub(crate) async fn ask_again(control: &Control) {
     probed.borrow_and_update();
     desktop.ask_again.notify_one();
     let _ = tokio::time::timeout(ASK_AGAIN_DEADLINE, probed.changed()).await;
+}
+
+/// Aborts its task when dropped, so following the service ends with the
+/// supervisor.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Drops the last listing whenever the service says the history changed. The
+/// signal carries only a generation, so the next request lists again.
+async fn forget_on_change(control: Arc<Control>, history: TunaHistory) {
+    let mut changes = match history.changes().await {
+        Ok(changes) => changes,
+        Err(error) => {
+            tracing::info!(
+                error = error.kind(),
+                "cannot follow Tuna history changes; listings are not cached across changes"
+            );
+            return;
+        }
+    };
+    while changes.next().await.is_some() {
+        let desktop = control.desktop();
+        let mut listing = lock(&desktop.listing);
+        desktop
+            .generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        *listing = Arc::default();
+    }
+    tracing::info!("Tuna history change stream ended; cached listings may go stale");
 }
 
 /// What made the backend worth probing again.
@@ -598,15 +645,35 @@ fn answered(control: &Control) {
     }
 }
 
+/// `List`, tried again with a growing wait while the service is too busy.
+async fn list_patiently(client: &TunaHistory) -> Result<Vec<HistoryItem>, HistoryError> {
+    let mut wait = BUSY_BACKOFF;
+    for _ in 0..BUSY_RETRIES {
+        match client.list(0, LIST_ALL).await {
+            Err(HistoryError::TooBusy) => {
+                tokio::time::sleep(wait).await;
+                wait *= 2;
+            }
+            other => return other,
+        }
+    }
+    client.list(0, LIST_ALL).await
+}
+
 async fn listing(
     control: &Control,
     client: &TunaHistory,
 ) -> Result<Arc<Vec<HistoryItem>>, Response> {
-    match client.list(0, LIST_ALL).await {
+    let desktop = control.desktop();
+    let started = desktop.generation.load(std::sync::atomic::Ordering::SeqCst);
+    match list_patiently(client).await {
         Ok(items) => {
             answered(control);
             let items = Arc::new(items);
-            *lock(&control.desktop().listing) = Arc::clone(&items);
+            let mut listing = lock(&desktop.listing);
+            if desktop.generation.load(std::sync::atomic::Ordering::SeqCst) == started {
+                *listing = Arc::clone(&items);
+            }
             Ok(items)
         }
         Err(error) => Err(refused(control, &error)),

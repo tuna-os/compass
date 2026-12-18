@@ -274,6 +274,19 @@ impl Served {
             .expect("PropertiesChanged");
     }
 
+    /// Says the history changed, as Tuna does on every copy.
+    async fn changed(&self, generation: u64) {
+        let iface = self
+            .connection
+            .object_server()
+            .interface::<_, Fake>(history::HISTORY_PATH)
+            .await
+            .expect("interface");
+        Fake::changed(iface.signal_emitter(), generation)
+            .await
+            .expect("Changed");
+    }
+
     fn refuse(&self, refuse: Option<Refuse>) {
         lock(&self.state).refuse = refuse;
     }
@@ -789,4 +802,51 @@ fn the_interface_name_is_tunas() {
     assert_eq!(HISTORY_INTERFACE, "org.tuna.Shell.ClipboardHistory1");
     assert_eq!(history::HISTORY_SERVICE, "org.tuna.Shell.ClipboardHistory");
     assert_eq!(history::HISTORY_PATH, "/org/tuna/Shell/ClipboardHistory");
+}
+
+#[tokio::test]
+async fn a_changed_signal_drops_the_cached_listing() {
+    let Some(bus) = bus_or_skip("a_changed_signal_drops") else {
+        return;
+    };
+    let served = Served::start(&bus, true, None).await;
+    let (control, task) = supervised(&bus, UserChoice::Unset).await;
+    let client = serving(&control).expect("in use");
+
+    list(&control, &client, "", 10, None).await;
+    assert!(control.desktop().cached(3).is_some());
+    // Let the follower subscribe before the signal is sent.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    served.changed(7).await;
+    let deadline = tokio::time::Instant::now() + DEADLINE;
+    while control.desktop().cached(3).is_some() {
+        assert!(tokio::time::Instant::now() < deadline, "listing kept");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    task.abort();
+}
+
+#[tokio::test]
+async fn a_busy_list_is_tried_again_and_gets_through() {
+    let Some(bus) = bus_or_skip("a_busy_list_is_tried_again") else {
+        return;
+    };
+    let served = Served::start(&bus, true, None).await;
+    let (control, task) = supervised(&bus, UserChoice::Unset).await;
+    let client = serving(&control).expect("in use");
+
+    served.refuse(Some(Refuse::TooBusy));
+    let lifted = {
+        let state = Arc::clone(&served.state);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            lock(&state).refuse = None;
+        })
+    };
+    let Response::ClipboardHistory { entries } = list(&control, &client, "", 10, None).await else {
+        panic!("busy is waited out");
+    };
+    assert_eq!(entries.len(), 3);
+    lifted.await.expect("lifted");
+    task.abort();
 }
