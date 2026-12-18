@@ -119,6 +119,16 @@ impl Desktop {
         lock(&self.client).clone()
     }
 
+    /// Drops the last listing, so the next request lists again. Bumping the
+    /// generation keeps a `List` that began earlier from storing its older
+    /// answer over the clear.
+    fn forget_listing(&self) {
+        let mut listing = lock(&self.listing);
+        self.generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        *listing = Arc::default();
+    }
+
     fn cached(&self, id: u64) -> Option<HistoryItem> {
         lock(&self.listing)
             .iter()
@@ -427,12 +437,7 @@ async fn forget_on_change(control: Arc<Control>, history: TunaHistory) {
         }
     };
     while changes.next().await.is_some() {
-        let desktop = control.desktop();
-        let mut listing = lock(&desktop.listing);
-        desktop
-            .generation
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        *listing = Arc::default();
+        control.desktop().forget_listing();
     }
     tracing::info!("Tuna history change stream ended; cached listings may go stale");
 }
@@ -619,6 +624,11 @@ pub(crate) fn refusal_message(error: &HistoryError) -> &'static str {
 /// A refusal as the view's error, after the backend has taken it in.
 fn refused(control: &Control, error: &HistoryError) -> Response {
     note_error(control, error);
+    if matches!(error, HistoryError::NotFound) {
+        // The view still shows an entry the service has dropped: list again
+        // rather than serve it from the last listing.
+        control.desktop().forget_listing();
+    }
     let kind = match error {
         HistoryError::NotFound => ErrorKind::BadRequest,
         HistoryError::NotAllowed | HistoryError::Disabled | HistoryError::Locked => {
