@@ -985,6 +985,7 @@ impl ApplicationBackend for DaemonBackend {
                         id: provider.id,
                         desktop_id: provider.desktop_id,
                         enabled: provider.enabled,
+                        unreachable_bus_name: provider.unreachable_bus_name,
                     })
                     .collect()),
                 other => Err(format!("Unexpected answer from the engine: {other:?}")),

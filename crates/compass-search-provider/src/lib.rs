@@ -73,6 +73,22 @@ pub enum Error {
     },
 }
 
+impl Error {
+    /// Whether the bus has no such service and cannot start one. In a sandbox
+    /// this is the usual sign that the provider's bus name is not granted.
+    #[must_use]
+    pub fn is_service_unknown(&self) -> bool {
+        const NAME: &str = "org.freedesktop.DBus.Error.ServiceUnknown";
+        match self {
+            Self::Bus(zbus::Error::MethodError(name, ..)) => name.as_str() == NAME,
+            Self::Bus(zbus::Error::FDO(error)) => {
+                matches!(**error, zbus::fdo::Error::ServiceUnknown(_))
+            }
+            _ => false,
+        }
+    }
+}
+
 /// One installed provider, as its `.ini` describes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderInfo {
@@ -300,6 +316,12 @@ pub struct ProviderResults {
     pub results: Vec<ResultMeta>,
 }
 
+enum Outcome {
+    Answered((ProviderResults, Vec<String>)),
+    Unknown(String),
+    Failed,
+}
+
 /// A client for every provider on one session bus.
 #[derive(Debug, Clone)]
 pub struct SearchProviders {
@@ -459,7 +481,20 @@ impl SearchProviders {
         terms: &[String],
         previous: &HashMap<String, Vec<String>>,
     ) -> Vec<(ProviderResults, Vec<String>)> {
-        join_all(providers.iter().map(|provider| {
+        self.search_reporting(providers, terms, previous).await.0
+    }
+
+    /// Like [`Self::search_with_previous`], also returning the ids of the
+    /// providers whose bus name is unknown ([`Error::is_service_unknown`]).
+    /// Those are not logged here: the caller decides how often to say so.
+    /// Every other failure is logged and the provider left out.
+    pub async fn search_reporting(
+        &self,
+        providers: &[ProviderInfo],
+        terms: &[String],
+        previous: &HashMap<String, Vec<String>>,
+    ) -> (Vec<(ProviderResults, Vec<String>)>, Vec<String>) {
+        let outcomes = join_all(providers.iter().map(|provider| {
             let prev = previous.get(&provider.id).map(Vec::as_slice);
             async move {
                 let search = self.search_one_with_ids(provider, terms, prev);
@@ -471,19 +506,26 @@ impl SearchProviders {
                         })
                     });
                 match answer {
-                    Ok(answer) => Some(answer),
+                    Ok(answer) => Outcome::Answered(answer),
+                    Err(err) if err.is_service_unknown() => Outcome::Unknown(provider.id.clone()),
                     Err(err) => {
                         tracing::warn!(provider = %provider.id, %err, "search provider failed");
-                        None
+                        Outcome::Failed
                     }
                 }
             }
         }))
-        .await
-        .into_iter()
-        .flatten()
-        .filter(|(answer, _)| !answer.results.is_empty())
-        .collect()
+        .await;
+        let mut answers = Vec::new();
+        let mut unknown = Vec::new();
+        for outcome in outcomes {
+            match outcome {
+                Outcome::Answered(answer) if !answer.0.results.is_empty() => answers.push(answer),
+                Outcome::Unknown(id) => unknown.push(id),
+                Outcome::Answered(_) | Outcome::Failed => {}
+            }
+        }
+        (answers, unknown)
     }
 
     /// Asks the provider to open a result (`ActivateResult`).
@@ -538,6 +580,18 @@ mod tests {
     use super::*;
 
     const INI: &str = "[Shell Search Provider]\nDesktopId=org.tunaos.Letters.desktop\nBusName=org.tunaos.Letters.SearchProvider\nObjectPath=/org/tunaos/Letters/SearchProvider\nVersion=2\n";
+
+    #[test]
+    fn service_unknown_is_told_apart_from_other_bus_errors() {
+        let unknown = Error::Bus(zbus::fdo::Error::ServiceUnknown("x".into()).into());
+        assert!(unknown.is_service_unknown());
+        let other = Error::Bus(zbus::fdo::Error::AccessDenied("x".into()).into());
+        assert!(!other.is_service_unknown());
+        let slow = Error::Timeout {
+            bus_name: "x".into(),
+        };
+        assert!(!slow.is_service_unknown());
+    }
 
     #[test]
     fn parses_a_description() {

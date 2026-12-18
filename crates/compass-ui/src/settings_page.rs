@@ -161,6 +161,21 @@ pub struct ProviderEntry {
     pub is_group: bool,
     /// Its items, in index order.
     pub items: Vec<ItemEntry>,
+    /// A line under the subtitle, such as how to reach a provider the sandbox
+    /// blocks.
+    pub note: Option<String>,
+}
+
+impl ProviderEntry {
+    /// The line under the title: its origin and size, then any [`Self::note`].
+    #[must_use]
+    pub fn subtitle(&self) -> String {
+        let base = format!("{} · {} items", self.provenance, self.items.len());
+        match &self.note {
+            Some(note) => format!("{base}\n{note}"),
+            None => base,
+        }
+    }
 }
 
 /// What the content pane shows.
@@ -752,6 +767,7 @@ pub fn providers_of_with_search(
                         != Some(false),
                     is_group: extension.is_none(),
                     items: Vec::new(),
+                    note: None,
                 });
                 providers.len() - 1
             }
@@ -780,6 +796,7 @@ pub fn providers_of_with_search(
                 enabled: config.providers.get(id).and_then(|p| p.enabled) != Some(false),
                 is_group: true,
                 items: Vec::new(),
+                note: None,
             });
         }
     }
@@ -807,6 +824,9 @@ pub fn providers_of_with_search(
             enabled,
             is_group: false,
             items: Vec::new(),
+            note: sp.unreachable_bus_name.as_ref().map(|bus_name| {
+                format!("Not reachable. In a Flatpak, run: flatpak override --talk-name={bus_name}")
+            }),
         });
     }
     providers
@@ -840,6 +860,7 @@ mod tests {
                     shortcut: None,
                     has_preferences: false,
                 }],
+                note: None,
             },
             ProviderEntry {
                 id: "@me/notes".into(),
@@ -848,6 +869,7 @@ mod tests {
                 enabled: true,
                 is_group: false,
                 items: vec![],
+                note: None,
             },
         ]
     }

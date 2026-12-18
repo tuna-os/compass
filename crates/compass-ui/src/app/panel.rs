@@ -812,6 +812,7 @@ impl LauncherApp {
                             id: provider_id.clone(),
                             desktop_id: group.desktop_id.clone(),
                             enabled: true,
+                            unreachable_bus_name: None,
                         });
                 }
                 self.panel = None;

@@ -9,6 +9,8 @@ pub struct SearchProviderSummary {
     pub desktop_id: Option<String>,
     /// Whether the provider is currently enabled.
     pub enabled: bool,
+    /// Bus name the bus did not know on the last search, if any.
+    pub unreachable_bus_name: Option<String>,
 }
 
 /// Icon reference for a `SearchProvider2` result.

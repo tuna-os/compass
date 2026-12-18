@@ -418,3 +418,69 @@ async fn gnome_switches_order_and_a_slow_provider_shape_the_answer() {
 
     drop(servers);
 }
+
+/// A provider the bus does not know (a Flatpak without its `--talk-name`) is
+/// not asked again on every keystroke: it is marked unreachable, listed with
+/// its bus name, and left alone even once it appears, until a rescan.
+#[tokio::test]
+async fn a_provider_the_bus_does_not_know_is_skipped_until_rescan() {
+    let Some(bus) = bus::start_or_skip("a_provider_the_bus_does_not_know_is_skipped_until_rescan")
+    else {
+        return;
+    };
+    let client_conn = zbus::connection::Builder::address(bus.address())
+        .unwrap()
+        .build()
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let state = Arc::new(RwLock::new(EngineState::with_index(
+        AppIndex::builder().dir(dir.path()).build(),
+        Box::new(JsonFrecencyStore::in_memory(Arc::new(SystemClock))),
+        SocketPath::exact(dir.path().join("ipc.sock")),
+        50,
+    )));
+    let provider = ProviderInfo {
+        id: "org.mock.Late".to_owned(),
+        desktop_id: Some("org.mock.Late.desktop".to_owned()),
+        bus_name: "org.mock.Late".to_owned(),
+        object_path: "/org/mock/Late".to_owned(),
+        version: 2,
+        default_disabled: false,
+    };
+    state
+        .read()
+        .await
+        .set_search_providers(vec![provider], Some(client_conn), None)
+        .await;
+    let search = |query: &str| {
+        handle(
+            &state,
+            Request::SearchProviders {
+                query: query.to_owned(),
+            },
+        )
+    };
+    let listed_bus_name = || async {
+        match handle(&state, Request::ListSearchProviders).await {
+            Response::SearchProviders { providers } => providers[0].unreachable_bus_name.clone(),
+            other => panic!("unexpected ListSearchProviders answer: {other:?}"),
+        }
+    };
+
+    assert_eq!(listed_bus_name().await, None);
+    let first = search("budget").await;
+    assert!(matches!(&first, Response::SearchProviderResults { groups } if groups.is_empty()));
+    assert_eq!(listed_bus_name().await.as_deref(), Some("org.mock.Late"));
+
+    let (_late, _) = serve_named(bus.address(), "Late", Duration::ZERO).await;
+    match search("budget plan").await {
+        Response::SearchProviderResults { groups } => {
+            assert!(
+                groups.is_empty(),
+                "the unreachable provider was queried again"
+            );
+        }
+        other => panic!("unexpected SearchProviders answer: {other:?}"),
+    }
+}
