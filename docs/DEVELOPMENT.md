@@ -238,6 +238,9 @@ making a change to understand which crate owns the logic you're modifying.
 
 Logic that a test would want to check belongs in a testable crate, not in the UI.
 
+The Actions cache budget, and the plan to cut it, is in
+[`docs/rust-engine/CI-CACHES.md`](rust-engine/CI-CACHES.md).
+
 ## Architecture Decisions
 
 Key design decisions are recorded in [docs/rust-engine/adr/](rust-engine/adr/). Read these before
