@@ -62,8 +62,8 @@
     "verdict": "rendered"
   },
   "store.raycast.todoist:home": {
-    "verdict": "needs-sign-in",
-    "why": "waiting on an OAuth sign-in in the browser"
+    "verdict": "timeout",
+    "why": "drew nothing: the sign-in prompt depends on the network and the host runner did not answer in time"
   },
   "store.raycast.translate:translate": {
     "verdict": "rendered",
@@ -338,7 +338,8 @@
     "why": "Remind Me crashed: Error: EACCES: permission denied, mkdir '/tmp/tmp.6e64FjtJZQ/data/vicinae-reminders'"
   },
   "store.vicinae.rodalies:departures": {
-    "verdict": "rendered"
+    "verdict": "rendered-empty",
+    "why": "only ever drew an empty frame when the runner's egress to the departures API does not answer"
   },
   "store.vicinae.screen-mirror:mirror-screen": {
     "verdict": "rendered"
@@ -400,8 +401,7 @@
     "verdict": "rendered"
   },
   "store.vicinae.wikipedia:open-page": {
-    "verdict": "error-toast",
-    "why": "Page not found: Linux (the Wikipedia API rate-limits shared egress; it renders when the API answers)"
+    "verdict": "rendered"
   },
   "store.vicinae.wiktionary:define": {
     "verdict": "crashed",
