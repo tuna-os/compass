@@ -850,3 +850,30 @@ async fn a_busy_list_is_tried_again_and_gets_through() {
     lifted.await.expect("lifted");
     task.abort();
 }
+
+#[test]
+fn a_missing_entry_drops_the_cached_listing_so_the_view_lists_again() {
+    let control = Control::new(&Settings::default());
+    let desktop = control.desktop();
+    *lock(&desktop.listing) = Arc::new(vec![item(3, "text", "gone soon")]);
+    assert!(desktop.cached(3).is_some());
+
+    let response = refused(&control, &HistoryError::NotFound);
+
+    assert!(message(&response).contains("no longer"));
+    assert!(
+        desktop.cached(3).is_none(),
+        "the entry the service no longer has must not be served from the cache"
+    );
+}
+
+#[test]
+fn a_busy_service_keeps_the_cached_listing() {
+    let control = Control::new(&Settings::default());
+    let desktop = control.desktop();
+    *lock(&desktop.listing) = Arc::new(vec![item(3, "text", "still there")]);
+
+    refused(&control, &HistoryError::TooBusy);
+
+    assert!(desktop.cached(3).is_some());
+}
