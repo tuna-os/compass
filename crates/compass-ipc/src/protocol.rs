@@ -1814,6 +1814,11 @@ pub struct SearchProviderSummary {
     pub desktop_id: Option<String>,
     /// Whether the provider is currently enabled.
     pub enabled: bool,
+    /// The provider's bus name when the bus did not know it on the last
+    /// search (a sandbox without a `--talk-name` grant, or an app that is not
+    /// installed). Cleared when the list is rescanned.
+    #[serde(default)]
+    pub unreachable_bus_name: Option<String>,
 }
 
 /// Icon reference for a `SearchProvider2` result. (v30.)

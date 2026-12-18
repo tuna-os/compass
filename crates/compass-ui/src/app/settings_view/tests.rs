@@ -910,6 +910,7 @@ fn search_providers_appear_in_settings_and_toggle_persists() {
             id: "org.tunaos.letters".to_owned(),
             desktop_id: Some("org.tunaos.letters.desktop".to_owned()),
             enabled: true,
+            unreachable_bus_name: None,
         }],
         ..TestBackend::default()
     });

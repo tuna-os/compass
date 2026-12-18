@@ -9,7 +9,7 @@
 //! does not answer within the client's timeout is left out of that answer;
 //! the launcher shows its own results meanwhile.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock as SyncRwLock};
 use std::time::{Duration, Instant};
@@ -50,6 +50,10 @@ struct GnomeCache {
 struct ProviderState {
     providers: Vec<ProviderInfo>,
     root_config: RootConfig,
+    /// Provider ids whose bus name the bus did not know (`ServiceUnknown`),
+    /// skipped until the next rescan so a provider the sandbox cannot reach
+    /// costs one warning, not one per keystroke.
+    unreachable: HashSet<String>,
 }
 
 #[derive(Debug)]
@@ -97,6 +101,7 @@ impl SearchProviderService {
             state: SyncRwLock::new(ProviderState {
                 providers,
                 root_config,
+                unreachable: HashSet::new(),
             }),
             connection: Mutex::new(None),
             subsearch: Mutex::new(None),
@@ -113,6 +118,7 @@ impl SearchProviderService {
             state: SyncRwLock::new(ProviderState {
                 providers: Vec::new(),
                 root_config: RootConfig::default(),
+                unreachable: HashSet::new(),
             }),
             connection: Mutex::new(None),
             subsearch: Mutex::new(None),
@@ -132,6 +138,7 @@ impl SearchProviderService {
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.providers = providers;
+        guard.unreachable.clear();
     }
 
     /// Updates the root configuration used to decide which providers are on.
@@ -158,6 +165,7 @@ impl SearchProviderService {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             guard.providers = providers.into_iter().filter(is_other_application).collect();
             guard.providers.sort_by(|a, b| a.id.cmp(&b.id));
+            guard.unreachable.clear();
         }
         *self.connection.lock().await = connection;
         *self.subsearch.lock().await = None;
@@ -202,6 +210,10 @@ impl SearchProviderService {
                 id: provider.id.clone(),
                 desktop_id: provider.desktop_id.clone(),
                 enabled: is_enabled(&guard.root_config, gnome.as_ref(), provider),
+                unreachable_bus_name: guard
+                    .unreachable
+                    .contains(&provider.id)
+                    .then(|| provider.bus_name.clone()),
             })
             .collect()
     }
@@ -232,6 +244,7 @@ impl SearchProviderService {
         let mut active: Vec<ProviderInfo> = guard
             .providers
             .iter()
+            .filter(|provider| !guard.unreachable.contains(&provider.id))
             .filter(|provider| is_enabled(&guard.root_config, gnome, provider))
             .cloned()
             .collect();
@@ -294,9 +307,8 @@ impl SearchProviderService {
         };
 
         let client = SearchProviders::new(connection).with_timeout(self.timeout);
-        let answers = client
-            .search_with_previous(&active, &terms, &previous)
-            .await;
+        let (answers, unknown) = client.search_reporting(&active, &terms, &previous).await;
+        self.remember_unreachable(&active, &unknown);
 
         let mut next_ids = HashMap::with_capacity(answers.len());
         let mut groups = Vec::with_capacity(answers.len());
@@ -328,6 +340,27 @@ impl SearchProviderService {
         });
 
         groups
+    }
+
+    fn remember_unreachable(&self, active: &[ProviderInfo], unknown: &[String]) {
+        if unknown.is_empty() {
+            return;
+        }
+        let mut guard = self
+            .state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for provider in active.iter().filter(|p| unknown.contains(&p.id)) {
+            if guard.unreachable.insert(provider.id.clone()) {
+                tracing::warn!(
+                    provider = %provider.id,
+                    bus_name = %provider.bus_name,
+                    "search provider is not reachable; in a Flatpak, grant it with \
+                     `flatpak override --talk-name={}`",
+                    provider.bus_name
+                );
+            }
+        }
     }
 
     async fn provider_client(

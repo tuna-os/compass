@@ -1180,6 +1180,7 @@ fn all_responses() -> Vec<Response> {
                 id: "org.tunaos.letters".into(),
                 desktop_id: Some("org.tunaos.letters.desktop".into()),
                 enabled: true,
+                unreachable_bus_name: None,
             }],
         },
         Response::SearchProviderResults {

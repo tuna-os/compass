@@ -122,7 +122,13 @@ finish-args:
   - --talk-name=org.gnome.Nautilus
   - --talk-name=org.gnome.Calculator.SearchProvider
   - --talk-name=org.gnome.Settings.SearchProvider
+  # Characters answers as org.gnome.Characters on GNOME 51 and as
+  # ...BackgroundService on older releases; Weather still uses BackgroundService.
+  - --talk-name=org.gnome.Characters
   - --talk-name=org.gnome.Characters.BackgroundService
+  - --talk-name=org.gnome.Calendar
+  - --talk-name=org.gnome.Epiphany.SearchProvider
+  - --talk-name=org.gnome.Weather.BackgroundService
   - --talk-name=org.gnome.clocks
   - --talk-name=org.gnome.Contacts.SearchProvider
   - --talk-name=org.gnome.Software
