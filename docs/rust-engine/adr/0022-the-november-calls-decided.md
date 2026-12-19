@@ -68,11 +68,14 @@ engine's existing IPC socket, and the tab-search extension talks to the engine, 
 ### 4. The zvariant advisories stay ignored until our zbus 5 pins move (#326)
 
 `deny.toml` ignores RUSTSEC-2026-0370/0371/0372 (#328) because `ashpd`, `oo7`, `ksni`, `mundy`,
-`notify-rust` and `system-tray` all pin zbus 5. Unmaintained is not vulnerable, and forking six
-crates to move early is the larger risk. #326 is re-scoped to the migration: when every one of
+`notify-rust`, `system-tray`, `accesskit_unix` and `atspi` all pin zbus 5. Unmaintained is not
+vulnerable, and forking that many crates to move early is the larger risk. #326 is re-scoped to the migration: when every one of
 those publishes a zbus 6 release, move the workspace and delete the three ignores in the same
-change. As of 2026-12-19 the remaining zbus 5 holders are ksni 0.3.9, mundy 0.2.3 and
-system-tray 0.8.9; ashpd, oo7 and notify-rust are already on zbus 6.
+change. As of 2026-12-19 the upstream releases still on zbus 5 are ksni 0.3.9, mundy 0.2.3,
+system-tray 0.8.9, accesskit_unix 0.24.2 and atspi 0.30.0 (a dev dependency of
+compass-a11y-linux); the lockfile holds older ksni (0.3.6) and accesskit_unix (0.24.1). ashpd 0.14,
+oo7 0.7 and notify-rust 4.19 have zbus 6 releases, but the lockfile still resolves
+ashpd 0.12/0.13, oo7 0.5 and notify-rust 4.18 on zbus 5.19, so they also need bumping.
 
 ### 5. Performance baselines run on GitHub-hosted runners, not Depot (#309)
 
