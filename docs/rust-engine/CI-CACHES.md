@@ -32,9 +32,10 @@ The sccache GHA backend is removed. `rust.yaml` (`check`, `coverage`, `paint`,
 `suite0`) and the `perf.yaml` SLA job no longer use sccache, because each
 restores a `target` cache. `wlroots.yaml` and the `perf.yaml` upstream-compare
 job have no `target` cache, so they keep sccache on a local `SCCACHE_DIR`
-saved as one `actions/cache` entry. The `target` caches in `rust.yaml`, `perf.yaml` (suite4) and `suite1.yaml` now
-restore with `actions/cache/restore` and save with `actions/cache/save` only on
-main after a green job; `actions.lock` lists the two sub-actions. Still to do:
+saved as one `actions/cache` entry. The `target` caches in `rust.yaml`, `perf.yaml` (suite4) and
+`suite1.yaml` now restore with `actions/cache/restore` and save with
+`actions/cache/save` only on main after a green job; `actions.lock` pins them
+under their parent `actions/cache` entries. Still to do:
 save-only-on-main for flatpak-runtime and the perf caches without a `target`
 dir, the shared dev-profile key, the cleanup and the measurement below.
 
