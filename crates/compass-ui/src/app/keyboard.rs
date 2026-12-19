@@ -58,6 +58,29 @@ impl LauncherApp {
                         _ => Task::none(),
                     };
                 }
+                // Opening the agent asks here too, the engine having said it
+                // has not been allowed.
+                if self.agent_confirm.is_some() {
+                    return match key.as_ref() {
+                        Key::Named(Named::Enter) if modifiers.control() => {
+                            Task::done(Message::AgentConfirmAnswered { remember: true })
+                        }
+                        Key::Named(Named::Enter) => {
+                            Task::done(Message::AgentConfirmAnswered { remember: false })
+                        }
+                        Key::Named(Named::Escape) => {
+                            self.agent_confirm = None;
+                            focus_search()
+                        }
+                        _ => Task::none(),
+                    };
+                }
+                if key.as_ref() == Key::Named(Named::Tab)
+                    && !modifiers.shift()
+                    && let Some(task) = self.tab_into_agent()
+                {
+                    return task;
+                }
                 if self.confirm.is_some() {
                     return match key.as_ref() {
                         Key::Named(Named::Enter) => self.run_confirmed(),
@@ -255,6 +278,12 @@ impl LauncherApp {
                 }
                 if !panel_key && matches!(self.page, Page::Grants(_)) {
                     return self.grants_page_key(key, modifiers);
+                }
+                if !panel_key && matches!(self.page, Page::AiModels(_)) {
+                    return self.ai_models_page_key(key, modifiers);
+                }
+                if !panel_key && matches!(self.page, Page::AiSearch(_)) {
+                    return self.ai_search_page_key(key, modifiers);
                 }
                 if !panel_key && matches!(self.page, Page::Tray(_)) {
                     return self.tray_page_key(key, modifiers);
@@ -849,6 +878,7 @@ mod quick_launch_tests {
                 | RootRow::Script(_)
                 | RootRow::RhaiScript(_)
                 | RootRow::Fallback(_)
+                | RootRow::SearchProvider(_, _)
                 | RootRow::Calculator
                 | RootRow::Update => None,
             })

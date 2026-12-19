@@ -112,7 +112,8 @@ const loadEnviron = (
 			if (api === BrowserExtension) return data.capabilities.browserExtension;
 			if (api === Wallpaper) return data.capabilities.wallpaper;
 			if (api === FileSearch) return data.capabilities.fileSearch;
-			if (api === AI) return false; // not supported yet
+			// A local endpoint, turned on in the settings (compass#531).
+			if (api === AI) return data.capabilities.ai === true;
 
 			return false;
 		},

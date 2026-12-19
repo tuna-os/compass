@@ -497,6 +497,7 @@ fn all_requests() -> Vec<Request> {
             hold: false,
         },
         Request::ClipboardStatus,
+        Request::ClipboardAskAgain,
         Request::BrowserTabs {
             browser_id: "org.mozilla.firefox".into(),
             tabs: vec![compass_ipc::BrowserTab {
@@ -508,6 +509,28 @@ fn all_requests() -> Vec<Request> {
         },
         Request::BrowserFocusWait {
             browser_id: "org.mozilla.firefox".into(),
+        },
+        Request::DefaultAgent,
+        Request::RunAgent {
+            prompt: Some("-p why is CI red? \"quoted\" 'single' ünïcode".into()),
+            consent: compass_ipc::AgentConsent::Remembered,
+        },
+        Request::RunAgent {
+            prompt: None,
+            consent: compass_ipc::AgentConsent::Always,
+        },
+        Request::ListSearchProviders,
+        Request::SearchProviders {
+            query: "quarterly report".into(),
+        },
+        Request::ActivateSearchProviderResult {
+            provider_id: "org.tunaos.letters".into(),
+            result_id: "doc-1".into(),
+            terms: vec!["quarterly".into(), "report".into()],
+        },
+        Request::LaunchSearchProvider {
+            provider_id: "org.tunaos.letters".into(),
+            terms: vec!["quarterly".into()],
         },
     ]
 }
@@ -1069,6 +1092,12 @@ fn all_responses() -> Vec<Response> {
         Response::ClipboardMonitoring {
             supported: true,
             enabled: false,
+            notice: None,
+        },
+        Response::ClipboardMonitoring {
+            supported: true,
+            enabled: true,
+            notice: Some(compass_ipc::ClipboardNotice::NotAllowed),
         },
         Response::Fonts {
             fonts: vec![compass_ipc::FontEntry {
@@ -1135,6 +1164,39 @@ fn all_responses() -> Vec<Response> {
         }),
         Response::BrowserFocus { tab_id: Some(7) },
         Response::BrowserFocus { tab_id: None },
+        Response::DefaultAgent {
+            agent: Some(compass_ipc::AgentInfo {
+                id: "claude".into(),
+                name: "Claude Code".into(),
+            }),
+        },
+        Response::DefaultAgent { agent: None },
+        Response::AgentConsentNeeded {
+            program: "claude".into(),
+            name: "Claude Code".into(),
+        },
+        Response::SearchProviders {
+            providers: vec![compass_ipc::SearchProviderSummary {
+                id: "org.tunaos.letters".into(),
+                desktop_id: Some("org.tunaos.letters.desktop".into()),
+                enabled: true,
+                unreachable_bus_name: None,
+            }],
+        },
+        Response::SearchProviderResults {
+            groups: vec![compass_ipc::SearchProviderGroup {
+                provider_id: "org.tunaos.letters".into(),
+                desktop_id: Some("org.tunaos.letters.desktop".into()),
+                results: vec![compass_ipc::SearchProviderHit {
+                    id: "doc-1".into(),
+                    name: "Quarterly Report".into(),
+                    description: Some("~/Documents/report.odt".into()),
+                    icon: Some(compass_ipc::SearchProviderIcon::Themed(
+                        "x-office-document".into(),
+                    )),
+                }],
+            }],
+        },
     ]
 }
 
@@ -1269,8 +1331,15 @@ fn request_variants_are_exhaustive() {
             | Request::LauncherShortcut { .. }
             | Request::LoginStart { .. }
             | Request::ClipboardStatus
+            | Request::ClipboardAskAgain
             | Request::BrowserTabs { .. }
             | Request::BrowserFocusWait { .. }
+            | Request::DefaultAgent
+            | Request::RunAgent { .. }
+            | Request::ListSearchProviders
+            | Request::SearchProviders { .. }
+            | Request::ActivateSearchProviderResult { .. }
+            | Request::LaunchSearchProvider { .. }
             | Request::WindowOutcome(_) => {}
         }
     }
@@ -1343,6 +1412,10 @@ fn response_variants_are_exhaustive() {
             | Response::LoginStart { .. }
             | Response::ClipboardStatus(_)
             | Response::BrowserFocus { .. }
+            | Response::DefaultAgent { .. }
+            | Response::AgentConsentNeeded { .. }
+            | Response::SearchProviders { .. }
+            | Response::SearchProviderResults { .. }
             | Response::Window(_) => {}
         }
     }

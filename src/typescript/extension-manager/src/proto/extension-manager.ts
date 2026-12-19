@@ -41,6 +41,7 @@ export type Capabilities = {
 	windowManagement: boolean;
 	wallpaper: boolean;
 	fileSearch: boolean;
+	ai?: boolean;
 }
 
 export type LaunchEventData = {

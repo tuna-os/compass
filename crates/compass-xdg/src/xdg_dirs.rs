@@ -88,6 +88,24 @@ pub fn home_dir() -> Option<PathBuf> {
     dirs::home_dir()
 }
 
+/// Data root directories, in precedence order, dropping duplicates and keeping the first occurrence.
+fn unique_roots(
+    data_home: Option<PathBuf>,
+    data_dirs: Vec<PathBuf>,
+    sandbox_roots: Vec<PathBuf>,
+) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Some(home) = data_home {
+        roots.push(home);
+    }
+    roots.extend(data_dirs);
+    roots.extend(sandbox_roots);
+
+    let mut seen = std::collections::HashSet::new();
+    roots.retain(|dir| seen.insert(dir.clone()));
+    roots
+}
+
 /// Joins `leaf` onto every root, in order, dropping duplicates and keeping the first occurrence.
 fn dirs_for(
     data_home: Option<PathBuf>,
@@ -95,21 +113,19 @@ fn dirs_for(
     sandbox_roots: Vec<PathBuf>,
     leaf: &str,
 ) -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = Vec::new();
+    unique_roots(data_home, data_dirs, sandbox_roots)
+        .into_iter()
+        .map(|root| root.join(leaf))
+        .collect()
+}
 
-    if let Some(home) = data_home {
-        dirs.push(home.join(leaf));
-    }
-    for dir in data_dirs {
-        dirs.push(dir.join(leaf));
-    }
-    for root in sandbox_roots {
-        dirs.push(root.join(leaf));
-    }
-
-    let mut seen = std::collections::HashSet::new();
-    dirs.retain(|dir| seen.insert(dir.clone()));
-    dirs
+/// The XDG data root directories, in precedence order: `$XDG_DATA_HOME`, then each entry of
+/// `$XDG_DATA_DIRS`, then — inside a Flatpak only — [`sandbox_data_roots`].
+///
+/// Duplicates are removed, keeping the first occurrence.
+#[must_use]
+pub fn data_roots() -> Vec<PathBuf> {
+    unique_roots(data_home(), data_dirs(), sandbox_data_roots())
 }
 
 /// `/usr/local/share:/usr/share`, the specified fallback for an unset `$XDG_DATA_DIRS`.
@@ -290,8 +306,7 @@ mod tests {
     ///
     /// `host-os` is excluded because it is a Flatpak keyword rather than a path — what it
     /// exposes, `/run/host/usr`, is asserted by name above.
-    #[test]
-    fn flatpak_manifest_grants_are_searched() {
+    fn assert_manifest_grants_searched(leaf: &str, min_expected: usize) {
         let manifest = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../packaging/flatpak/org.tunaos.compass.yaml"
@@ -304,16 +319,17 @@ mod tests {
             None,
             Vec::new(),
             sandbox_data_roots_for(true, Some(home)),
-            "applications",
+            leaf,
         );
 
+        let suffix = format!("/{leaf}");
         let mut checked = 0;
         for line in text.lines() {
             let Some(grant) = line.trim().strip_prefix("- --filesystem=") else {
                 continue;
             };
             let grant = grant.split(':').next().unwrap_or_default();
-            if !grant.ends_with("/applications") {
+            if !grant.ends_with(&suffix) {
                 continue;
             }
 
@@ -333,10 +349,20 @@ mod tests {
         }
 
         assert!(
-            checked >= 4,
-            "parsed only {checked} application grants from the manifest; the parser has probably \
+            checked >= min_expected,
+            "parsed only {checked} {leaf} grants from the manifest; the parser has probably \
              drifted from its format and this test is no longer checking anything"
         );
+    }
+
+    #[test]
+    fn flatpak_manifest_grants_are_searched() {
+        assert_manifest_grants_searched("applications", 4);
+    }
+
+    #[test]
+    fn flatpak_search_provider_grants_are_searched() {
+        assert_manifest_grants_searched("gnome-shell/search-providers", 3);
     }
 
     /// Every granted Flatpak `exports` tree needs its `app` tree granted too.

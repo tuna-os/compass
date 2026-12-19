@@ -111,8 +111,17 @@ use serde::{Deserialize, Serialize};
 /// run a command asks first, and "Always Allow" is remembered per command
 /// ([`Request::LinkCommandGrant`], [`Response::LinkCommandGrant`]); version 28,
 /// the browser host's tab relay ([`Request::BrowserTabs`],
-/// [`Request::BrowserFocusWait`], [`Response::BrowserFocus`]).
-pub const PROTOCOL_VERSION: u16 = 28;
+/// [`Request::BrowserFocusWait`], [`Response::BrowserFocus`]); version 29,
+/// the default coding agent ([`Request::DefaultAgent`],
+/// [`Request::RunAgent`], [`Response::DefaultAgent`],
+/// [`Response::AgentConsentNeeded`]); version 30, GNOME Shell `SearchProvider2`
+/// results from other applications ([`Request::ListSearchProviders`],
+/// [`Request::SearchProviders`], [`Request::ActivateSearchProviderResult`],
+/// [`Request::LaunchSearchProvider`], [`Response::SearchProviders`],
+/// [`Response::SearchProviderResults`]); version 31, why the desktop's own
+/// clipboard history is not shown, and asking for it again
+/// ([`Response::ClipboardMonitoring`]'s `notice`, [`Request::ClipboardAskAgain`]).
+pub const PROTOCOL_VERSION: u16 = 31;
 
 /// How long the engine holds an [`Request::ExtensionView`] open waiting for a
 /// change before it answers with the version it has.
@@ -1123,6 +1132,11 @@ pub enum Request {
     /// How clipboard history is capturing and storing copies, and why not
     /// when it is not. Answered with [`Response::ClipboardStatus`]. (v26.)
     ClipboardStatus,
+    /// Ask the desktop again for its clipboard history after it refused or
+    /// was turned off: the refusal is forgotten and the desktop asked once
+    /// more, which shows its access prompt where it has one. Answered with
+    /// [`Response::ClipboardMonitoring`] as it stands afterwards. (v31.)
+    ClipboardAskAgain,
     /// A browser's native messaging host reports the tabs it can see. An
     /// empty list means the browser disconnected. Answered with [`Response::Ack`]. (v28.)
     BrowserTabs {
@@ -1138,6 +1152,68 @@ pub enum Request {
         /// The browser id this host serves.
         browser_id: String,
     },
+    /// The default coding agent, when one is chosen and installed on the
+    /// host. Answered with [`Response::DefaultAgent`]. (v29.)
+    DefaultAgent,
+    /// Opens the default coding agent on the host (its app, or its CLI in a
+    /// terminal), with `prompt` as its first prompt. Answered with
+    /// [`Response::Ack`] once it started, [`Response::AgentConsentNeeded`] when the person has
+    /// not allowed it, or an error. (v29.)
+    RunAgent {
+        /// What the person typed; `None` opens the agent with no prompt.
+        prompt: Option<String>,
+        /// What the person allowed.
+        consent: AgentConsent,
+    },
+    /// Lists every discovered `org.gnome.Shell.SearchProvider2` provider and
+    /// whether it is enabled. Answered with [`Response::SearchProviders`]. (v30.)
+    ListSearchProviders,
+    /// Queries enabled `org.gnome.Shell.SearchProvider2` providers for
+    /// `query`. Answered with [`Response::SearchProviderResults`]. (v30.)
+    SearchProviders {
+        /// Raw search text.
+        query: String,
+    },
+    /// Asks a `SearchProvider2` provider to open one of its results
+    /// (`ActivateResult`). Answered with [`Response::Ack`]. (v30.)
+    ActivateSearchProviderResult {
+        /// The provider id that returned the hit.
+        provider_id: String,
+        /// The hit's `id` from `GetResultMetas`.
+        result_id: String,
+        /// Search terms passed to the provider.
+        terms: Vec<String>,
+    },
+    /// Asks a `SearchProvider2` provider to open its own search UI for
+    /// `terms` (`LaunchSearch`). Answered with [`Response::Ack`]. (v30.)
+    LaunchSearchProvider {
+        /// The provider id to open.
+        provider_id: String,
+        /// Search terms passed to the provider.
+        terms: Vec<String>,
+    },
+}
+
+/// What the person allowed a [`Request::RunAgent`]. (v29.)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AgentConsent {
+    /// Nothing yet in this request: run only with an "Always Allow" kept from
+    /// before, else answer [`Response::AgentConsentNeeded`].
+    Remembered,
+    /// Allow Once: run this time.
+    Once,
+    /// Always Allow: keep the grant (listed and revocable in Script
+    /// Permissions), and run.
+    Always,
+}
+
+/// The default coding agent, in a [`Response::DefaultAgent`]. (v29.)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentInfo {
+    /// Its id in `compass_core::agents`, e.g. `claude`.
+    pub id: String,
+    /// Its name, e.g. `Claude Code`.
+    pub name: String,
 }
 
 /// One tab a browser host reports to the engine.
@@ -1570,6 +1646,9 @@ pub enum Response {
         supported: bool,
         /// Whether it is recording them.
         enabled: bool,
+        /// Why the desktop's own history is not what the view shows, or
+        /// that it is. `None` where Compass keeps the history itself. (v31.)
+        notice: Option<ClipboardNotice>,
     },
     /// Answer to [`Request::ListCommands`]. (v17.)
     Commands {
@@ -1700,6 +1779,79 @@ pub enum Response {
         /// The tab to focus, when there is one.
         tab_id: Option<i64>,
     },
+    /// Answer to [`Request::ListSearchProviders`]. (v30.)
+    SearchProviders {
+        /// Discovered providers, sorted by id.
+        providers: Vec<SearchProviderSummary>,
+    },
+    /// Answer to [`Request::SearchProviders`]. (v30.)
+    SearchProviderResults {
+        /// Non-empty provider groups, in deterministic order.
+        groups: Vec<SearchProviderGroup>,
+    },
+    /// Answer to [`Request::DefaultAgent`]: `None` when no agent is chosen,
+    /// or its CLI is not installed. (v29.)
+    DefaultAgent {
+        /// The agent.
+        agent: Option<AgentInfo>,
+    },
+    /// Answer to a [`Request::RunAgent`] the person has not allowed yet: ask
+    /// them, then send it again with their answer. (v29.)
+    AgentConsentNeeded {
+        /// The program that would run, e.g. `claude`.
+        program: String,
+        /// The agent's name.
+        name: String,
+    },
+}
+
+/// Summary of one discovered `SearchProvider2` provider. (v30.)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchProviderSummary {
+    /// File stem of `<id>.search-provider.ini`, e.g. `org.tunaos.letters`.
+    pub id: String,
+    /// Associated desktop entry id when declared in the `.ini`.
+    pub desktop_id: Option<String>,
+    /// Whether the provider is currently enabled.
+    pub enabled: bool,
+    /// The provider's bus name when the bus did not know it on the last
+    /// search (a sandbox without a `--talk-name` grant, or an app that is not
+    /// installed). Cleared when the list is rescanned.
+    #[serde(default)]
+    pub unreachable_bus_name: Option<String>,
+}
+
+/// Icon reference for a `SearchProvider2` result. (v30.)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SearchProviderIcon {
+    /// An icon name in the desktop icon theme.
+    Themed(String),
+    /// A file path or `file://` URI.
+    File(String),
+}
+
+/// One result returned by a `SearchProvider2` provider. (v30.)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchProviderHit {
+    /// Result id passed back to [`Request::ActivateSearchProviderResult`].
+    pub id: String,
+    /// Primary title from `GetResultMetas`.
+    pub name: String,
+    /// Optional secondary line from `GetResultMetas`.
+    pub description: Option<String>,
+    /// Optional icon from `GetResultMetas`.
+    pub icon: Option<SearchProviderIcon>,
+}
+
+/// One provider's results for [`Response::SearchProviderResults`]. (v30.)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchProviderGroup {
+    /// The provider id (`<id>.search-provider.ini`).
+    pub provider_id: String,
+    /// Associated desktop entry id when declared in the `.ini`.
+    pub desktop_id: Option<String>,
+    /// Results in the provider's own order.
+    pub results: Vec<SearchProviderHit>,
 }
 
 /// The launcher hotkey's state with the desktop, in a
@@ -1788,6 +1940,29 @@ pub enum ClipboardBackend {
     },
     /// The Compass GNOME Shell extension's `ClipboardChanged` signal.
     ShellExtension,
+    /// Tuna Desktop's shell clipboard history. Compass does not record
+    /// copies itself while this is the backend; the shell's history is the
+    /// only one, and its privacy rules apply.
+    Tuna,
+}
+
+/// What the clipboard view says about a desktop that keeps its own
+/// clipboard history (Tuna Desktop's `org.tuna.Shell.ClipboardHistory1`).
+/// (v31.)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ClipboardNotice {
+    /// The desktop's history is the one shown. Compass records nothing and
+    /// cannot pause it.
+    DesktopHistory,
+    /// The desktop has not let Compass read its history, so Compass shows
+    /// its own. [`Request::ClipboardAskAgain`] asks once more.
+    NotAllowed,
+    /// The desktop's history is turned off in its settings, so Compass
+    /// shows its own.
+    Disabled,
+    /// The desktop's history is the one shown, but it is hidden while the
+    /// screen is locked.
+    Locked,
 }
 
 /// The state of the history database in the running engine. (v26.)

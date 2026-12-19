@@ -1,0 +1,1 @@
+A `clipboard.backend` setting chooses which history Clipboard History shows: `automatic` (the desktop's own where it offers one and lets Compass read it), `desktop`, or `compass`, which never asks the desktop.

@@ -104,7 +104,7 @@ fn running_history(status: &ClipboardStatus) -> (DoctorStatus, String) {
             )
         };
     };
-    if status.capturing && !status.monitoring {
+    if status.capturing && !status.monitoring && *backend != ClipboardBackend::Tuna {
         return (
             DoctorStatus::Warn,
             "Clipboard monitoring is paused, so nothing copied is recorded. Choose Resume \
@@ -164,6 +164,12 @@ fn running_history(status: &ClipboardStatus) -> (DoctorStatus, String) {
         (ClipboardBackend::ShellExtension, false, None) => (
             DoctorStatus::Warn,
             "Clipboard history has not connected to the Compass GNOME Shell extension yet."
+                .to_owned(),
+        ),
+        (ClipboardBackend::Tuna, _, _) => (
+            DoctorStatus::Ok,
+            "Clipboard history comes from Tuna Desktop's own history; Compass records no \
+             copies of its own while it does."
                 .to_owned(),
         ),
     }
@@ -529,6 +535,14 @@ mod tests {
         };
         let c = clipboard_history(&sway(), None, Some(&closed));
         assert!(detail(&c).contains("see clipboard.storage"));
+
+        // Tuna is the backend only while it serves the history; Compass's
+        // own monitor is not recording then.
+        let tuna = engine(Some(ClipboardBackend::Tuna), true);
+        let c = clipboard_history(&gnome, None, Some(&tuna));
+        assert_eq!(c.status, DoctorStatus::Ok);
+        assert!(detail(&c).contains("Tuna Desktop"));
+        assert!(detail(&c).contains("records no copies"));
     }
 
     fn survey(database: bool) -> Survey {

@@ -268,3 +268,163 @@ fn default_config_survives_serialize_deserialize() {
     assert_eq!(original, read_back);
     assert_eq!(text, read_back.to_json_pretty().unwrap());
 }
+
+/// Text a person might type as an agent prompt: anything, with the shapes a
+/// CLI parser reads as something other than text made likely.
+fn typed_prompt() -> impl Strategy<Value = String> {
+    prop_oneof![
+        any::<String>(),
+        "[-@]{1,2}[a-z]{0,8}( [a-z ]{0,8})?",
+        "(update|mcp|run|resume|install|exec|--help|-p|@file|42)",
+        "[ \t\n\r]{0,3}[a-z -]{0,12}[ \t\n\r]{0,3}",
+    ]
+}
+
+proptest! {
+    #![proptest_config(regressions(512, "tests/regressions/properties.txt"))]
+
+    /// For every registered agent that takes a prompt and any typed text, the prompt reaches the
+    /// CLI as a prompt: the command is the agent's program, the prompt
+    /// argument never starts with `-` or `@` (so it is never an option or a
+    /// file), a separator style puts `--` right before it, a flag style
+    /// binds it with `=`, and a padded style pads every single word (a
+    /// possible subcommand name). Nothing of the prompt is lost but the one
+    /// leading space padding adds.
+    #[test]
+    fn an_agent_prompt_is_never_an_option_a_file_or_a_subcommand(text in typed_prompt()) {
+        use compass_core::agents::{AGENTS, Launch, PromptStyle, cli_argv, normalise_prompt};
+        let Some(prompt) = normalise_prompt(&text) else {
+            prop_assert!(text.chars().all(|c| c.is_whitespace() || c.is_control()));
+            return Ok(());
+        };
+        for agent in AGENTS {
+            let style = match agent.launch {
+                Launch::Cli { prompt, .. } => prompt,
+                Launch::App { prompt_flag: Some(flag), .. } => PromptStyle::FlagValue(flag),
+                Launch::App { prompt_flag: None, .. } => continue,
+            };
+            let argv = cli_argv(agent.program(), style, Some(&prompt));
+            prop_assert_eq!(&argv[0], agent.program());
+            let last = argv.last().unwrap();
+            match style {
+                PromptStyle::FlagValue(flag) => {
+                    prop_assert_eq!(argv.len(), 2);
+                    prop_assert_eq!(last, &format!("{flag}={prompt}"));
+                }
+                PromptStyle::AfterSeparator { before } => {
+                    prop_assert_eq!(argv.len(), before.len() + 3);
+                    prop_assert_eq!(&argv[argv.len() - 2], "--");
+                    prop_assert!(!last.starts_with('@'));
+                    prop_assert_eq!(last.strip_prefix(' ').unwrap_or(last), prompt.as_str());
+                }
+                PromptStyle::Padded => {
+                    prop_assert_eq!(argv.len(), 2);
+                    prop_assert!(!last.starts_with('-') && !last.starts_with('@'));
+                    if !prompt.contains(char::is_whitespace) {
+                        prop_assert!(last.starts_with(' '));
+                    }
+                    prop_assert_eq!(last.strip_prefix(' ').unwrap_or(last), prompt.as_str());
+                }
+            }
+        }
+    }
+
+    /// Normalising a prompt is idempotent and leaves no control character
+    /// (a newline would end a terminal's command line) and no outer space.
+    #[test]
+    fn a_normalised_prompt_is_stable_and_has_no_control_characters(text in any::<String>()) {
+        use compass_core::agents::normalise_prompt;
+        if let Some(prompt) = normalise_prompt(&text) {
+            prop_assert!(!prompt.chars().any(char::is_control));
+            prop_assert_eq!(prompt.trim(), prompt.as_str());
+            prop_assert_eq!(normalise_prompt(&prompt), Some(prompt.clone()));
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(regressions(256, "tests/regressions/properties.txt"))]
+
+    /// GNOME's provider order does not depend on the order providers were
+    /// found in, and every provider named in `sort-order` comes before every
+    /// provider that is not, in `sort-order`'s own order.
+    #[test]
+    fn search_provider_order_is_sort_order_first_and_input_independent(
+        ids in proptest::collection::btree_set("[a-e]{1,3}", 0..8),
+        listed in proptest::collection::vec("[a-e]{1,3}", 0..5),
+        seed in any::<u64>(),
+    ) {
+        use compass_core::search_providers::sort_providers;
+        #[derive(Debug, Clone, PartialEq)]
+        struct Provider(String);
+        fn key(provider: &Provider) -> (Option<&str>, &str) {
+            (Some(provider.0.as_str()), provider.0.as_str())
+        }
+        let providers: Vec<Provider> =
+            ids.into_iter().map(|id| Provider(format!("{id}.desktop"))).collect();
+        let sort_order: Vec<String> = listed.iter().map(|id| format!("{id}.desktop")).collect();
+
+        let mut forward = providers.clone();
+        sort_providers(&mut forward, &sort_order, key);
+        let mut shuffled = providers.clone();
+        let len = shuffled.len().max(1);
+        shuffled.rotate_left(usize::try_from(seed).unwrap_or(0) % len);
+        shuffled.reverse();
+        sort_providers(&mut shuffled, &sort_order, key);
+        prop_assert_eq!(&forward, &shuffled);
+
+        let rank = |provider: &Provider| sort_order.iter().position(|entry| *entry == provider.0);
+        let first_unlisted = forward.iter().position(|p| rank(p).is_none()).unwrap_or(forward.len());
+        prop_assert!(forward[first_unlisted..].iter().all(|p| rank(p).is_none()));
+        let listed_ranks: Vec<_> = forward[..first_unlisted].iter().filter_map(rank).collect();
+        prop_assert!(listed_ranks.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
+    /// GNOME's switches, as the overview reads them: `disable-external`
+    /// turns every provider off; otherwise a provider on by default is on
+    /// unless `disabled` names it, and one with `DefaultDisabled` is off
+    /// unless `enabled` names it.
+    #[test]
+    fn gnome_search_switches_match_the_shells_rule(
+        id in "[a-c]",
+        disabled in proptest::collection::vec("[a-c]", 0..3),
+        enabled in proptest::collection::vec("[a-c]", 0..3),
+        disable_external in any::<bool>(),
+        default_disabled in any::<bool>(),
+    ) {
+        use compass_core::search_providers::{GnomeSearchSettings, gnome_enables};
+        let settings = GnomeSearchSettings {
+            disable_external,
+            disabled: disabled.clone(),
+            enabled: enabled.clone(),
+            sort_order: Vec::new(),
+        };
+        let on = gnome_enables(Some(&settings), Some(&id), default_disabled);
+        let expected = !disable_external
+            && if default_disabled { enabled.contains(&id) } else { !disabled.contains(&id) };
+        prop_assert_eq!(on, expected);
+    }
+}
+
+proptest! {
+    #![proptest_config(regressions(256, "tests/regressions/properties.txt"))]
+
+    /// Any list of strings, printed the way `gsettings` prints a string
+    /// array, reads back as the same list.
+    #[test]
+    fn gsettings_string_arrays_round_trip(
+        items in proptest::collection::vec("[^\\p{Cc}]{0,12}", 0..5),
+    ) {
+        use compass_core::search_providers::parse_gvariant_strv;
+        let printed = if items.is_empty() {
+            "@as []".to_owned()
+        } else {
+            let quoted: Vec<String> = items
+                .iter()
+                .map(|item| format!("'{}'", item.replace('\\', "\\\\").replace('\'', "\\'")))
+                .collect();
+            format!("[{}]", quoted.join(", "))
+        };
+        prop_assert_eq!(parse_gvariant_strv(&printed), Some(items));
+    }
+}

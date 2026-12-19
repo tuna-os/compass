@@ -40,6 +40,7 @@ use tokio::sync::RwLock;
 use crate::doctor;
 use crate::engine::Engine;
 
+mod agent;
 mod app_runtime;
 mod browser;
 mod calculator;
@@ -56,6 +57,7 @@ mod power;
 mod rhai;
 mod scripts;
 mod search;
+pub(crate) mod search_providers;
 pub(crate) mod settings;
 mod shell;
 mod shortcuts;
@@ -90,6 +92,8 @@ pub struct EngineState {
     socket: SocketPath,
     /// The index, launch history and Search Files.
     search: search::Search,
+    /// External `SearchProvider2` providers.
+    search_providers: Arc<search_providers::SearchProviderService>,
     /// The launcher window, the Shell extension and waiting dmenus.
     shell: shell::Shell,
     /// Clipboard history and its service's controls.
@@ -158,8 +162,9 @@ impl EngineState {
                 (fallback, false)
             }
         };
+        let root_config = config.root_config();
         let max_results = config.launcher().max_results();
-        index.apply_root_config(&config.root_config());
+        index.apply_root_config(&root_config);
         // #401: a denied extension is removed from both search and execution;
         // keeping the policy on the index means a rescan cannot bring it back.
         let deny =
@@ -182,9 +187,14 @@ impl EngineState {
         let stores = stores::Stores::new(crate::updates::Updates::default());
         stores.set_deny(deny);
 
+        let search_providers = Arc::new(search_providers::SearchProviderService::from_environment(
+            root_config,
+        ));
+
         Self {
             socket,
             search: search::Search::new(index, frecency, max_results, files),
+            search_providers,
             shell: shell::Shell::default(),
             clipboard: clipboard::Clipboard::new(
                 &crate::clipboard_service::Settings::from_preferences(
@@ -230,6 +240,7 @@ impl EngineState {
                 max_results,
                 crate::file_search::FileSearch::default(),
             ),
+            search_providers: Arc::new(search_providers::SearchProviderService::offline()),
             shell: shell::Shell::default(),
             clipboard: clipboard::Clipboard::new(&crate::clipboard_service::Settings::default()),
             extensions: extensions::Extensions::default(),
@@ -254,12 +265,26 @@ impl EngineState {
     /// changed, as `AppService::scanSync` ends in `appsChanged`.
     pub fn replace_applications(&mut self, fresh: AppIndex) {
         self.search.index.replace_applications(fresh);
+        self.search_providers.rescan();
         self.search.generation += 1;
         tracing::info!(
             applications = self.search.index.len(),
             generation = self.search.generation,
             "applications rescanned"
         );
+    }
+
+    /// Replaces other applications' `SearchProvider2` providers, the bus
+    /// they are asked on and GNOME's switches for them, for tests.
+    pub async fn set_search_providers(
+        &self,
+        providers: Vec<compass_search_provider::ProviderInfo>,
+        connection: Option<zbus::Connection>,
+        gnome: Option<compass_core::search_providers::GnomeSearchSettings>,
+    ) {
+        self.search_providers
+            .set_providers(providers, connection, gnome)
+            .await;
     }
 
     /// Takes the installed extensions again after an extension directory
@@ -506,6 +531,10 @@ pub async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -> Respo
         | Request::SearchFiles { .. }
         | Request::OpenFile { .. }
         | Request::CatalogGeneration) => search::handle(state, request).await,
+        request @ (Request::ListSearchProviders
+        | Request::SearchProviders { .. }
+        | Request::ActivateSearchProviderResult { .. }
+        | Request::LaunchSearchProvider { .. }) => search_providers::handle(state, request).await,
         request @ (Request::ClipboardHistory { .. }
         | Request::ClipboardHistoryOfKind { .. }
         | Request::ClipboardDetail { .. }
@@ -516,6 +545,7 @@ pub async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -> Respo
         | Request::PasteText { .. }
         | Request::CopyText { .. }
         | Request::ClipboardStatus
+        | Request::ClipboardAskAgain
         | Request::ClipboardSetPinned { .. }
         | Request::ClipboardRemove { .. }
         | Request::ClipboardPaste { .. }) => clipboard::handle(state, request).await,
@@ -552,6 +582,9 @@ pub async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -> Respo
         | Request::RevokeScriptGrant { .. }
         | Request::ListRhaiScripts) => rhai::handle(state, request).await,
         Request::LinkCommandGrant { .. } => links::handle(request).await,
+        request @ (Request::DefaultAgent | Request::RunAgent { .. }) => {
+            agent::handle(state, request).await
+        }
         request @ (Request::BrowserTabs { .. } | Request::BrowserFocusWait { .. }) => {
             browser::handle(state, request).await
         }

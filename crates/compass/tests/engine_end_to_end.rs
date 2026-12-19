@@ -1394,6 +1394,7 @@ fn pausing_the_clipboard_is_answered_and_kept_as_the_monitoring_preference() {
             // No session bus: nothing watches the selection here.
             supported: false,
             enabled: true,
+            notice: None,
         }
     );
     let paused = daemon.request(Request::ClipboardMonitoring {
@@ -1404,6 +1405,7 @@ fn pausing_the_clipboard_is_answered_and_kept_as_the_monitoring_preference() {
         Response::ClipboardMonitoring {
             supported: false,
             enabled: false,
+            notice: None,
         }
     );
     let written: serde_json::Value = serde_json::from_str(

@@ -3,6 +3,23 @@
 use std::future::Future;
 use std::pin::Pin;
 
+pub use crate::ai_models_page::AiModels;
+use crate::ai_models_page::NEEDS_ENGINE as AI_NEEDS_ENGINE;
+pub use crate::ai_search_page::{AiSearchAnswer, AiSearchSource};
+pub use agent::{AgentConsent, AgentRun};
+pub use media::{MediaAction, MediaPlayerRow};
+pub use search_providers::{
+    SearchProviderGroup, SearchProviderHit, SearchProviderIcon, SearchProviderSummary,
+};
+pub use windows::{
+    AppRuntimeInfo, WORKSPACES_NEED_ENGINE, WindowBackend, WindowRow, WindowToggle, WorkspaceRow,
+};
+
+mod agent;
+mod media;
+mod search_providers;
+mod windows;
+
 /// An asynchronous backend operation, without a socket dependency in the UI.
 pub type BackendFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
 
@@ -115,10 +132,43 @@ pub trait ApplicationBackend: std::fmt::Debug + Send + Sync {
         Box::pin(async { Err(NEEDS_ENGINE.to_owned()) })
     }
 
+    /// The local AI endpoint and its models; an error is the sentence to show.
+    fn ai_models(&self) -> BackendFuture<'_, AiModels> {
+        Box::pin(async { Err(AI_NEEDS_ENGINE.to_owned()) })
+    }
+
+    /// AI Search (#483): answers `question` from the picked folders, read again
+    /// first when `rebuild` (an empty question only builds the index).
+    fn ai_search(&self, _question: String, _rebuild: bool) -> BackendFuture<'_, AiSearchAnswer> {
+        Box::pin(async { Err(crate::ai_search_page::NEEDS_ENGINE.to_owned()) })
+    }
+
+    /// Deletes the AI Search index.
+    fn delete_ai_search_index(&self) -> BackendFuture<'_, ()> {
+        Box::pin(async { Err(crate::ai_search_page::NEEDS_ENGINE.to_owned()) })
+    }
+
     /// Whether a command may run from a link without asking. With `remember`,
     /// records "Always Allow" for that command id.
     fn link_command_grant(&self, id: String, remember: bool) -> BackendFuture<'_, bool> {
         let _ = (id, remember);
+        Box::pin(async { Err(NEEDS_ENGINE.to_owned()) })
+    }
+
+    /// The default coding agent's id (`compass_core::agents`), when one is
+    /// chosen and installed. Without an engine, none: nothing is offered.
+    fn default_agent(&self) -> BackendFuture<'_, Option<String>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// Opens the default coding agent with `prompt`, as far as `consent`
+    /// allows.
+    fn run_agent(
+        &self,
+        prompt: Option<String>,
+        consent: AgentConsent,
+    ) -> BackendFuture<'_, AgentRun> {
+        let _ = (prompt, consent);
         Box::pin(async { Err(NEEDS_ENGINE.to_owned()) })
     }
 
@@ -297,6 +347,38 @@ pub trait ApplicationBackend: std::fmt::Debug + Send + Sync {
     fn open_file(&self, path: String, reveal: bool) -> BackendFuture<'_, ()> {
         let _ = (path, reveal);
         Box::pin(async { Err(FILES_NEED_ENGINE.to_owned()) })
+    }
+
+    /// Discovered `SearchProvider2` providers and whether each is enabled.
+    fn list_search_providers(&self) -> BackendFuture<'_, Vec<SearchProviderSummary>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// Queries enabled `SearchProvider2` providers for `query`.
+    fn search_providers(&self, query: String) -> BackendFuture<'_, Vec<SearchProviderGroup>> {
+        let _ = query;
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// Asks a `SearchProvider2` provider to open one of its results.
+    fn activate_search_provider_result(
+        &self,
+        provider_id: String,
+        result_id: String,
+        terms: Vec<String>,
+    ) -> BackendFuture<'_, ()> {
+        let _ = (provider_id, result_id, terms);
+        Box::pin(async { Err(NEEDS_ENGINE.to_owned()) })
+    }
+
+    /// Asks a `SearchProvider2` provider to show its own search for `terms`.
+    fn launch_search_provider(
+        &self,
+        provider_id: String,
+        terms: Vec<String>,
+    ) -> BackendFuture<'_, ()> {
+        let _ = (provider_id, terms);
+        Box::pin(async { Err(NEEDS_ENGINE.to_owned()) })
     }
 
     /// Every stored shortcut, in the store's order.
@@ -775,40 +857,6 @@ pub struct TrayMenuRow {
     pub icon_name: Option<String>,
 }
 
-/// One running media player, as Now Playing lists it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct MediaPlayerRow {
-    /// Its bus name.
-    pub id: String,
-    /// What it calls itself.
-    pub identity: String,
-    /// Its desktop entry id, when it names one.
-    pub app_id: String,
-    /// The current track's title.
-    pub title: String,
-    /// The current track's artists.
-    pub artist: String,
-    /// Whether it is playing.
-    pub playing: bool,
-    /// Whether it is paused.
-    pub paused: bool,
-    /// Whether it has a next track.
-    pub can_go_next: bool,
-    /// Whether it has a previous track.
-    pub can_go_previous: bool,
-}
-
-/// What Now Playing asks a player to do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MediaAction {
-    /// Toggle playback.
-    PlayPause,
-    /// Skip to the next track.
-    Next,
-    /// Go back to the previous track.
-    Previous,
-}
-
 /// The Create Extension form's values.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExtensionDraft {
@@ -1270,6 +1318,11 @@ pub trait ClipboardBackend: std::fmt::Debug + Send + Sync {
         let _ = enabled;
         Box::pin(async { Err(CLIPBOARD_NEEDS_ENGINE.to_owned()) })
     }
+
+    /// Asks the desktop again for its own clipboard history.
+    fn clipboard_ask_again(&self) -> BackendFuture<'_, ClipboardMonitoring> {
+        Box::pin(async { Err(CLIPBOARD_NEEDS_ENGINE.to_owned()) })
+    }
 }
 
 const CLIPBOARD_NEEDS_ENGINE: &str = "Clipboard history needs the Compass engine";
@@ -1295,103 +1348,7 @@ pub struct ClipboardDetail {
     pub keywords: String,
 }
 
-/// Whether copies are being recorded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ClipboardMonitoring {
-    /// Whether the engine can record copies on this desktop at all.
-    pub supported: bool,
-    /// Whether it is recording them.
-    pub enabled: bool,
-}
-
-/// One open window, as the switcher draws it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WindowRow {
-    /// Handle for activate and close.
-    pub id: u32,
-    /// The window's title.
-    pub title: String,
-    /// The application's name when recognised, else its `WM_CLASS`.
-    pub app: String,
-    /// Its `WM_CLASS`, searched at a low weight.
-    pub wm_class: String,
-    /// The owning process, so the launcher can leave out its own window.
-    pub pid: Option<u32>,
-    /// Whether it can be closed.
-    pub can_close: bool,
-    /// Whether the engine recognised its application, which is what Quit
-    /// and Force Quit act on.
-    pub app_known: bool,
-}
-
-/// Whether an application is running, as its root row's panel asks.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct AppRuntimeInfo {
-    /// It has a window.
-    pub running: bool,
-    /// One of its windows has focus.
-    pub frontmost: bool,
-    /// Its windows, the first the one Focus Window raises.
-    pub windows: Vec<WindowRow>,
-}
-
-/// Window switching, which only the engine can do (through the Shell
-/// extension).
-pub trait WindowBackend: std::fmt::Debug + Send + Sync {
-    /// The open windows, the one worth switching to first.
-    fn list_windows(&self) -> BackendFuture<'_, Vec<WindowRow>>;
-
-    /// Focus and raise a window.
-    fn activate_window(&self, id: u32) -> BackendFuture<'_, ()>;
-
-    /// Ask a window to close.
-    fn close_window(&self, id: u32) -> BackendFuture<'_, ()>;
-
-    /// Whether the application with this desktop id is running.
-    fn app_runtime(&self, id: String) -> BackendFuture<'_, AppRuntimeInfo> {
-        let _ = id;
-        Box::pin(async { Err("Quitting applications needs the engine".to_owned()) })
-    }
-
-    /// Quit (or with `force`, Force Quit) the application with this
-    /// desktop id.
-    fn quit_app(&self, id: String, force: bool) -> BackendFuture<'_, ()> {
-        let _ = (id, force);
-        Box::pin(async { Err("Quitting applications needs the engine".to_owned()) })
-    }
-
-    /// Quit (or Force Quit) the application a window belongs to.
-    fn quit_window_app(&self, window: u32, force: bool) -> BackendFuture<'_, ()> {
-        let _ = (window, force);
-        Box::pin(async { Err("Quitting applications needs the engine".to_owned()) })
-    }
-
-    /// What the compositor's window manager can do, which decides the
-    /// window-management commands root search offers.
-    fn window_manager_capabilities(
-        &self,
-    ) -> BackendFuture<'_, compass_core::window_switcher::Capabilities> {
-        Box::pin(async { Err(WORKSPACES_NEED_ENGINE.to_owned()) })
-    }
-
-    /// The workspaces, for Switch Workspaces.
-    fn list_workspaces(&self) -> BackendFuture<'_, Vec<WorkspaceRow>> {
-        Box::pin(async { Err(WORKSPACES_NEED_ENGINE.to_owned()) })
-    }
-
-    /// Switch to a workspace, by its id.
-    fn focus_workspace(&self, id: String) -> BackendFuture<'_, ()> {
-        let _ = id;
-        Box::pin(async { Err(WORKSPACES_NEED_ENGINE.to_owned()) })
-    }
-
-    /// Toggle fullscreen or floating on the window the person was in, or
-    /// the overview. An error is the sentence to show.
-    fn toggle_window_state(&self, toggle: WindowToggle) -> BackendFuture<'_, ()> {
-        let _ = toggle;
-        Box::pin(async { Err(WORKSPACES_NEED_ENGINE.to_owned()) })
-    }
-}
+pub use crate::clipboard_page::{ClipboardMonitoring, HistoryNotice};
 
 /// One item of a local storage namespace.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1457,36 +1414,4 @@ pub struct OpenerRow {
     pub icon: Option<String>,
     /// Whether it is the default for the target's type.
     pub default: bool,
-}
-
-/// What a window-management request says without an engine.
-pub const WORKSPACES_NEED_ENGINE: &str =
-    "Window management needs the Compass engine, and this window is running without one";
-
-/// What a window-management toggle acts on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WindowToggle {
-    /// The window in and out of fullscreen.
-    Fullscreen,
-    /// The window between floating and tiled.
-    Floating,
-    /// The compositor's overview.
-    Overview,
-}
-
-/// One workspace, as Switch Workspaces draws it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct WorkspaceRow {
-    /// The compositor's id, to switch to it.
-    pub id: String,
-    /// What it is called.
-    pub name: String,
-    /// The monitor it is on.
-    pub monitor: Option<String>,
-    /// How many windows are on it.
-    pub window_count: usize,
-    /// The applications with a window on it, as (name, icon).
-    pub apps: Vec<(String, Option<String>)>,
-    /// Whether it is the active one.
-    pub active: bool,
 }

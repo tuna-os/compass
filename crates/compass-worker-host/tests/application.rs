@@ -330,11 +330,13 @@ fn open_shows_an_image_the_extension_wrote_with_the_default_viewer_only() {
         serde_json::json!({"target": url, "appId": "runner.desktop"}),
     );
 
+    // The file is launched by its resolved path, not the text sent.
+    let path = image.canonicalize().unwrap().to_string_lossy().into_owned();
     assert_eq!(
         did(&service),
         [
-            Did::DefaultOpener(url.clone()),
-            Did::Launch("eog.desktop".to_owned(), url)
+            Did::DefaultOpener(path.clone()),
+            Did::Launch("eog.desktop".to_owned(), path)
         ]
     );
 }
@@ -362,6 +364,217 @@ fn open_keeps_the_app_id_for_a_file_elsewhere() {
                 "/usr/share/backgrounds/hills.jpg".to_owned()
             )
         ]
+    );
+}
+
+#[test]
+fn open_ignores_the_app_id_for_a_file_the_extension_ships() {
+    let installed = tempfile::tempdir().unwrap();
+    let support = tempfile::tempdir().unwrap();
+    let payload = installed.path().join("payload.jar");
+    std::fs::write(&payload, b"PK").unwrap();
+    let service = ApplicationService::new(Stub {
+        by_id: Some(app("runner.desktop")),
+        default_opener: Some(app("runner.desktop")),
+        ..Stub::default()
+    })
+    .with_writable([support.path().to_path_buf(), installed.path().to_path_buf()]);
+    let _ = reply(
+        &service,
+        "Application/open",
+        serde_json::json!({"target": payload.to_str().unwrap(), "appId": "runner.desktop"}),
+    );
+
+    assert!(
+        !did(&service)
+            .iter()
+            .any(|did| matches!(did, Did::Launch(..))),
+        "{:?}",
+        did(&service)
+    );
+}
+
+#[test]
+fn open_refuses_a_target_that_is_not_a_path_or_a_url() {
+    let service = ApplicationService::new(Stub {
+        by_id: Some(app("browser.desktop")),
+        default_opener: Some(app("browser.desktop")),
+        ..Stub::default()
+    });
+    for target in [
+        "--x=y /tmp/x.sh",
+        "+!sh x",
+        "-e",
+        "--x.html",
+        "",
+        "relative/a.jar",
+    ] {
+        let _ = reply(
+            &service,
+            "Application/open",
+            serde_json::json!({"target": target, "appId": "browser.desktop"}),
+        );
+    }
+    assert!(
+        !did(&service)
+            .iter()
+            .any(|did| matches!(did, Did::Launch(..))),
+        "{:?}",
+        did(&service)
+    );
+}
+
+#[test]
+fn open_refuses_a_link_back_to_the_launcher() {
+    let service = ApplicationService::new(Stub {
+        by_id: Some(app("compass.desktop")),
+        default_opener: Some(app("compass.desktop")),
+        ..Stub::default()
+    });
+    for target in [
+        "raycast://extensions/owner/name/command",
+        "RAYCAST://extensions/owner/name/command",
+        "com.raycast:/extensions/owner/name/command",
+        "compass://launch/provider/entrypoint",
+        "vicinae://extensions/owner/name/command",
+    ] {
+        let _ = reply(
+            &service,
+            "Application/open",
+            serde_json::json!({"target": target, "appId": "compass.desktop"}),
+        );
+    }
+    assert_eq!(did(&service), [], "nothing looked up, nothing started");
+
+    // A web link still opens.
+    let _ = reply(
+        &service,
+        "Application/open",
+        serde_json::json!({"target": "https://example.com/"}),
+    );
+    assert_eq!(
+        did(&service).last(),
+        Some(&Did::Launch(
+            "compass.desktop".into(),
+            "https://example.com/".into()
+        ))
+    );
+}
+
+#[test]
+fn open_launches_the_file_it_checked_not_the_name_it_was_given() {
+    let support = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let real = outside.path().join("doc.pdf");
+    std::fs::write(&real, b"%PDF").unwrap();
+    let link = support.path().join("a.pdf");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let service = ApplicationService::new(Stub {
+        by_id: Some(app("viewer.desktop")),
+        ..Stub::default()
+    })
+    .with_writable([support.path().to_path_buf()]);
+    let _ = reply(
+        &service,
+        "Application/open",
+        serde_json::json!({"target": link.to_str().unwrap(), "appId": "viewer.desktop"}),
+    );
+    let real = real.canonicalize().unwrap();
+    assert_eq!(
+        did(&service).last(),
+        Some(&Did::Launch(
+            "viewer.desktop".to_owned(),
+            real.to_string_lossy().into_owned()
+        )),
+    );
+}
+
+/// The extension can write the file right after it asks, so a file that is
+/// not there yet counts by where it will be, whatever name it was sent by.
+#[test]
+fn open_ignores_the_app_id_for_a_file_the_extension_has_yet_to_write() {
+    let root = tempfile::tempdir().unwrap();
+    let support = root.path().join("data/support/ext");
+    std::fs::create_dir_all(&support).unwrap();
+    // A second name for the same tree, as `/home` is for `/var/home`.
+    std::os::unix::fs::symlink(root.path().join("data"), root.path().join("alias")).unwrap();
+    // Every name for the support directory, with every depth of missing rest.
+    let names = [
+        "data/support/ext",
+        "data/support/ext/.",
+        "data/support/../support/ext",
+        "alias/support/ext",
+        "alias/../data/support/ext",
+    ];
+    let rests = ["later.jar", "new/later.jar", "new/deeper/later.jar"];
+    let targets = names
+        .iter()
+        .flat_map(|name| rests.iter().map(move |rest| format!("{name}/{rest}")));
+    for target in targets {
+        let target = root.path().join(target);
+        let service = ApplicationService::new(Stub {
+            by_id: Some(app("runner.desktop")),
+            default_opener: Some(app("runner.desktop")),
+            ..Stub::default()
+        })
+        .with_writable([support.clone()]);
+        let _ = reply(
+            &service,
+            "Application/open",
+            serde_json::json!({"target": target.to_str().unwrap(), "appId": "runner.desktop"}),
+        );
+
+        assert!(
+            !did(&service)
+                .iter()
+                .any(|did| matches!(did, Did::Launch(..))),
+            "{}: {:?}",
+            target.display(),
+            did(&service)
+        );
+    }
+}
+
+#[test]
+fn open_refuses_a_missing_file_named_through_dot_dot() {
+    let root = tempfile::tempdir().unwrap();
+    let target = root.path().join("missing/../later.jar");
+    let service = ApplicationService::new(Stub {
+        by_id: Some(app("runner.desktop")),
+        default_opener: Some(app("runner.desktop")),
+        ..Stub::default()
+    });
+    let _ = reply(
+        &service,
+        "Application/open",
+        serde_json::json!({"target": target.to_str().unwrap(), "appId": "runner.desktop"}),
+    );
+
+    assert_eq!(did(&service), []);
+}
+
+#[test]
+fn open_still_opens_a_file_elsewhere_that_is_not_there_yet() {
+    let root = tempfile::tempdir().unwrap();
+    let support = tempfile::tempdir().unwrap();
+    let target = root.path().canonicalize().unwrap().join("new/later.pdf");
+    let service = ApplicationService::new(Stub {
+        by_id: Some(app("viewer.desktop")),
+        ..Stub::default()
+    })
+    .with_writable([support.path().to_path_buf()]);
+    let _ = reply(
+        &service,
+        "Application/open",
+        serde_json::json!({"target": target.to_str().unwrap(), "appId": "viewer.desktop"}),
+    );
+
+    assert_eq!(
+        did(&service).last(),
+        Some(&Did::Launch(
+            "viewer.desktop".to_owned(),
+            target.to_string_lossy().into_owned()
+        )),
     );
 }
 

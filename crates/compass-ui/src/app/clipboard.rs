@@ -23,6 +23,7 @@ const EDIT_KEYWORDS: &str = "clipboard.edit-keywords";
 const REMOVE: &str = "clipboard.remove";
 const REMOVE_ALL: &str = "clipboard.remove-all";
 const MONITORING: &str = "clipboard.monitoring";
+const ASK_AGAIN: &str = "clipboard.ask-again";
 const OPEN: &str = "clipboard.open";
 const OPEN_WITH: &str = "clipboard.open-with";
 
@@ -137,13 +138,24 @@ impl LauncherApp {
                 }
             },
             Message::ClipboardMonitoringLoaded(result) => {
+                let mut reload = false;
                 if let Page::Clipboard(page) = &mut self.page {
                     match result {
-                        Ok(monitoring) => page.monitoring = Some(monitoring),
+                        Ok(monitoring) => {
+                            // A different history may be the one shown now.
+                            reload = page
+                                .monitoring
+                                .is_some_and(|before| before.notice != monitoring.notice);
+                            page.monitoring = Some(monitoring);
+                        }
                         Err(reason) => tracing::debug!(%reason, "monitoring state unknown"),
                     }
                 }
-                Task::none()
+                if reload {
+                    self.clipboard_search_task()
+                } else {
+                    Task::none()
+                }
             }
             Message::ClipboardQueryChanged(query) => {
                 if let Page::Clipboard(page) = &mut self.page {
@@ -230,7 +242,18 @@ impl LauncherApp {
         let Page::Clipboard(page) = &self.page else {
             return None;
         };
-        let entry = page.selected_row()?;
+        let ask_again = page
+            .monitoring
+            .and_then(clipboard_page::ask_again_action)
+            .map(|title| PanelSection {
+                name: String::new(),
+                actions: vec![Action::new(title).with_id(ASK_AGAIN)],
+            });
+        let Some(entry) = page.selected_row() else {
+            // With nothing listed, asking again is all there is to do.
+            self.panel = Some(PanelState::new(vec![ask_again?]));
+            return Some(iced::widget::operation::focus(super::PANEL_INPUT));
+        };
         let mut main = vec![
             Action::new("Paste to active window")
                 .with_id(PASTE)
@@ -281,6 +304,7 @@ impl LauncherApp {
                 actions: vec![Action::new(title).with_id(MONITORING)],
             });
         }
+        sections.extend(ask_again);
         self.panel = Some(PanelState::new(sections));
         Some(iced::widget::operation::focus(super::PANEL_INPUT))
     }
@@ -318,6 +342,7 @@ impl LauncherApp {
             REMOVE => self.change_selected_clipboard_entry(ClipboardChange::Remove),
             REMOVE_ALL => self.confirm_clipboard_remove_all(),
             MONITORING => self.toggle_clipboard_monitoring(),
+            ASK_AGAIN => self.ask_for_desktop_clipboard_history(),
             _ => return None,
         };
         self.panel = None;
@@ -375,6 +400,18 @@ impl LauncherApp {
         let enabled = !monitoring.enabled;
         Task::perform(
             async move { clipboard.clipboard_monitoring(Some(enabled)).await },
+            Message::ClipboardMonitoringLoaded,
+        )
+    }
+
+    /// Asks the desktop again for its clipboard history; the rows follow
+    /// when the answer changes which history is shown.
+    fn ask_for_desktop_clipboard_history(&mut self) -> Task<Message> {
+        let Some(clipboard) = self.clipboard.clone() else {
+            return Task::none();
+        };
+        Task::perform(
+            async move { clipboard.clipboard_ask_again().await },
             Message::ClipboardMonitoringLoaded,
         )
     }
@@ -830,6 +867,7 @@ mod tests {
             monitoring: Some(ClipboardMonitoring {
                 supported: true,
                 enabled: false,
+                notice: None,
             }),
             ..ClipboardPage::default()
         };

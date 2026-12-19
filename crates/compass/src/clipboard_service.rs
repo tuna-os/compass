@@ -15,6 +15,20 @@
 //! protocol), and the store simply stays as it is. On a wlroots compositor the
 //! selection is watched over data-control instead ([`crate::wlroots`]).
 //!
+//! # The optional Tuna backend
+//!
+//! On Tuna Desktop the shell keeps its own history
+//! ([`compass_shell::history`]). The `tuna` module decides at startup, and
+//! again whenever the service's owner, `Enabled` property, the
+//! `clipboard.backend` setting or the person's "ask again" calls for it,
+//! whether that history or Compass's own store is the backend
+//! ([`HistoryBackend`]). While the Tuna backend is chosen, [`Ingest::Skip`]
+//! stops Compass's own clipboard watcher, so there is one history and Tuna's
+//! privacy rules (no concealed or sensitive items, nothing while locked) apply
+//! to it, and the view is answered from Tuna's history. A denial, disable,
+//! disappearance or timeout falls back to Compass, which starts its watcher
+//! again.
+//!
 //! # Why the key is behind a trait
 //!
 //! The one decision here that can lose a user's history is what happens when
@@ -47,10 +61,13 @@ use compass_ipc::{
     ClipboardBackend, ClipboardDetail, ClipboardEntry, ClipboardKind, ClipboardStatus,
     ClipboardStorage,
 };
+use compass_shell::history::{Backend as HistoryBackend, UserChoice};
 use compass_sqlcipher_sys::rusqlite::{Connection, named_params};
 use tokio::sync::RwLock;
 
 use crate::serve::EngineState;
+
+pub(crate) mod tuna;
 
 /// Attributes identifying Compass's master key in the keyring.
 ///
@@ -760,15 +777,43 @@ impl Settings {
     }
 }
 
+/// Applies everything the clipboard service reads from `config`: the
+/// clipboard extension's preferences and the top-level `clipboard.backend`.
+pub fn apply_config(control: &Control, config: &compass_core::Config) {
+    control.apply(&Settings::from_preferences(
+        config.provider_preferences(PROVIDER_ID),
+    ));
+    control.set_choice(user_choice(config.clipboard().backend()));
+}
+
+/// The `clipboard.backend` setting in the supervisor's terms.
+#[must_use]
+pub const fn user_choice(backend: compass_core::config::ClipboardHistorySource) -> UserChoice {
+    use compass_core::config::ClipboardHistorySource;
+    match backend {
+        ClipboardHistorySource::Automatic => UserChoice::Unset,
+        ClipboardHistorySource::Desktop => UserChoice::PickedTuna,
+        ClipboardHistorySource::Compass => UserChoice::PickedCompass,
+    }
+}
+
 /// What the running service is told after it starts: the monitoring switch
 /// and the two preferences the history view acts on, shared between the
 /// recording loop, the eviction timer and the requests.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Control {
     monitoring: std::sync::atomic::AtomicBool,
     supported: std::sync::atomic::AtomicBool,
     ignore_passwords: std::sync::atomic::AtomicBool,
     preserve_tagged: std::sync::atomic::AtomicBool,
+    /// Whether the Tuna backend is the history, so Compass records nothing.
+    tuna: std::sync::atomic::AtomicBool,
+    /// The user's backend setting, shared with the supervisor.
+    choice: tokio::sync::watch::Sender<UserChoice>,
+    /// The ingest decision, shared with the recording loops.
+    ingest: tokio::sync::watch::Sender<Ingest>,
+    /// Tuna Desktop's history, when it is or may become the backend.
+    desktop: tuna::Desktop,
     /// Woken after each copy is recorded, so an idle eviction timer re-arms
     /// (`armEvictionTimer(now)` in the C++'s insert handler).
     inserted: tokio::sync::Notify,
@@ -776,11 +821,31 @@ pub struct Control {
     health: Mutex<Health>,
 }
 
+impl Default for Control {
+    fn default() -> Self {
+        Self {
+            monitoring: std::sync::atomic::AtomicBool::new(false),
+            supported: std::sync::atomic::AtomicBool::new(false),
+            ignore_passwords: std::sync::atomic::AtomicBool::new(false),
+            preserve_tagged: std::sync::atomic::AtomicBool::new(false),
+            tuna: std::sync::atomic::AtomicBool::new(false),
+            choice: tokio::sync::watch::channel(UserChoice::Unset).0,
+            ingest: tokio::sync::watch::channel(Ingest::Pending).0,
+            desktop: tuna::Desktop::default(),
+            inserted: tokio::sync::Notify::new(),
+            health: Mutex::new(Health::default()),
+        }
+    }
+}
+
 /// The service's state beyond the switches, as [`ClipboardStatus`] reports it.
 #[derive(Debug, Default)]
 struct Health {
     backend: Option<ClipboardBackend>,
     capture_problem: Option<String>,
+    /// What the Compass recording loops last reported, restored when they
+    /// become the backend again.
+    capture: Option<(ClipboardBackend, Option<String>)>,
     /// `None` while the history is still being opened.
     storage: Option<ClipboardStorage>,
 }
@@ -804,6 +869,97 @@ impl Control {
             .store(settings.preserve_tagged, Relaxed);
     }
 
+    /// Takes the backend in. While it is [`HistoryBackend::Tuna`], Compass's
+    /// own ingest stops.
+    pub fn set_backend(&self, backend: HistoryBackend, problem: Option<String>) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let changed = self.is_tuna() != (backend == HistoryBackend::Tuna);
+        let tuna = backend == HistoryBackend::Tuna;
+        self.tuna.store(tuna, Relaxed);
+        self.ingest.send_replace(ingest_decision(backend));
+        let mut health = self.health();
+        match backend {
+            HistoryBackend::Tuna => {
+                health.backend = Some(ClipboardBackend::Tuna);
+                health.capture_problem = problem;
+            }
+            HistoryBackend::Compass => match health.capture.clone() {
+                Some((backend, problem)) => {
+                    health.backend = Some(backend);
+                    health.capture_problem = problem;
+                }
+                None if health.backend == Some(ClipboardBackend::Tuna) => {
+                    health.backend = None;
+                    health.capture_problem = problem;
+                }
+                None => {}
+            },
+        }
+        if changed {
+            tracing::info!(?backend, "clipboard backend selected");
+        }
+    }
+
+    /// Tells the supervisor what the `clipboard.backend` setting says.
+    pub fn set_choice(&self, choice: UserChoice) {
+        self.choice.send_if_modified(|current| {
+            let changed = *current != choice;
+            *current = choice;
+            changed
+        });
+    }
+
+    /// Whether a backend has been chosen since the engine started.
+    #[must_use]
+    pub fn decided(&self) -> bool {
+        *self.ingest.borrow() != Ingest::Pending
+    }
+
+    /// Tuna Desktop's history, as the backend supervisor and the requests
+    /// share it.
+    #[must_use]
+    pub fn desktop(&self) -> &tuna::Desktop {
+        &self.desktop
+    }
+
+    /// What the view's `ClipboardMonitoring` answer carries: whether copies
+    /// are watched, whether they are recorded, and what to say about Tuna
+    /// Desktop's history. While that history is the backend, Compass's own
+    /// switch is not what records copies, so it reads as on.
+    #[must_use]
+    pub fn monitoring_answer(&self) -> (bool, bool, Option<compass_ipc::ClipboardNotice>) {
+        let notice = self.desktop.notice();
+        if self.is_tuna() {
+            (true, true, notice)
+        } else {
+            (self.supported(), self.monitoring(), notice)
+        }
+    }
+
+    /// The user's backend setting, as the supervisor last heard it.
+    #[must_use]
+    pub fn choice(&self) -> UserChoice {
+        *self.choice.borrow()
+    }
+
+    /// The user's backend setting, for the supervisor to follow.
+    #[must_use]
+    pub fn choice_changes(&self) -> tokio::sync::watch::Receiver<UserChoice> {
+        self.choice.subscribe()
+    }
+
+    /// The backend's ingest decision, and a way to wait for it to change.
+    #[must_use]
+    pub fn ingest(&self) -> tokio::sync::watch::Receiver<Ingest> {
+        self.ingest.subscribe()
+    }
+
+    /// Whether the Tuna backend is the history.
+    #[must_use]
+    pub fn is_tuna(&self) -> bool {
+        self.tuna.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Whether copies are being recorded.
     #[must_use]
     pub fn monitoring(&self) -> bool {
@@ -817,10 +973,12 @@ impl Control {
     }
 
     /// Whether something is watching the selection at all
-    /// (`supportsMonitoring`): false until a watcher has started.
+    /// (`supportsMonitoring`): false until a watcher has started. The Tuna
+    /// backend serves the history itself, so it counts as supported.
     #[must_use]
     pub fn supported(&self) -> bool {
-        self.supported.load(std::sync::atomic::Ordering::Relaxed)
+        self.tuna.load(std::sync::atomic::Ordering::Relaxed)
+            || self.supported.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn set_supported(&self, supported: bool) {
@@ -867,16 +1025,44 @@ impl Control {
     }
 
     /// Notes the backend in use and why it is not delivering copies, if it
-    /// is not.
+    /// is not. A recording loop that is not the backend in use must not
+    /// overwrite it: while [`HistoryBackend::Tuna`] is chosen, Compass's own
+    /// watcher still runs but is not what delivers copies.
     fn set_capture(&self, backend: ClipboardBackend, problem: Option<String>) {
         let mut health = self.health();
+        health.capture = Some((backend.clone(), problem.clone()));
+        if self.is_tuna() {
+            return;
+        }
         health.backend = Some(backend);
         health.capture_problem = problem;
     }
 }
 
-/// Records one copy if monitoring is on, waking the eviction timer when it
-/// went in. `None` when monitoring is off and nothing was tried.
+/// Whether Compass's own history records a copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ingest {
+    /// No backend has been chosen yet: Compass's watcher waits, so it does
+    /// not start on a desktop whose own history is about to take over.
+    Pending,
+    /// The Compass backend is in use: record the copy.
+    Record,
+    /// The Tuna backend is in use: Compass's store is not the history.
+    Skip,
+}
+
+/// The ingest decision: the whole of what backend selection changes for
+/// Compass's own recording path.
+#[must_use]
+pub const fn ingest_decision(backend: HistoryBackend) -> Ingest {
+    match backend {
+        HistoryBackend::Compass => Ingest::Record,
+        HistoryBackend::Tuna => Ingest::Skip,
+    }
+}
+
+/// Records one copy if monitoring is on and Compass is the backend, waking
+/// the eviction timer when it went in. `None` when nothing was tried.
 fn record_if_monitoring(
     store: &ClipboardStore,
     control: &Control,
@@ -884,7 +1070,7 @@ fn record_if_monitoring(
     mime_type: &str,
     source_app: Option<&str>,
 ) -> Option<Result<Decision, Error>> {
-    if !control.monitoring() {
+    if !control.monitoring() || control.is_tuna() {
         return None;
     }
     let recorded = store.record(data, mime_type, source_app);
@@ -988,13 +1174,11 @@ const RETRY_MAX: Duration = Duration::from_secs(60);
 pub async fn run(state: Arc<RwLock<EngineState>>) {
     // Read when the service starts, as `initialized` and
     // `preferenceValuesChanged` read them.
-    let settings = Settings::from_preferences(
-        compass_core::Config::load()
-            .unwrap_or_default()
-            .provider_preferences(PROVIDER_ID),
-    );
+    let config = compass_core::Config::load().unwrap_or_default();
+    let settings = Settings::from_preferences(config.provider_preferences(PROVIDER_ID));
     let control = state.read().await.clipboard_control();
-    control.apply(&settings);
+    apply_config(&control, &config);
+    tokio::spawn(tuna::supervise(Arc::clone(&control)));
     let Some((store, dir, keyring)) = open_until_ready(&control).await else {
         return;
     };
@@ -1094,6 +1278,7 @@ async fn record_from_data_control(store: Arc<ClipboardStore>, control: Arc<Contr
     let mut reported_absent = false;
     let mut backend = ClipboardBackend::DataControl { protocol: None };
     loop {
+        until_recording(&control).await;
         let (tx, changes) = tokio::sync::mpsc::unbounded_channel();
         let watcher =
             tokio::task::spawn_blocking(move || compass_wayland::clipboard::watch(tx)).await;
@@ -1110,8 +1295,14 @@ async fn record_from_data_control(store: Arc<ClipboardStore>, control: Arc<Contr
                 control.set_supported(true);
                 reported_absent = false;
                 delay = RETRY_INITIAL;
-                record_data_control_changes(&store, &control, changes).await;
+                let ended = record_data_control_changes(&store, &control, changes).await;
                 control.set_supported(false);
+                if ended == Watch::Handover {
+                    tracing::info!(
+                        "Tuna Desktop's history took over; stopped watching the clipboard"
+                    );
+                    continue;
+                }
                 tracing::info!("the compositor stopped sending clipboard changes; will retry");
                 "the compositor stopped sending clipboard changes".to_owned()
             }
@@ -1133,13 +1324,42 @@ async fn record_from_data_control(store: Arc<ClipboardStore>, control: Arc<Contr
     }
 }
 
-/// Records what one data-control connection delivers until it ends.
+/// Why a clipboard watcher stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Watch {
+    /// What it watched went away.
+    Ended,
+    /// Tuna Desktop's history became the backend.
+    Handover,
+}
+
+/// Waits until Compass's own history is the backend.
+async fn until_recording(control: &Control) {
+    let mut ingest = control.ingest();
+    let _ = ingest.wait_for(|ingest| *ingest == Ingest::Record).await;
+}
+
+/// Waits until Compass's own history stops being the backend.
+async fn until_handover(control: &Control) {
+    let mut ingest = control.ingest();
+    let _ = ingest.wait_for(|ingest| *ingest != Ingest::Record).await;
+}
+
+/// Records what one data-control connection delivers until it ends, or
+/// until Tuna Desktop's history takes over.
 async fn record_data_control_changes(
     store: &Arc<ClipboardStore>,
     control: &Arc<Control>,
     mut changes: tokio::sync::mpsc::UnboundedReceiver<compass_wayland::clipboard::SelectionChange>,
-) {
-    while let Some(change) = changes.recv().await {
+) -> Watch {
+    loop {
+        let change = tokio::select! {
+            change = changes.recv() => change,
+            () = until_handover(control) => return Watch::Handover,
+        };
+        let Some(change) = change else {
+            return Watch::Ended;
+        };
         if change.concealed() && control.ignore_passwords() {
             tracing::debug!("a concealed selection was not recorded");
             continue;
@@ -1228,6 +1448,7 @@ async fn record_from_shell(store: Arc<ClipboardStore>, control: Arc<Control>) {
     let mut delay = RETRY_INITIAL;
     let mut reported_absent = false;
     loop {
+        until_recording(&control).await;
         match client.clipboard_changes().await {
             Ok(mut changes) => {
                 tracing::info!("recording clipboard changes from the Shell extension");
@@ -1235,7 +1456,18 @@ async fn record_from_shell(store: Arc<ClipboardStore>, control: Arc<Control>) {
                 control.set_supported(true);
                 reported_absent = false;
                 delay = RETRY_INITIAL;
-                while let Some(change) = changes.next().await {
+                let mut ended = Watch::Ended;
+                loop {
+                    let change = tokio::select! {
+                        change = changes.next() => change,
+                        () = until_handover(&control) => {
+                            ended = Watch::Handover;
+                            break;
+                        }
+                    };
+                    let Some(change) = change else {
+                        break;
+                    };
                     let change = match change {
                         Ok(change) => change,
                         Err(err) => {
@@ -1265,6 +1497,13 @@ async fn record_from_shell(store: Arc<ClipboardStore>, control: Arc<Control>) {
                     }
                 }
                 control.set_supported(false);
+                drop(changes);
+                if ended == Watch::Handover {
+                    tracing::info!(
+                        "Tuna Desktop's history took over; stopped watching the clipboard"
+                    );
+                    continue;
+                }
                 tracing::info!("the Shell extension stopped sending clipboard changes");
                 control.set_capture(
                     ClipboardBackend::ShellExtension,
@@ -1816,5 +2055,59 @@ mod tests {
         let never: serde_json::Map<String, serde_json::Value> =
             serde_json::from_str(r#"{"evictionThreshold":"never"}"#).expect("json");
         assert_eq!(Settings::from_preferences(Some(&never)).eviction, None);
+    }
+
+    #[test]
+    fn the_ingest_decision_follows_the_backend() {
+        assert_eq!(ingest_decision(HistoryBackend::Compass), Ingest::Record);
+        assert_eq!(ingest_decision(HistoryBackend::Tuna), Ingest::Skip);
+    }
+
+    #[test]
+    fn the_backend_gate_stops_compass_ingest_while_tuna_is_active() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = ClipboardStore::open(dir.path(), &MASTER).expect("open");
+        let control = Control::new(&Settings::default());
+        control.set_backend(HistoryBackend::Tuna, None);
+        assert!(record_if_monitoring(&store, &control, b"tuna's", "text/plain", None).is_none());
+        assert!(store.history("", 10).expect("listed").is_empty());
+
+        control.set_backend(HistoryBackend::Compass, None);
+        assert!(matches!(
+            record_if_monitoring(&store, &control, b"compass's", "text/plain", None),
+            Some(Ok(Decision::Inserted { .. }))
+        ));
+        assert_eq!(store.history("", 10).expect("listed").len(), 1);
+    }
+
+    #[test]
+    fn a_backend_switch_updates_the_status_without_contents() {
+        let control = Control::new(&Settings::default());
+        control.set_backend(HistoryBackend::Tuna, None);
+        let status = control.status();
+        assert_eq!(status.backend, Some(ClipboardBackend::Tuna));
+        assert!(status.capturing, "Tuna serves the history itself");
+        assert_eq!(status.capture_problem, None);
+
+        control.set_capture(
+            ClipboardBackend::DataControl {
+                protocol: Some("ext_data_control_manager_v1".to_owned()),
+            },
+            Some("the compositor stopped sending clipboard changes".to_owned()),
+        );
+        assert_eq!(
+            control.status().backend,
+            Some(ClipboardBackend::Tuna),
+            "the Compass watcher is not the backend while Tuna is"
+        );
+
+        control.set_backend(HistoryBackend::Compass, None);
+        assert_eq!(
+            control.status().backend,
+            Some(ClipboardBackend::DataControl {
+                protocol: Some("ext_data_control_manager_v1".to_owned()),
+            }),
+            "the Compass watcher's last state is restored"
+        );
     }
 }

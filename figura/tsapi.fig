@@ -350,6 +350,31 @@ service BrowserExtension {
   fn focusTab(browserId: string, tabId: int) => void;
 };
 
+// AI - a model server the person runs on this computer (#531): Raycast's
+// `AI.ask` and `AI.getModels`. Off unless they turned it on; the engine refuses
+// a call while it is off, and `crates/compass-ai` keeps the queries local.
+// `ask` streams: each piece of the answer arrives as an `askData` event for its
+// `requestId` before the call resolves with the whole answer.
+
+struct AIAskRequest {
+  requestId: string;
+  prompt: string;
+  model?: string;
+  creativity?: any;
+};
+
+struct AIModel {
+  id: string;
+  name: string;
+};
+
+service AI {
+  fn ask(request: AIAskRequest) => string;
+  fn cancel(requestId: string) => void;
+  fn getModels() => AIModel[];
+  event askData(requestId: string, chunk: string);
+};
+
 // EventCore - used for loosely typed callbacks, required for component event handlers
 
 service EventCore {
