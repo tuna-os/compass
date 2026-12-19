@@ -71,7 +71,8 @@ engine's existing IPC socket, and the tab-search extension talks to the engine, 
 `notify-rust` and `system-tray` all pin zbus 5. Unmaintained is not vulnerable, and forking six
 crates to move early is the larger risk. #326 is re-scoped to the migration: when every one of
 those publishes a zbus 6 release, move the workspace and delete the three ignores in the same
-change.
+change. As of 2026-12-19 the remaining zbus 5 holders are ksni 0.3.9, mundy 0.2.3 and
+system-tray 0.8.9; ashpd, oo7 and notify-rust are already on zbus 6.
 
 ### 5. Performance baselines run on GitHub-hosted runners, not Depot (#309)
 

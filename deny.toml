@@ -37,14 +37,14 @@ ignore = [
   # https://rustsec.org/advisories/RUSTSEC-2026-0249
   { id = "RUSTSEC-2026-0249", reason = "unmaintained smartstring via rhai 1.26.1 (latest), compass-script's engine; review by 2027-01-01" },
   # zvariant, zvariant_derive and zbus_names: folded into zbus 6. zbus 5 is the
-  # workspace's D-Bus stack and what ashpd, ksni, mundy, notify-rust, oo7 and
-  # system-tray all build on, so these go when that set moves to zbus 6.
+  # workspace's D-Bus stack. ksni, mundy and system-tray still build on it (ashpd,
+  # oo7 and notify-rust are already on zbus 6), so these go when they move.
   # https://rustsec.org/advisories/RUSTSEC-2026-0370
   # https://rustsec.org/advisories/RUSTSEC-2026-0371
   # https://rustsec.org/advisories/RUSTSEC-2026-0372
-  { id = "RUSTSEC-2026-0370", reason = "unmaintained zvariant 5, merged into zbus 6; zbus 5 is pinned by ashpd, ksni, mundy, notify-rust, oo7 and system-tray; review by 2027-01-01" },
-  { id = "RUSTSEC-2026-0371", reason = "unmaintained zbus_names 4, merged into zbus 6; zbus 5 is pinned by ashpd, ksni, mundy, notify-rust, oo7 and system-tray; review by 2027-01-01" },
-  { id = "RUSTSEC-2026-0372", reason = "unmaintained zvariant_derive 5, merged into zbus 6; zbus 5 is pinned by ashpd, ksni, mundy, notify-rust, oo7 and system-tray; review by 2027-01-01" },
+  { id = "RUSTSEC-2026-0370", reason = "unmaintained zvariant 5, merged into zbus 6; zbus 5 is pinned by ksni, mundy and system-tray; review by 2027-01-01" },
+  { id = "RUSTSEC-2026-0371", reason = "unmaintained zbus_names 4, merged into zbus 6; zbus 5 is pinned by ksni, mundy and system-tray; review by 2027-01-01" },
+  { id = "RUSTSEC-2026-0372", reason = "unmaintained zvariant_derive 5, merged into zbus 6; zbus 5 is pinned by ksni, mundy and system-tray; review by 2027-01-01" },
 ]
 
 [bans]
