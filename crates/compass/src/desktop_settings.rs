@@ -188,6 +188,27 @@ fn follow_with_config(
     config: PortalConfig,
     budget: Duration,
 ) -> DesktopSettings {
+    follow_with_pump(
+        color_mode,
+        configured_font,
+        config,
+        budget,
+        &RETRY_DELAYS,
+        |context| pump_once(context).boxed_local(),
+    )
+}
+
+fn follow_with_pump<F>(
+    color_mode: ColorMode,
+    configured_font: Option<String>,
+    config: PortalConfig,
+    budget: Duration,
+    delays: &'static [Duration],
+    mut attempt: F,
+) -> DesktopSettings
+where
+    F: for<'a> FnMut(&'a mut PumpContext) -> LocalBoxFuture<'a, bool> + Send + 'static,
+{
     let fixed_appearance = color_mode.fixed_appearance();
     let (appearance_link, appearance_sender) = if fixed_appearance.is_some() {
         (None, None)
@@ -233,7 +254,7 @@ fn follow_with_config(
                 typography_sender,
                 interface_sender: Some(interface_sender),
             };
-            runtime.block_on(pump(&mut context));
+            runtime.block_on(retry_until(delays, &mut context, &mut attempt));
         });
 
     if let Err(error) = spawned {
@@ -315,14 +336,6 @@ where
     }
 }
 
-/// Read once, then follow, sending each answer on. Retries while the portal is not up.
-async fn pump(context: &mut PumpContext) {
-    retry_until(&RETRY_DELAYS, context, |context| {
-        pump_once(context).boxed_local()
-    })
-    .await;
-}
-
 /// Subscribe to all active portal watches before reading initial values so no
 /// change between the two is lost.
 async fn subscribe_watches(
@@ -402,6 +415,23 @@ async fn subscribe_watches(
     (appearance_watch, extra_streams)
 }
 
+fn should_retry_snapshot(
+    scheme_res: Option<&compass_portals::Result<compass_portals::ColorScheme>>,
+    font_res: Option<&compass_portals::Result<Option<String>>>,
+    accent_res: &compass_portals::Result<Option<compass_portals::DesktopAccent>>,
+    scale_res: &compass_portals::Result<Option<f64>>,
+) -> bool {
+    // Each key stands alone: a backend that lacks `color-scheme` must not cost
+    // the font, accent or text scale. Only when nothing answered (including when
+    // appearance and font are fixed, since accent and text scale are still asked)
+    // is the portal treated as not up yet, so that the caller retries.
+    let any_answered = matches!(scheme_res, Some(Ok(_)))
+        || matches!(font_res, Some(Ok(_)))
+        || accent_res.is_ok()
+        || scale_res.is_ok();
+    !any_answered
+}
+
 async fn read_initial_snapshot(
     settings: &SettingsPortal,
     fixed_appearance: Option<Appearance>,
@@ -429,15 +459,12 @@ async fn read_initial_snapshot(
         settings.text_scaling_factor(),
     );
 
-    // Each key stands alone: a backend that lacks `color-scheme` must not cost
-    // the font, accent or text scale. Only when nothing answered is the portal
-    // treated as not up yet, so that the caller retries.
-    let any_answered = matches!(scheme_res, Some(Ok(_)))
-        || matches!(font_res, Some(Ok(_)))
-        || accent_res.is_ok()
-        || scale_res.is_ok();
-    let nothing_asked = !follow_appearance && !follow_typography;
-    if !any_answered && !nothing_asked {
+    if should_retry_snapshot(
+        scheme_res.as_ref(),
+        font_res.as_ref(),
+        &accent_res,
+        &scale_res,
+    ) {
         tracing::info!("the Settings portal answered none of the desktop settings");
         return None;
     }
@@ -735,34 +762,48 @@ mod tests {
             .take_updates()
             .unwrap();
 
-        let Ok(mut daemon) = std::process::Command::new("dbus-daemon")
+        struct DaemonGuard(std::process::Child);
+        impl Drop for DaemonGuard {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
+        let Ok(daemon) = std::process::Command::new("dbus-daemon")
             .args(["--session", "--nofork", "--address", &address])
             .stderr(std::process::Stdio::null())
             .spawn()
         else {
+            let required = std::env::var("COMPASS_REQUIRE_DBUS").is_ok_and(|v| v != "0");
             assert!(
-                std::env::var_os("COMPASS_REQUIRE_DBUS").is_none(),
+                !required,
                 "COMPASS_REQUIRE_DBUS is set but there is no dbus-daemon"
             );
             eprintln!("SKIPPED: no dbus-daemon on PATH");
             return;
         };
+        let _daemon = DaemonGuard(daemon);
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap();
         let outcome = runtime.block_on(async {
+            let mut conn = None;
             for _ in 0..100 {
-                if socket.exists() {
+                if socket.exists()
+                    && let Ok(built) = zbus::connection::Builder::address(address.as_str())?
+                        .name("org.freedesktop.portal.Desktop")?
+                        .serve_at("/org/freedesktop/portal/desktop", Settings)?
+                        .build()
+                        .await
+                {
+                    conn = Some(built);
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
-            let conn = zbus::connection::Builder::address(address.as_str())?
-                .name("org.freedesktop.portal.Desktop")?
-                .serve_at("/org/freedesktop/portal/desktop", Settings)?
-                .build()
-                .await?;
+            let conn = conn.expect("mock Settings portal connected to private dbus-daemon");
             let got = tokio::time::timeout(Duration::from_secs(10), async {
                 (
                     app.recv().await,
@@ -775,12 +816,101 @@ mod tests {
             drop(conn);
             Ok::<_, zbus::Error>(got)
         });
-        let _ = daemon.kill();
-        let _ = daemon.wait();
         let (a, t, i1, i2) = outcome.unwrap().expect("links delivered within 10 s");
         assert_eq!(a, Some(Appearance::Dark));
         assert_eq!(t.as_deref(), Some("Test Sans"));
         assert!(matches!(i1, Some(InterfaceChange::Accent(_))));
         assert!(matches!(i2, Some(InterfaceChange::TextScale(f)) if (f - 1.5).abs() < 1e-6));
+    }
+
+    #[test]
+    fn a_late_portal_attempt_after_initial_failure_reaches_all_links() {
+        const DELAYS: [Duration; 2] = [Duration::from_millis(10), Duration::from_millis(10)];
+        let attempts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let attempts_in_thread = std::sync::Arc::clone(&attempts);
+
+        let mut settings = follow_with_pump(
+            ColorMode::System,
+            None,
+            PortalConfig::default(),
+            Duration::from_millis(200),
+            &DELAYS,
+            move |context| {
+                let attempts = std::sync::Arc::clone(&attempts_in_thread);
+                async move {
+                    let n = attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    if n == 0 {
+                        context.dismiss_first();
+                        return false;
+                    }
+                    context.send_initial(InitialSnapshot {
+                        appearance: Appearance::Dark,
+                        font_family: Some("Test Sans".to_owned()),
+                        font_size: Some(11.0),
+                        accent: AccentColor::Purple,
+                        text_scale: Some(1.5),
+                    });
+                    context.forward_event(WatchEvent::Font("Cantarell 12".to_owned()));
+                    true
+                }
+                .boxed_local()
+            },
+        );
+
+        let mut app = settings
+            .appearance_link
+            .take()
+            .unwrap()
+            .take_updates()
+            .unwrap();
+        let mut typo = settings
+            .typography_link
+            .take()
+            .unwrap()
+            .take_updates()
+            .unwrap();
+        let mut iface = settings
+            .interface_link
+            .take()
+            .unwrap()
+            .take_updates()
+            .unwrap();
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (a, t1, t2, i1, i2) = runtime
+            .block_on(async {
+                tokio::time::timeout(Duration::from_secs(2), async {
+                    (
+                        app.recv().await,
+                        typo.recv().await,
+                        typo.recv().await,
+                        iface.recv().await,
+                        iface.recv().await,
+                    )
+                })
+                .await
+            })
+            .expect("late attempt delivered to all links");
+
+        assert_eq!(a, Some(Appearance::Dark));
+        assert_eq!(t1.as_deref(), Some("Test Sans"));
+        assert_eq!(t2.as_deref(), Some("Cantarell"));
+        assert_eq!(i1, Some(InterfaceChange::Accent(AccentColor::Purple)));
+        assert!(matches!(i2, Some(InterfaceChange::TextScale(f)) if (f - 1.5).abs() < 1e-6));
+    }
+
+    #[test]
+    fn snapshot_retries_when_no_key_answers_even_with_fixed_mode_and_font() {
+        fn missing<T>() -> compass_portals::Result<T> {
+            Err(compass_portals::PortalError::Bus(zbus::Error::Failure(
+                "portal not up yet".to_owned(),
+            )))
+        }
+        assert!(should_retry_snapshot(None, None, &missing(), &missing()));
+        assert!(!should_retry_snapshot(None, None, &Ok(None), &missing()));
+        assert!(!should_retry_snapshot(None, None, &missing(), &Ok(None)));
     }
 }

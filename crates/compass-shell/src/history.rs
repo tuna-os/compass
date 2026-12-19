@@ -359,10 +359,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "unit test for the clipboard backend selection rule itself"
-    )]
     fn tuna_needs_owner_enabled_and_consent() {
         use UserChoice::*;
         assert_eq!(
