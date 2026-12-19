@@ -37,14 +37,9 @@ jobs:
     # still finishes.
     timeout-minutes: 45
 
-    # §8.8 gives this job an 8 minute budget and names `sccache` +
-    # `cargo-nextest` as what keeps it honest. sccache caches compilation
-    # keyed on preprocessed input, so a PR that touches one crate stops
-    # rebuilding the dependency graph behind it; the GHA backend keeps that
-    # cache across runs without a self-hosted store.
-    env:
-      SCCACHE_GHA_ENABLED: "true"
-      RUSTC_WRAPPER: sccache
+    # §8.8 gives this job an 8 minute budget and names `cargo-nextest` and the
+    # `target` cache below as what keeps it honest. sccache's GHA backend is
+    # gone: it wrote one Actions cache entry per artifact (#558).
 
     steps:
       - name: Checkout code
@@ -67,9 +62,6 @@ jobs:
       # smithay-client-toolkit with xkbcommon, found through pkg-config.
       - name: Install the xkbcommon headers
         run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev
-
-      - name: Set up sccache
-        uses: mozilla-actions/sccache-action@v0.0.11
 
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2.87.22
@@ -161,14 +153,6 @@ jobs:
       - name: Doctests
         run: cargo test --workspace --doc
 
-      # Without this the claim "we use sccache" is unverifiable: a wrapper that
-      # is silently missing, or a cache that never hits, looks exactly like one
-      # that works. The hit rate is the number to read when this job's runtime
-      # drifts back up.
-      - name: sccache statistics
-        if: always()
-        run: sccache --show-stats
-
   # Coverage is evidence, not a gate: the report goes up as an artifact so a
   # coverage-gap finding can cite a reproducible run at this revision. No
   # threshold, no third-party service or token.
@@ -182,12 +166,9 @@ jobs:
     name: Coverage (lcov)
     runs-on: ubuntu-24.04
     # An instrumented build of the whole workspace from a cold cache exceeded
-    # 45 minutes; share the same sccache and target cache as the check job and
+    # 45 minutes; share the target cache with the check job and
     # keep a cold-build margin.
     timeout-minutes: 90
-    env:
-      SCCACHE_GHA_ENABLED: "true"
-      RUSTC_WRAPPER: sccache
     steps:
       - uses: actions/checkout@v5.1.0
         with:
@@ -196,9 +177,6 @@ jobs:
       # smithay-client-toolkit builds xkbcommon through pkg-config, as in `check`.
       - name: Install the xkbcommon headers
         run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev
-
-      - name: Set up sccache
-        uses: mozilla-actions/sccache-action@v0.0.11
 
       - name: Install cargo-llvm-cov and cargo-nextest
         uses: taiki-e/install-action@v2.87.22
@@ -517,10 +495,6 @@ jobs:
     # compile, not the test.
     timeout-minutes: 20
 
-    env:
-      SCCACHE_GHA_ENABLED: "true"
-      RUSTC_WRAPPER: sccache
-
     steps:
       - uses: actions/checkout@v5.1.0
         with:
@@ -530,9 +504,6 @@ jobs:
       # smithay-client-toolkit with xkbcommon, found through pkg-config.
       - name: Install the xkbcommon headers
         run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev
-
-      - name: Set up sccache
-        uses: mozilla-actions/sccache-action@v0.0.11
 
       - name: Cache cargo
         uses: actions/cache@v5.1.0
@@ -586,10 +557,6 @@ jobs:
     # Keep the same budget as the other cold-build jobs.
     timeout-minutes: 45
 
-    env:
-      SCCACHE_GHA_ENABLED: "true"
-      RUSTC_WRAPPER: sccache
-
     steps:
       - uses: actions/checkout@v5.1.0
         with:
@@ -599,9 +566,6 @@ jobs:
       # smithay-client-toolkit with xkbcommon, found through pkg-config.
       - name: Install the xkbcommon headers
         run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev
-
-      - name: Set up sccache
-        uses: mozilla-actions/sccache-action@v0.0.11
 
       - name: Cache cargo
         uses: actions/cache@v5.1.0

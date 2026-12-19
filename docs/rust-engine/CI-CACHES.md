@@ -26,6 +26,15 @@ the default branch's caches but not another PR's, and every PR run saves its own
 copy. The `restore-keys` prefixes are already in place, so the cost is in what
 is saved, not in what is restored.
 
+## Applied
+
+The sccache GHA backend is removed. `rust.yaml` (`check`, `coverage`, `paint`,
+`suite0`) and the `perf.yaml` SLA job no longer use sccache, because each
+restores a `target` cache. `wlroots.yaml` and the `perf.yaml` upstream-compare
+job have no `target` cache, so they keep sccache on a local `SCCACHE_DIR`
+saved as one `actions/cache` entry. Still to do: the save-only-on-main split,
+the shared dev-profile key, the cleanup and the measurement below.
+
 ## Proposed change
 
 ### Save only on main
