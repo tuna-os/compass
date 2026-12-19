@@ -1,6 +1,6 @@
 //! Colour-mode config and portal-to-palette mapping for the launcher window.
 //!
-//! Live portal watching lives in [`crate::desktop_settings`], which feeds the
+//! Live portal watching lives in `desktop_settings`, which feeds the
 //! [`compass_ui::appearance::AppearanceLink`] created when `ColorMode::System`
 //! is active.
 

@@ -1,7 +1,7 @@
 //! `gsettings` fallbacks and Pango description parsing for desktop typography
 //! and interface keys.
 //!
-//! Live portal watching lives in [`crate::desktop_settings`], which reads
+//! Live portal watching lives in `desktop_settings`, which reads
 //! `org.gnome.desktop.interface font-name` from the Settings portal first and
 //! falls back here when the portal is absent or has not answered yet.
 

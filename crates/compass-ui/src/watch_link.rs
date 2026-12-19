@@ -49,7 +49,9 @@ impl<T: Send + 'static> WatchLink<T> {
     }
 
     /// Takes the receiver, leaving `None` behind.
-    pub(crate) fn take_updates(&self) -> Option<mpsc::UnboundedReceiver<T>> {
+    ///
+    /// Public so a host can assert what it fed a link without an Iced runtime.
+    pub fn take_updates(&self) -> Option<mpsc::UnboundedReceiver<T>> {
         self.updates.lock().ok()?.take()
     }
 

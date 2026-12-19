@@ -429,12 +429,25 @@ async fn read_initial_snapshot(
         settings.text_scaling_factor(),
     );
 
+    // Each key stands alone: a backend that lacks `color-scheme` must not cost
+    // the font, accent or text scale. Only when nothing answered is the portal
+    // treated as not up yet, so that the caller retries.
+    let any_answered = matches!(scheme_res, Some(Ok(_)))
+        || matches!(font_res, Some(Ok(_)))
+        || accent_res.is_ok()
+        || scale_res.is_ok();
+    let nothing_asked = !follow_appearance && !follow_typography;
+    if !any_answered && !nothing_asked {
+        tracing::info!("the Settings portal answered none of the desktop settings");
+        return None;
+    }
+
     let appearance = match (fixed_appearance, scheme_res) {
         (Some(fixed), _) => fixed,
         (None, Some(Ok(scheme))) => crate::appearance::to_appearance(scheme),
         (None, Some(Err(error))) => {
             tracing::info!(%error, "could not read the desktop appearance");
-            return None;
+            crate::appearance::FALLBACK
         }
         (None, None) => crate::appearance::FALLBACK,
     };
@@ -518,9 +531,6 @@ async fn pump_once(context: &mut PumpContext) -> bool {
 
     context.send_initial(snapshot);
 
-    if follow_appearance && appearance_watch.is_none() {
-        return false;
-    }
     if let Some(stream) = appearance_watch {
         streams.push(stream);
     }
@@ -655,5 +665,122 @@ mod tests {
             AccentColor::Blue,
         )));
         assert!(context.all_senders_closed());
+    }
+
+    /// Property (#439): a portal that comes up after the launcher still reaches
+    /// every link, whatever the first attempt found. Drives `follow_with_config`
+    /// against a bus that does not exist yet.
+    #[test]
+    fn a_portal_that_appears_late_reaches_the_appearance_font_accent_and_scale_links() {
+        use zbus::interface;
+
+        struct Settings;
+        #[interface(name = "org.freedesktop.portal.Settings")]
+        impl Settings {
+            #[zbus(property, name = "version")]
+            fn version(&self) -> u32 {
+                2
+            }
+            fn read(
+                &self,
+                namespace: String,
+                key: String,
+            ) -> zbus::fdo::Result<zbus::zvariant::OwnedValue> {
+                use zbus::zvariant::{OwnedValue, Value};
+                let v = match (namespace.as_str(), key.as_str()) {
+                    ("org.freedesktop.appearance", "color-scheme") => Value::from(1u32),
+                    ("org.gnome.desktop.interface", "font-name") => Value::from("Test Sans 11"),
+                    ("org.gnome.desktop.interface", "accent-color") => Value::from("purple"),
+                    ("org.gnome.desktop.interface", "text-scaling-factor") => Value::from(1.5f64),
+                    _ => return Err(zbus::fdo::Error::UnknownProperty(key)),
+                };
+                OwnedValue::try_from(Value::Value(Box::new(v)))
+                    .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
+            }
+            #[zbus(signal)]
+            async fn setting_changed(
+                emitter: &zbus::object_server::SignalEmitter<'_>,
+                namespace: &str,
+                key: &str,
+                value: zbus::zvariant::Value<'_>,
+            ) -> zbus::Result<()>;
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("bus");
+        let address = format!("unix:path={}", socket.display());
+        let config = PortalConfig::default()
+            .with_address(&address)
+            .with_call_timeout(Duration::from_millis(500));
+
+        // No bus yet: the first attempt fails and the window draws the fallback.
+        let mut settings =
+            follow_with_config(ColorMode::System, None, config, Duration::from_millis(50));
+        let mut app = settings
+            .appearance_link
+            .take()
+            .unwrap()
+            .take_updates()
+            .unwrap();
+        let mut typo = settings
+            .typography_link
+            .take()
+            .unwrap()
+            .take_updates()
+            .unwrap();
+        let mut iface = settings
+            .interface_link
+            .take()
+            .unwrap()
+            .take_updates()
+            .unwrap();
+
+        let Ok(mut daemon) = std::process::Command::new("dbus-daemon")
+            .args(["--session", "--nofork", "--address", &address])
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        else {
+            assert!(
+                std::env::var_os("COMPASS_REQUIRE_DBUS").is_none(),
+                "COMPASS_REQUIRE_DBUS is set but there is no dbus-daemon"
+            );
+            eprintln!("SKIPPED: no dbus-daemon on PATH");
+            return;
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let outcome = runtime.block_on(async {
+            for _ in 0..100 {
+                if socket.exists() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            let conn = zbus::connection::Builder::address(address.as_str())?
+                .name("org.freedesktop.portal.Desktop")?
+                .serve_at("/org/freedesktop/portal/desktop", Settings)?
+                .build()
+                .await?;
+            let got = tokio::time::timeout(Duration::from_secs(10), async {
+                (
+                    app.recv().await,
+                    typo.recv().await,
+                    iface.recv().await,
+                    iface.recv().await,
+                )
+            })
+            .await;
+            drop(conn);
+            Ok::<_, zbus::Error>(got)
+        });
+        let _ = daemon.kill();
+        let _ = daemon.wait();
+        let (a, t, i1, i2) = outcome.unwrap().expect("links delivered within 10 s");
+        assert_eq!(a, Some(Appearance::Dark));
+        assert_eq!(t.as_deref(), Some("Test Sans"));
+        assert!(matches!(i1, Some(InterfaceChange::Accent(_))));
+        assert!(matches!(i2, Some(InterfaceChange::TextScale(f)) if (f - 1.5).abs() < 1e-6));
     }
 }
