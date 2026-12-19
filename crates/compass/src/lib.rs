@@ -23,6 +23,7 @@ pub mod config_cmd;
 pub mod config_watch;
 pub mod conformance;
 pub mod data_cmd;
+pub(crate) mod desktop_settings;
 pub mod developer;
 pub mod dmenu;
 pub mod doctor;
@@ -370,28 +371,10 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
             );
         }
 
-        // Read before the window opens so the first frame is the right
-        // colour; see `appearance` for what happens when the portal is slow.
-        let (appearance, appearance_link) = appearance::follow(color_mode);
-
-        // The interface typeface: portal first, gsettings fallback, same
-        // 250 ms budget as above so a wedged portal never blocks startup.
-        // A family set in `font.normal.family` ("Set as Compass font") wins
-        // over the desktop's, which is then not followed.
-        let has_configured_font = configured_font.is_some();
-        let (font_family, typography_link) = match configured_font {
-            Some(family) => (Some(family), None),
-            None => typography::follow(),
-        };
-        // #396: follow the desktop's accent, text scaling and interface font
-        // size too, the first two live through the Settings portal. A
-        // configured Compass font wins over the desktop's, including its size.
-        let (interface, interface_link) = interface::follow();
-        let font_size = if has_configured_font {
-            None
-        } else {
-            typography::interface_font_size()
-        };
+        // Read before the window opens so the first frame matches the desktop's
+        // palette, typeface, accent and text scaling; see `desktop_settings` for
+        // the shared 250 ms budget and autostart retries.
+        let desktop = desktop_settings::follow(color_mode, configured_font);
 
         // One adapter serves both: application search and clipboard history
         // go to the same engine over the same socket.
@@ -455,14 +438,14 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
             icons: appearance_preset.icons,
             appearance_preset,
             started_at: Some(started_at),
-            appearance,
-            appearance_link,
-            font_family,
-            font_size,
-            accent: interface.accent,
-            text_scale: interface.text_scale,
-            interface_link,
-            typography_link,
+            appearance: desktop.appearance,
+            appearance_link: desktop.appearance_link,
+            font_family: desktop.font_family,
+            font_size: desktop.font_size,
+            accent: desktop.accent,
+            text_scale: desktop.text_scale,
+            interface_link: desktop.interface_link,
+            typography_link: desktop.typography_link,
             theme_dirs: compass_core::theme_file::default_search_dirs(),
             view_state_path: compass_ui::view_memory::default_path(),
             fallbacks,

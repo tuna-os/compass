@@ -14,12 +14,8 @@
 //! fallbacks, which is also what the browser surrogate under `tools/design/`
 //! needs for close-enough metrics.
 
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-
-use tokio::sync::mpsc;
-
 use crate::design::FONT_STACK;
+use crate::watch_link::{WatchLink, WatchSender};
 
 /// A Pango font description of the form `"Family [Style] Size"`.
 ///
@@ -132,55 +128,12 @@ pub fn iced_font(family: &str) -> iced::Font {
     }
 }
 
-/// The window's end of the typography channel, mirroring `AppearanceLink`.
-static NEXT_ID: AtomicU64 = AtomicU64::new(0);
-
-/// The window's end of the font-family channel.
-#[derive(Debug, Clone)]
-pub struct TypographyLink {
-    id: u64,
-    updates: Arc<Mutex<Option<mpsc::UnboundedReceiver<String>>>>,
-}
+/// The window's end of the font-family channel, mirroring
+/// [`AppearanceLink`](crate::appearance::AppearanceLink).
+pub type TypographyLink = WatchLink<String>;
 
 /// The feeder's end.
-pub type TypographySender = mpsc::UnboundedSender<String>;
-
-impl TypographyLink {
-    /// A new link and the sender that drives it.
-    #[must_use]
-    pub fn new() -> (Self, TypographySender) {
-        let (sender, receiver) = mpsc::unbounded_channel();
-        (
-            Self {
-                id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
-                updates: Arc::new(Mutex::new(Some(receiver))),
-            },
-            sender,
-        )
-    }
-
-    fn take_updates(&self) -> Option<mpsc::UnboundedReceiver<String>> {
-        self.updates.lock().ok()?.take()
-    }
-
-    /// A subscription yielding each new family name.
-    pub fn subscription(&self) -> iced::Subscription<String> {
-        iced::Subscription::run_with(self.clone(), |link| {
-            let updates = link.take_updates();
-            iced::futures::stream::unfold(updates, |updates| async move {
-                let mut updates = updates?;
-                let next = updates.recv().await?;
-                Some((next, Some(updates)))
-            })
-        })
-    }
-}
-
-impl std::hash::Hash for TypographyLink {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.id.hash(state);
-    }
-}
+pub type TypographySender = WatchSender<String>;
 
 #[cfg(test)]
 mod tests {
