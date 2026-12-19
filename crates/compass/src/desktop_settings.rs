@@ -24,6 +24,7 @@ use compass_ui::appearance::{AppearanceLink, AppearanceSender};
 use compass_ui::design::Appearance;
 use compass_ui::interface::{InterfaceChange, InterfaceLink, InterfaceSender};
 use compass_ui::typography::{TypographyLink, TypographySender};
+use futures_util::future::{FutureExt, LocalBoxFuture};
 use futures_util::stream::{self, StreamExt};
 
 use crate::appearance::ColorMode;
@@ -298,18 +299,17 @@ fn fallback_snapshot(
     }
 }
 
-/// Run `attempt` until it reports done, pausing for each of `delays` between tries.
-async fn retry_until<F, Fut>(delays: &[Duration], mut attempt: F)
+/// Run `attempt` on `state` until it reports done, pausing for each of `delays` between tries.
+async fn retry_until<S, F>(delays: &[Duration], state: &mut S, mut attempt: F)
 where
-    F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = bool>,
+    F: for<'a> FnMut(&'a mut S) -> LocalBoxFuture<'a, bool>,
 {
-    if attempt().await {
+    if attempt(state).await {
         return;
     }
     for delay in delays {
         tokio::time::sleep(*delay).await;
-        if attempt().await {
+        if attempt(state).await {
             return;
         }
     }
@@ -317,7 +317,10 @@ where
 
 /// Read once, then follow, sending each answer on. Retries while the portal is not up.
 async fn pump(context: &mut PumpContext) {
-    retry_until(&RETRY_DELAYS, || pump_once(context)).await;
+    retry_until(&RETRY_DELAYS, context, |context| {
+        pump_once(context).boxed_local()
+    })
+    .await;
 }
 
 /// Subscribe to all active portal watches before reading initial values so no
@@ -331,7 +334,13 @@ async fn subscribe_watches(
         async {
             if follow_appearance {
                 match settings.watch().await {
-                    Ok(stream) => Some(stream.map(WatchEvent::Appearance).boxed_local()),
+                    Ok(stream) => Some(
+                        stream
+                            .map(|scheme| {
+                                WatchEvent::Appearance(crate::appearance::to_appearance(scheme))
+                            })
+                            .boxed_local(),
+                    ),
                     Err(error) => {
                         tracing::warn!(%error, "could not watch the desktop appearance");
                         None
@@ -540,10 +549,10 @@ mod tests {
             .build()
             .unwrap();
         let calls = std::cell::Cell::new(0);
-        runtime.block_on(retry_until(&[Duration::ZERO; 5], || {
+        runtime.block_on(retry_until(&[Duration::ZERO; 5], &mut (), |_| {
             calls.set(calls.get() + 1);
             let done = calls.get() == 3;
-            async move { done }
+            async move { done }.boxed_local()
         }));
         assert_eq!(calls.get(), 3);
     }
@@ -555,9 +564,9 @@ mod tests {
             .build()
             .unwrap();
         let calls = std::cell::Cell::new(0);
-        runtime.block_on(retry_until(&[Duration::ZERO; 2], || {
+        runtime.block_on(retry_until(&[Duration::ZERO; 2], &mut (), |_| {
             calls.set(calls.get() + 1);
-            async { false }
+            async { false }.boxed_local()
         }));
         assert_eq!(calls.get(), 3);
     }
