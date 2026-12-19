@@ -1113,6 +1113,7 @@ async fn the_colour_scheme_is_read_from_the_appearance_namespace() {
 
     let portals = deadline("connect", portals(&bus)).await;
     deadline("probe", portals.probe()).await;
+    #[expect(clippy::disallowed_methods, reason = "tests SettingsPortal itself")]
     let settings = portals.settings().expect("settings available");
 
     let scheme = deadline("read", settings.color_scheme())
@@ -1142,6 +1143,7 @@ async fn every_scheme_the_portal_can_send_arrives_intact() {
         .expect("mock");
     let portals = deadline("connect", portals(&bus)).await;
     deadline("probe", portals.probe()).await;
+    #[expect(clippy::disallowed_methods, reason = "tests SettingsPortal itself")]
     let settings = portals.settings().expect("settings available");
 
     for expected in [
@@ -1169,6 +1171,7 @@ async fn an_unset_key_is_an_error_and_not_a_preference() {
 
     let portals = deadline("connect", portals(&bus)).await;
     deadline("probe", portals.probe()).await;
+    #[expect(clippy::disallowed_methods, reason = "tests SettingsPortal itself")]
     let settings = portals.settings().expect("settings available");
 
     // A portal that has no value for the key raises an error. Mapping that to
@@ -1211,6 +1214,7 @@ async fn a_desktop_without_the_settings_portal_degrades_rather_than_fails() {
     );
 
     // Asking anyway is a refusal, not a hang and not a panic.
+    #[expect(clippy::disallowed_methods, reason = "tests SettingsPortal itself")]
     let error = portals.settings().expect_err("no settings portal");
     assert!(error.is_unavailable(), "{error}");
 }
@@ -1228,6 +1232,7 @@ async fn a_change_arrives_on_the_watch_stream_carrying_its_new_value() {
 
     let portals = deadline("connect", portals(&bus)).await;
     deadline("probe", portals.probe()).await;
+    #[expect(clippy::disallowed_methods, reason = "tests SettingsPortal itself")]
     let settings = portals.settings().expect("settings available");
 
     // Subscribed before anything is emitted, so the match rule is installed
@@ -1262,6 +1267,7 @@ async fn subscribing_is_not_a_read() {
 
     let portals = deadline("connect", portals(&bus)).await;
     deadline("probe", portals.probe()).await;
+    #[expect(clippy::disallowed_methods, reason = "tests SettingsPortal itself")]
     let settings = portals.settings().expect("settings available");
     let stream = deadline("subscribe", settings.watch())
         .await

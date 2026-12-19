@@ -48,6 +48,7 @@ async fn the_cross_desktop_accent_wins_over_gnomes_named_one() {
 
     let portals = deadline("connect", portals(&bus)).await;
     deadline("probe", portals.probe()).await;
+    #[expect(clippy::disallowed_methods, reason = "tests SettingsPortal itself")]
     let settings = portals.settings().expect("settings available");
 
     let accent = deadline("read", settings.accent()).await.expect("read");
@@ -67,6 +68,7 @@ async fn gnomes_named_accent_is_the_fallback() {
 
     let portals = deadline("connect", portals(&bus)).await;
     deadline("probe", portals.probe()).await;
+    #[expect(clippy::disallowed_methods, reason = "tests SettingsPortal itself")]
     let settings = portals.settings().expect("settings available");
 
     let accent = deadline("read", settings.accent()).await.expect("read");
@@ -87,6 +89,7 @@ async fn an_accent_change_arrives_from_either_key() {
         .expect("mock");
     let portals = deadline("connect", portals(&bus)).await;
     deadline("probe", portals.probe()).await;
+    #[expect(clippy::disallowed_methods, reason = "tests SettingsPortal itself")]
     let settings = portals.settings().expect("settings available");
 
     let mut accents = Box::pin(

@@ -252,6 +252,12 @@ const SITES: &[Site] = &[
         why: "fixed program and fixed option names; no outside text in an option slot",
     },
     Site {
+        path: "crates/compass/src/desktop_settings.rs",
+        call: "Command::new(\"dbus-daemon\")",
+        builder: None,
+        why: "test fixture starts a private dbus-daemon with fixed options and a temp socket address",
+    },
+    Site {
         path: "crates/compass/src/typography.rs",
         call: "Command::new(\"gsettings\")",
         builder: None,

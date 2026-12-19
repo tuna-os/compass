@@ -10,71 +10,23 @@
 //! `appearance`, because a window has to draw before any change can arrive and
 //! something has to decide what it draws first.
 
-use std::hash::{Hash, Hasher};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-
-use tokio::sync::mpsc;
-
 use crate::design::Appearance;
-
-/// Distinguishes two links so Iced does not treat their subscriptions as one.
-static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+use crate::watch_link::{WatchLink, WatchSender};
 
 /// The window's end of the appearance channel.
-#[derive(Debug, Clone)]
-pub struct AppearanceLink {
-    id: u64,
-    updates: Arc<Mutex<Option<mpsc::UnboundedReceiver<Appearance>>>>,
-}
+///
+/// Subscriptions end when the feeder drops its sender, which leaves the window
+/// on whatever it last drew rather than reverting to a default. Losing the
+/// portal is not a reason to change colour.
+pub type AppearanceLink = WatchLink<Appearance>;
 
 /// The feeder's end.
-pub type AppearanceSender = mpsc::UnboundedSender<Appearance>;
-
-impl AppearanceLink {
-    /// A new link, and the sender that drives it.
-    #[must_use]
-    pub fn new() -> (Self, AppearanceSender) {
-        let (sender, receiver) = mpsc::unbounded_channel();
-        (
-            Self {
-                id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
-                updates: Arc::new(Mutex::new(Some(receiver))),
-            },
-            sender,
-        )
-    }
-
-    /// Takes the receiver, leaving `None` behind.
-    fn take_updates(&self) -> Option<mpsc::UnboundedReceiver<Appearance>> {
-        self.updates.lock().ok()?.take()
-    }
-
-    /// A subscription yielding each new appearance.
-    ///
-    /// Ends when the feeder drops its sender, which leaves the window on
-    /// whatever it last drew rather than reverting to a default. Losing the
-    /// portal is not a reason to change colour.
-    pub fn subscription(&self) -> iced::Subscription<Appearance> {
-        iced::Subscription::run_with(self.clone(), |link| {
-            let updates = link.take_updates();
-            iced::futures::stream::unfold(updates, |updates| async move {
-                let mut updates = updates?;
-                let next = updates.recv().await?;
-                Some((next, Some(updates)))
-            })
-        })
-    }
-}
-
-impl Hash for AppearanceLink {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.id.hash(state);
-    }
-}
+pub type AppearanceSender = WatchSender<Appearance>;
 
 #[cfg(test)]
 mod tests {
+    use std::hash::{Hash, Hasher};
+
     use super::*;
 
     #[tokio::test]
