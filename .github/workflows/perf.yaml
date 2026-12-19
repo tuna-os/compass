@@ -78,8 +78,6 @@ jobs:
     timeout-minutes: 20
 
     env:
-      SCCACHE_GHA_ENABLED: "true"
-      RUSTC_WRAPPER: sccache
       # The commit that was measured. On a pull_request event `github.sha` is
       # the merge commit GitHub synthesises, which exists in no history and
       # changes whenever the base moves; the first run of this job uploaded
@@ -96,9 +94,6 @@ jobs:
       # idle-RSS test builds the `compass` binary that links it.
       - name: Install the xkbcommon headers
         run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev
-
-      - name: Set up sccache
-        uses: mozilla-actions/sccache-action@v0.0.11
 
       - name: Cache cargo
         uses: actions/cache@v5.1.0
@@ -256,8 +251,9 @@ jobs:
     timeout-minutes: 60
 
     env:
-      SCCACHE_GHA_ENABLED: "true"
       RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 2G
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       COMPASS_BENCH_CACHE: ${{ github.workspace }}/bench-cache
 
@@ -284,7 +280,15 @@ jobs:
         uses: mozilla-actions/sccache-action@v0.0.11
 
       # Not `target`: a release tree is several GB, and the actions cache is
-      # shared with every other workflow. sccache carries the compiled crates.
+      # shared with every other workflow. sccache carries the compiled crates,
+      # on local disk and saved as one entry (the GHA backend wrote one per artifact).
+      - name: Cache sccache
+        uses: actions/cache@v5.1.0
+        with:
+          path: .sccache
+          key: sccache-upstream-compare-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: sccache-upstream-compare-${{ runner.os }}-
+
       - name: Cache cargo
         uses: actions/cache@v5.1.0
         with:

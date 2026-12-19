@@ -48,8 +48,9 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
       COMPASS_REQUIRE_COMPOSITOR: "1"
-      SCCACHE_GHA_ENABLED: "true"
       RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 2G
 
     steps:
       - uses: actions/checkout@v4.4.0
@@ -58,6 +59,14 @@ jobs:
 
       - name: Set up sccache
         uses: mozilla-actions/sccache-action@v0.0.9
+
+      # One entry for the whole compile cache; the GHA backend wrote one per artifact (#558).
+      - name: Cache sccache
+        uses: actions/cache@v4.3.0
+        with:
+          path: .sccache
+          key: sccache-wlroots-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: sccache-wlroots-${{ runner.os }}-
 
       # sway + swaymsg: the compositor and its tree. grim: screenshots for
       # the on-screen gates. wtype: the typing gate. wl-clipboard: not used by
