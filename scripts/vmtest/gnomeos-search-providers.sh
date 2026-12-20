@@ -148,14 +148,19 @@ as_user flatpak remote-add --user --if-not-exists flathub \
 guest "chmod 644 /tmp/compass.flatpak"
 as_user flatpak install --user -y --noninteractive --bundle /tmp/compass.flatpak \
   >"$OUT/flatpak-install.log" 2>&1 || { cat "$OUT/flatpak-install.log"; die "Flatpak install failed"; }
-if ! as_user "flatpak info org.gnome.Characters >/dev/null 2>&1 || flatpak info --user org.gnome.Characters >/dev/null 2>&1"; then
+if ! as_user flatpak info org.gnome.Characters >/dev/null 2>&1; then
   as_user flatpak install --user -y --noninteractive flathub org.gnome.Characters \
     >>"$OUT/flatpak-install.log" 2>&1 || log "note: Characters could not be installed"
 fi
 as_user flatpak list --columns=application,version,origin > "$OUT/flatpak-list.txt" 2>&1 || true
 
 # ---- (d) start Compass, type smile ----------------------------------------
-wl="$(guest "ls /run/user/$uidn | grep -m1 '^wayland-[0-9]*$'" || true)"
+wl=""
+for _ in $(seq 1 60); do
+  wl="$(guest "ls /run/user/$uidn | grep -m1 '^wayland-[0-9]*$'" || true)"
+  [ -n "$wl" ] && break
+  sleep 5
+done
 log "wayland display: ${wl:-none}"
 as_user "WAYLAND_DISPLAY=${wl:-wayland-0} XDG_SESSION_TYPE=wayland RUST_LOG=info \
 setsid flatpak run $APP serve --no-hotkey >/tmp/compass-engine.err 2>&1 < /dev/null &" || true
@@ -165,7 +170,7 @@ for _ in $(seq 1 60); do
 done
 as_user flatpak run $APP ping >/dev/null 2>&1 || log "note: the engine never answered a ping"
 as_user "WAYLAND_DISPLAY=${wl:-wayland-0} XDG_SESSION_TYPE=wayland \
-setsid flatpak run $APP ui >/tmp/compass-ui.err 2>&1 < /dev/null &" || true
+setsid flatpak run --env=COMPASS_NO_ONBOARDING=1 $APP ui >/tmp/compass-ui.err 2>&1 < /dev/null &" || true
 sleep 20
 shot before-typing
 qmp keys s m i l e
