@@ -69,13 +69,15 @@ gh_error_tail() {
 $(tail -n "$3" "$2" 2>/dev/null || true)"
 }
 
+# The reason is printed last, so it is what the tail of the job log shows.
 die() {
-  log "FAIL: $*"
-  gh_error "FAIL: $*"
+  local reason="$*"
+  printf '[gnomeos] FAIL: %s\n' "$reason" >> "$OUT/driver.log"
   # Best effort: a failed screenshot must not mask the original error.
   if [ -S "$QMP" ] && type shot >/dev/null 2>&1; then
     shot failure >/dev/null 2>&1 || true
   fi
+  if [ "${CHANNEL:-}" = in-guest ]; then collect_guest_out || true; fi
   gh_error_tail "qemu.log" "$OUT/qemu.log" 40
   if [ -s "$OUT/serial.log" ]; then
     copy_probe
@@ -83,16 +85,23 @@ die() {
     tail -n 60 "$OUT/serial.log" | tee -a "$OUT/driver.log" || true
   fi
   gh_error_tail "serial.log" "$OUT/serial.log" 30
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    printf '\n**FAIL: %s**\n' "$reason" >> "$GITHUB_STEP_SUMMARY" || true
+  fi
+  printf '[gnomeos] FAIL: %s\n' "$reason"
+  gh_error "FAIL: $reason"
   exit 1
 }
 
-# The COMPASS-PROBE section of serial.log into driver.log and summary.md.
+# The COMPASS-PROBE section of serial.log into driver.log, summary.md and the
+# job summary.
 copy_probe() {
   local probe
   probe="$(sed -n '/COMPASS-PROBE-BEGIN/,/COMPASS-PROBE-END/p' "$OUT/serial.log" 2>/dev/null | tr -d '\r' || true)"
   [ -n "$probe" ] || { log "no COMPASS-PROBE output on the serial console"; return 0; }
   printf '%s\n' "$probe" >> "$OUT/driver.log"
-  { printf '\n### Guest probe\n\n%s\n%s\n%s\n' '```' "$probe" '```'; } >> "$OUT/summary.md"
+  { printf '\n### Guest probe\n\n%s\n%s\n%s\n' '```' "$probe" '```'; } \
+    | tee -a "$OUT/summary.md" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 }
 
 # Newest 51.x x86_64 ISO URL on stdout, empty if none. Stable directories
@@ -187,9 +196,116 @@ RemainAfterExit=yes
 WantedBy=multi-user.target
 UNIT
 PROBE_B64="$(base64 -w0 < "$WORK/probe.service")"
-# The generator only installs the unit file and ignores [Install], so a dropin
-# on multi-user.target pulls it in.
-DROPIN_B64="$(printf '[Unit]\nWants=compass-probe.service\n' | base64 -w0)"
+# The generator only installs the unit files and ignores [Install], so the dropin
+# on multi-user.target (built below) pulls them in.
+
+# ---- in-guest driver (no sshd needed) --------------------------------------
+# The guest mounts two ext4 images by label: COMPASSIN (bundle and run.sh) and
+# COMPASSOUT (what run.sh collects). A oneshot unit delivered as a credential
+# runs it, the same way the probe is.
+mkdir -p "$WORK/in"
+cp "$BUNDLE" "$WORK/in/compass.flatpak"
+cat > "$WORK/in/run.sh" <<'RUN'
+#!/bin/sh
+# Runs inside the GNOME OS guest as root. stdout and stderr go to the serial
+# console through the unit's tee; the host watches for READY and DONE there.
+U=@USER@
+APP=@APP@
+OUTD=/run/cout
+finish() {
+  cp /run/run.log "$OUTD/guest-run.log" 2>/dev/null
+  sync
+  umount "$OUTD" 2>/dev/null
+  echo DONE
+}
+trap finish EXIT
+fail() { echo "stage failed: $*"; echo "$*" >> "$OUTD/FAILURE"; }
+
+# The host may have reached the guest over ssh instead; then it drives alone.
+i=0
+while [ "$i" -lt 150 ]; do
+  [ -e /run/compass-ssh-driven ] && { echo "host drives over ssh; in-guest driver idle"; exit 0; }
+  i=$((i + 5)); sleep 5
+done
+
+id "$U" >/dev/null 2>&1 || useradd -m -s /bin/bash "$U"
+passwd -d "$U" || true
+mkdir -p /etc/gdm
+printf '[daemon]\nAutomaticLoginEnable=true\nAutomaticLogin=%s\nInitialSetupEnable=false\n' "$U" > /etc/gdm/custom.conf
+install -d -o "$U" -g "$U" -m 0755 "/home/$U/.config"
+printf 'yes\n' > "/home/$U/.config/gnome-initial-setup-done"
+chown "$U:$U" "/home/$U/.config/gnome-initial-setup-done"
+loginctl enable-linger "$U" || true
+systemctl restart gdm || true
+uidn="$(id -u "$U")"
+i=0
+while [ "$i" -lt 300 ] && [ ! -S "/run/user/$uidn/bus" ]; do i=$((i + 1)); sleep 2; done
+[ -S "/run/user/$uidn/bus" ] || { fail "the session bus never appeared"; exit 1; }
+
+as_user() {
+  runuser -u "$U" -- env HOME="/home/$U" XDG_RUNTIME_DIR="/run/user/$uidn" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uidn/bus" "$@"
+}
+cp /run/cin/compass.flatpak /tmp/compass.flatpak && chmod 644 /tmp/compass.flatpak
+as_user flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo \
+  || { fail "could not add Flathub"; exit 1; }
+as_user flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//26.08 \
+  || echo "note: the 26.08 runtime install failed; the bundle install may still pull it"
+as_user flatpak install --user -y --noninteractive --bundle /tmp/compass.flatpak \
+  || { fail "Flatpak install failed"; exit 1; }
+if ! as_user flatpak info org.gnome.Characters >/dev/null 2>&1; then
+  as_user flatpak install --user -y --noninteractive flathub org.gnome.Characters \
+    || fail "Characters could not be installed"
+fi
+
+i=0
+while [ "$i" -lt 60 ] && ! as_user busctl --user status org.gnome.Shell >/dev/null 2>&1; do i=$((i + 1)); sleep 5; done
+wl="$(ls "/run/user/$uidn" | grep -m1 '^wayland-[0-9]*$')"
+echo "wayland display: ${wl:-none}"
+as_user env WAYLAND_DISPLAY="${wl:-wayland-0}" XDG_SESSION_TYPE=wayland RUST_LOG=info \
+  setsid flatpak run "$APP" serve --no-hotkey >/tmp/compass-engine.err 2>&1 </dev/null &
+i=0
+while [ "$i" -lt 60 ] && ! as_user flatpak run "$APP" ping >/dev/null 2>&1; do i=$((i + 1)); sleep 5; done
+as_user flatpak run "$APP" ping >/dev/null 2>&1 || echo "note: the engine never answered a ping"
+as_user env WAYLAND_DISPLAY="${wl:-wayland-0}" XDG_SESSION_TYPE=wayland \
+  setsid flatpak run --env=COMPASS_NO_ONBOARDING=1 "$APP" ui >/tmp/compass-ui.err 2>&1 </dev/null &
+sleep 20
+echo READY
+# The host types `smile` and takes its screenshots in this window.
+sleep 40
+
+sed 's/\x1b\[[0-9;]*m//g' /tmp/compass-engine.err > "$OUTD/engine.log" 2>&1
+cp /tmp/compass-ui.err "$OUTD/ui.log" 2>&1
+as_user flatpak run "$APP" query --json smile > "$OUTD/query-smile.json" 2>&1
+as_user flatpak list --columns=application,version,origin > "$OUTD/flatpak-list.txt" 2>&1
+as_user busctl --user list 2>&1 | grep -i gnome > "$OUTD/busctl-gnome.txt"
+journalctl _UID="$uidn" --no-pager > "$OUTD/journal-user.txt" 2>&1
+cp /etc/os-release "$OUTD/os-release.txt"
+exit 0
+RUN
+sed -i "s/@USER@/$SESSION_USER/; s/@APP@/$APP/" "$WORK/in/run.sh"
+chmod -R a+rX "$WORK/in"
+truncate -s 2G "$WORK/in.img"
+mke2fs -q -t ext4 -L COMPASSIN -d "$WORK/in" "$WORK/in.img"
+truncate -s 512M "$WORK/out.img"
+mke2fs -q -t ext4 -L COMPASSOUT "$WORK/out.img"
+
+cat > "$WORK/driver.service" <<'UNIT'
+[Unit]
+Description=Compass in-guest driver
+After=network-online.target
+
+[Service]
+Type=oneshot
+TimeoutStartSec=infinity
+ExecStart=/bin/sh -c 'mkdir -p /run/cin /run/cout && mount -o ro -L COMPASSIN /run/cin && mount -L COMPASSOUT /run/cout && sh /run/cin/run.sh 2>&1 | tee /run/run.log >/dev/ttyS0'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+DRIVER_B64="$(base64 -w0 < "$WORK/driver.service")"
+DROPIN_B64="$(printf '[Unit]\nWants=compass-probe.service compass-driver.service\n' | base64 -w0)"
 
 cat > "$WORK/vsock-proxy.py" <<'PY'
 import socket, sys, threading
@@ -224,6 +340,7 @@ launch_qemu() {
   if [ "$profile" != minimal ]; then
     cred_args+=(
       -smbios "type=11,value=io.systemd.credential.binary:systemd.extra-unit.compass-probe.service=$PROBE_B64"
+      -smbios "type=11,value=io.systemd.credential.binary:systemd.extra-unit.compass-driver.service=$DRIVER_B64"
       -smbios "type=11,value=io.systemd.credential.binary:systemd.unit-dropin.multi-user.target=$DROPIN_B64")
   fi
   # shellcheck disable=SC2054 # commas are inside QEMU option values
@@ -234,6 +351,8 @@ launch_qemu() {
     -drive "if=pflash,format=raw,file=$WORK/vars.fd"
     "${BOOT_DRIVE[@]}"
     -drive "file=$WORK/scratch.img,format=raw,if=virtio"
+    -drive "file=$WORK/in.img,format=raw,if=virtio"
+    -drive "file=$WORK/out.img,format=raw,if=virtio"
     "${vsock_args[@]}"
     -device virtio-vga
     -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22"
@@ -288,31 +407,6 @@ use_vsock() {
 # shellcheck disable=SC2029 # the remote command is meant to be expanded here
 guest() { ssh "${ssh_opts[@]}" "root@$SSH_HOST" "$@"; }
 
-deadline=$((SECONDS + BOOT_BUDGET_S))
-next_log=$SECONDS
-until guest true 2>/dev/null || {
-  if [ "$VSOCK" = 1 ]; then
-    use_vsock
-    guest true 2>/dev/null || { use_tcp; false; }
-  else
-    false
-  fi
-}; do
-  kill -0 "$QEMU_PID" 2>/dev/null || die "QEMU exited before the guest answered ssh"
-  if [ "$SECONDS" -ge "$next_log" ]; then
-    log "still no ssh after $((SECONDS - deadline + BOOT_BUDGET_S))s: tried TCP port $SSH_PORT$([ "$VSOCK" = 1 ] && echo ', then vsock cid 42 port 22')"
-    next_log=$((SECONDS + 60))
-  fi
-  if grep -q COMPASS-PROBE-END "$OUT/serial.log" 2>/dev/null \
-    && sed -n '/COMPASS-PROBE-BEGIN/,/COMPASS-PROBE-END/p' "$OUT/serial.log" | grep -q '^sshd: none'; then
-    die "GNOME OS image ships no sshd; guest access needs another channel"
-  fi
-  [ "$SECONDS" -lt "$deadline" ] || die "guest did not answer ssh within ${BOOT_BUDGET_S}s"
-  sleep 5
-done
-log "guest is up (ssh host: $SSH_HOST)"
-guest 'cat /etc/os-release' > "$OUT/os-release.txt" 2>&1 || true
-
 # Python is the QMP client: no socat on the runner, and QMP wants a handshake.
 qmp() {
   python3 -I - "$QMP" "$@" <<'PY'
@@ -341,90 +435,185 @@ shot() {
   convert "$WORK/$1.ppm" "$OUT/$1.png" || cp "$WORK/$1.ppm" "$OUT/$1.ppm"
 }
 
-# ---- user, autologin ------------------------------------------------------
-# TODO(#556): unverified against a real GNOME OS 51 image. GNOME OS keeps /etc
-# writable, so an autologin user is created over the root ssh the credential
-# gave us, without patching the image. If gnome-initial-setup grabs the seat
-# first, this is the step to adjust once the first run's serial.log and
-# screenshots show what the image does.
-guest "id $SESSION_USER >/dev/null 2>&1 || useradd -m -s /bin/bash $SESSION_USER; passwd -d $SESSION_USER || true
-mkdir -p /etc/gdm
-printf '[daemon]\nAutomaticLoginEnable=true\nAutomaticLogin=$SESSION_USER\nInitialSetupEnable=false\n' > /etc/gdm/custom.conf
-install -d -o $SESSION_USER -g $SESSION_USER -m 0755 /home/$SESSION_USER/.config
-printf 'yes\\n' > /home/$SESSION_USER/.config/gnome-initial-setup-done
-chown $SESSION_USER:$SESSION_USER /home/$SESSION_USER/.config/gnome-initial-setup-done
-loginctl enable-linger $SESSION_USER || true
-systemctl restart gdm || true" || die "could not create the session user"
+# ---- guest channel ---------------------------------------------------------
+# ssh is an optional first try: if the guest answers within SSH_TRY_S the host
+# drives over ssh, otherwise the in-guest driver (compass-driver.service) does.
+SSH_TRY_S="${SSH_TRY_S:-120}"
+CHANNEL=in-guest
+READY_SEEN=no
+DONE_SEEN=no
+serial_has() { tr -d '\r' < "$OUT/serial.log" 2>/dev/null | grep -qx "$1"; }
 
-# ---- (c) Flatpak and Characters -------------------------------------------
-scp "${scp_opts[@]}" "$BUNDLE" "root@$SSH_HOST:/tmp/compass.flatpak" >/dev/null \
-  || die "could not copy the Flatpak bundle"
-uidn="$(guest id -u "$SESSION_USER")"
-as_user() {
-  guest "runuser -u $SESSION_USER -- env HOME=/home/$SESSION_USER XDG_RUNTIME_DIR=/run/user/$uidn \
-DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uidn/bus $*"
+deadline=$((SECONDS + SSH_TRY_S))
+next_log=$SECONDS
+until guest true 2>/dev/null || {
+  if [ "$VSOCK" = 1 ]; then
+    use_vsock
+    guest true 2>/dev/null || { use_tcp; false; }
+  else
+    false
+  fi
+}; do
+  kill -0 "$QEMU_PID" 2>/dev/null || die "QEMU exited before the guest was reachable"
+  if [ "$SECONDS" -ge "$next_log" ]; then
+    log "still no ssh after $((SECONDS - deadline + SSH_TRY_S))s"
+    next_log=$((SECONDS + 30))
+  fi
+  if grep -q COMPASS-PROBE-END "$OUT/serial.log" 2>/dev/null \
+    && sed -n '/COMPASS-PROBE-BEGIN/,/COMPASS-PROBE-END/p' "$OUT/serial.log" | grep -q '^sshd: none'; then
+    log "the image ships no sshd; using the in-guest driver"
+    break
+  fi
+  if [ "$SECONDS" -ge "$deadline" ]; then
+    log "no ssh within ${SSH_TRY_S}s; using the in-guest driver"
+    break
+  fi
+  sleep 5
+done
+if guest true 2>/dev/null; then CHANNEL=ssh; fi
+log "guest channel: $CHANNEL"
+
+ssh_flow() {
+  guest true
+  guest 'touch /run/compass-ssh-driven'
+  log "guest is up (ssh host: $SSH_HOST)"
+  guest 'cat /etc/os-release' > "$OUT/os-release.txt" 2>&1 || true
+
+  # ---- user, autologin ------------------------------------------------------
+  # TODO(#556): unverified against a real GNOME OS 51 image. GNOME OS keeps /etc
+  # writable, so an autologin user is created over the root ssh the credential
+  # gave us, without patching the image. If gnome-initial-setup grabs the seat
+  # first, this is the step to adjust once the first run's serial.log and
+  # screenshots show what the image does.
+  guest "id $SESSION_USER >/dev/null 2>&1 || useradd -m -s /bin/bash $SESSION_USER; passwd -d $SESSION_USER || true
+  mkdir -p /etc/gdm
+  printf '[daemon]\nAutomaticLoginEnable=true\nAutomaticLogin=$SESSION_USER\nInitialSetupEnable=false\n' > /etc/gdm/custom.conf
+  install -d -o $SESSION_USER -g $SESSION_USER -m 0755 /home/$SESSION_USER/.config
+  printf 'yes\\n' > /home/$SESSION_USER/.config/gnome-initial-setup-done
+  chown $SESSION_USER:$SESSION_USER /home/$SESSION_USER/.config/gnome-initial-setup-done
+  loginctl enable-linger $SESSION_USER || true
+  systemctl restart gdm || true" || die "could not create the session user"
+
+  # ---- (c) Flatpak and Characters -------------------------------------------
+  scp "${scp_opts[@]}" "$BUNDLE" "root@$SSH_HOST:/tmp/compass.flatpak" >/dev/null \
+    || die "could not copy the Flatpak bundle"
+  uidn="$(guest id -u "$SESSION_USER")"
+  as_user() {
+    guest "runuser -u $SESSION_USER -- env HOME=/home/$SESSION_USER XDG_RUNTIME_DIR=/run/user/$uidn \
+  DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uidn/bus $*"
+  }
+  for _ in $(seq 1 60); do
+    guest "test -S /run/user/$uidn/bus" 2>/dev/null && break
+    sleep 5
+  done
+  guest "test -S /run/user/$uidn/bus" || die "the session bus never appeared"
+
+  as_user flatpak remote-add --user --if-not-exists flathub \
+    https://dl.flathub.org/repo/flathub.flatpakrepo || die "could not add Flathub"
+  guest "chmod 644 /tmp/compass.flatpak"
+  as_user flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//26.08 \
+    >"$OUT/flatpak-install.log" 2>&1 || log "note: the 26.08 runtime install failed; the bundle install may still pull it"
+  as_user flatpak install --user -y --noninteractive --bundle /tmp/compass.flatpak \
+    >>"$OUT/flatpak-install.log" 2>&1 || { cat "$OUT/flatpak-install.log"; die "Flatpak install failed"; }
+  if ! as_user flatpak info --user org.gnome.Characters >/dev/null 2>&1 \
+    && ! as_user flatpak info --system org.gnome.Characters >/dev/null 2>&1; then
+    as_user flatpak install --user -y --noninteractive flathub org.gnome.Characters \
+      >>"$OUT/flatpak-install.log" 2>&1 || log "note: Characters could not be installed"
+  fi
+  as_user flatpak list --columns=application,version,origin > "$OUT/flatpak-list.txt" 2>&1 || true
+
+  # ---- (d) start Compass, type smile ----------------------------------------
+  for _ in $(seq 1 60); do
+    as_user busctl --user status org.gnome.Shell >/dev/null 2>&1 && break
+    sleep 5
+  done
+  as_user busctl --user status org.gnome.Shell >/dev/null 2>&1 \
+    || log "note: org.gnome.Shell never appeared on the user bus"
+  wl=""
+  for _ in $(seq 1 60); do
+    wl="$(guest "ls /run/user/$uidn | grep -m1 '^wayland-[0-9]*$'" || true)"
+    [ -n "$wl" ] && break
+    sleep 5
+  done
+  log "wayland display: ${wl:-none}"
+  as_user "WAYLAND_DISPLAY=${wl:-wayland-0} XDG_SESSION_TYPE=wayland RUST_LOG=info \
+  setsid flatpak run $APP serve --no-hotkey >/tmp/compass-engine.err 2>&1 < /dev/null &" || true
+  for _ in $(seq 1 60); do
+    as_user flatpak run $APP ping >/dev/null 2>&1 && break
+    sleep 5
+  done
+  as_user flatpak run $APP ping >/dev/null 2>&1 || log "note: the engine never answered a ping"
+  as_user "WAYLAND_DISPLAY=${wl:-wayland-0} XDG_SESSION_TYPE=wayland \
+  setsid flatpak run --env=COMPASS_NO_ONBOARDING=1 $APP ui >/tmp/compass-ui.err 2>&1 < /dev/null &" || true
+  sleep 20
+  shot before-typing
+  qmp keys s m i l e
+  sleep 10
+  shot after-typing
+
+  # ---- (e) evidence ---------------------------------------------------------
+  guest "cat /tmp/compass-engine.err" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' > "$OUT/engine.log" || true
+  guest "cat /tmp/compass-ui.err" 2>/dev/null > "$OUT/ui.log" || true
+  as_user flatpak run $APP query --json smile > "$OUT/query-smile.json" 2>&1 || true
+  # TODO(#556): run `checks.sh search-providers` in the guest. It assumes the
+  # `compass` flatpak installation and a system-wide install, not this --user one.
+
+
 }
-for _ in $(seq 1 60); do
-  guest "test -S /run/user/$uidn/bus" 2>/dev/null && break
-  sleep 5
-done
-guest "test -S /run/user/$uidn/bus" || die "the session bus never appeared"
 
-as_user flatpak remote-add --user --if-not-exists flathub \
-  https://dl.flathub.org/repo/flathub.flatpakrepo || die "could not add Flathub"
-guest "chmod 644 /tmp/compass.flatpak"
-as_user flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//26.08 \
-  >"$OUT/flatpak-install.log" 2>&1 || log "note: the 26.08 runtime install failed; the bundle install may still pull it"
-as_user flatpak install --user -y --noninteractive --bundle /tmp/compass.flatpak \
-  >>"$OUT/flatpak-install.log" 2>&1 || { cat "$OUT/flatpak-install.log"; die "Flatpak install failed"; }
-if ! as_user flatpak info --user org.gnome.Characters >/dev/null 2>&1 \
-  && ! as_user flatpak info --system org.gnome.Characters >/dev/null 2>&1; then
-  as_user flatpak install --user -y --noninteractive flathub org.gnome.Characters \
-    >>"$OUT/flatpak-install.log" 2>&1 || log "note: Characters could not be installed"
-fi
-as_user flatpak list --columns=application,version,origin > "$OUT/flatpak-list.txt" 2>&1 || true
+# Loop-mount COMPASSOUT read-only (noload: the guest may not have unmounted it)
+# and copy what run.sh collected into $OUT.
+collect_guest_out() {
+  local mnt="$WORK/outmnt"
+  [ -s "$WORK/out.img" ] || return 1
+  if [ -n "$QEMU_PID" ] && kill -0 "$QEMU_PID" 2>/dev/null; then
+    kill "$QEMU_PID" 2>/dev/null || true
+    wait "$QEMU_PID" 2>/dev/null || true
+  fi
+  mkdir -p "$mnt"
+  mount -o loop,ro,noload "$WORK/out.img" "$mnt" 2>>"$OUT/driver.log" || return 1
+  cp -a "$mnt"/. "$OUT"/ 2>/dev/null || true
+  umount "$mnt" || true
+  rm -rf "$OUT/lost+found"
+}
 
-# ---- (d) start Compass, type smile ----------------------------------------
-for _ in $(seq 1 60); do
-  as_user busctl --user status org.gnome.Shell >/dev/null 2>&1 && break
-  sleep 5
-done
-as_user busctl --user status org.gnome.Shell >/dev/null 2>&1 \
-  || log "note: org.gnome.Shell never appeared on the user bus"
-wl=""
-for _ in $(seq 1 60); do
-  wl="$(guest "ls /run/user/$uidn | grep -m1 '^wayland-[0-9]*$'" || true)"
-  [ -n "$wl" ] && break
-  sleep 5
-done
-log "wayland display: ${wl:-none}"
-as_user "WAYLAND_DISPLAY=${wl:-wayland-0} XDG_SESSION_TYPE=wayland RUST_LOG=info \
-setsid flatpak run $APP serve --no-hotkey >/tmp/compass-engine.err 2>&1 < /dev/null &" || true
-for _ in $(seq 1 60); do
-  as_user flatpak run $APP ping >/dev/null 2>&1 && break
-  sleep 5
-done
-as_user flatpak run $APP ping >/dev/null 2>&1 || log "note: the engine never answered a ping"
-as_user "WAYLAND_DISPLAY=${wl:-wayland-0} XDG_SESSION_TYPE=wayland \
-setsid flatpak run --env=COMPASS_NO_ONBOARDING=1 $APP ui >/tmp/compass-ui.err 2>&1 < /dev/null &" || true
-sleep 20
-shot before-typing
-qmp keys s m i l e
-sleep 10
-shot after-typing
+in_guest_flow() {
+  local i
+  for ((i = 0; i * 5 < BOOT_BUDGET_S; i++)); do
+    if serial_has READY; then READY_SEEN=yes; break; fi
+    if serial_has DONE; then die "the in-guest driver finished without READY (see guest-run.log)"; fi
+    kill -0 "$QEMU_PID" 2>/dev/null || die "QEMU exited before READY"
+    sleep 5
+  done
+  [ "$READY_SEEN" = yes ] || die "READY never appeared on the serial console within ${BOOT_BUDGET_S}s"
+  log "READY seen"
+  shot before-typing
+  qmp keys s m i l e
+  sleep 10
+  shot after-typing
+  for ((i = 0; i < 90; i++)); do
+    if serial_has DONE; then DONE_SEEN=yes; break; fi
+    kill -0 "$QEMU_PID" 2>/dev/null || break
+    sleep 5
+  done
+  log "DONE seen: $DONE_SEEN"
+  collect_guest_out || die "could not collect anything from the guest"
+  [ -e "$OUT/os-release.txt" ] || [ -e "$OUT/engine.log" ] || die "nothing could be collected from the guest"
+}
 
-# ---- (e) evidence ---------------------------------------------------------
-guest "cat /tmp/compass-engine.err" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' > "$OUT/engine.log" || true
-guest "cat /tmp/compass-ui.err" 2>/dev/null > "$OUT/ui.log" || true
-as_user flatpak run $APP query --json smile > "$OUT/query-smile.json" 2>&1 || true
-# TODO(#556): run `checks.sh search-providers` in the guest. It assumes the
-# `compass` flatpak installation and a system-wide install, not this --user one.
+if [ "$CHANNEL" = ssh ]; then ssh_flow; else in_guest_flow; fi
 
 FENCE='```'
 {
   echo "### GNOME OS search-provider check (#556)"
   echo
   echo "Image: \`$GNOMEOS_URL\` (sha256 \`$actual\`)"
+  echo
+  echo "- Guest channel: **$CHANNEL**"
+  if [ "$CHANNEL" = in-guest ]; then
+    echo "- READY seen: $READY_SEEN; DONE seen: $DONE_SEEN"
+    [ ! -s "$OUT/FAILURE" ] || echo "- Guest stage failures: $(tr '\n' ';' < "$OUT/FAILURE")"
+  fi
   echo
   echo "Guest /etc/os-release:"
   echo "$FENCE"
@@ -436,7 +625,7 @@ FENCE='```'
   else
     echo "- No not-reachable warning names org.gnome.Characters."
   fi
-  echo "- Not-reachable warnings per bus name:"
+  echo "- ServiceUnknown / not-reachable warning lines per bus name:"
   grep 'search provider is not reachable' "$OUT/engine.log" 2>/dev/null \
     | sed -n 's/.*bus_name=\([^ ]*\).*/\1/p' | sort | uniq -c | sed 's/^/  - /' || true
   echo "- Read \`after-typing.png\` for whether Characters rows appeared."
