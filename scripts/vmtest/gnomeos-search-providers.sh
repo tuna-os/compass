@@ -205,6 +205,86 @@ PROBE_B64="$(base64 -w0 < "$WORK/probe.service")"
 # runs it, the same way the probe is.
 mkdir -p "$WORK/in"
 cp "$BUNDLE" "$WORK/in/compass.flatpak"
+cat > "$WORK/in/flathub.sh" <<'FH'
+#!/bin/sh
+# Guest-side Flathub setup, shared by the in-guest and ssh flows. Runs as root.
+# Usage: flathub.sh USER UID REPOFILE OUTDIR
+# Writes network.txt, flatpak-install.log and flathub-remote into OUTDIR. Exits
+# non-zero only when no usable Flathub remote exists.
+U=$1
+uidn=$2
+REPOFILE=$3
+OUTD=$4
+mkdir -p "$OUTD"
+as_user() {
+  runuser -u "$U" -- env HOME="/home/$U" XDG_RUNTIME_DIR="/run/user/$uidn" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uidn/bus" "$@"
+}
+# The unit only orders itself after network-online, so wait here.
+if command -v nm-online >/dev/null 2>&1; then
+  nm-online -s -q -t 300 || echo "note: nm-online gave up"
+else
+  i=0
+  while [ "$i" -lt 60 ] && ! getent hosts dl.flathub.org >/dev/null 2>&1; do i=$((i + 1)); sleep 5; done
+fi
+{
+  echo "## ip addr"; ip addr
+  echo "## ip route"; ip route
+  echo "## resolv.conf"; cat /etc/resolv.conf
+  if command -v resolvectl >/dev/null 2>&1; then echo "## resolvectl status"; resolvectl status; fi
+  echo "## getent hosts dl.flathub.org"; getent hosts dl.flathub.org
+  if command -v curl >/dev/null 2>&1; then
+    echo "## curl flathub.flatpakrepo"; curl -sSI --max-time 30 https://dl.flathub.org/repo/flathub.flatpakrepo
+  fi
+  echo "## flatpak remotes --system"; as_user flatpak remotes --system --show-details
+  echo "## flatpak remotes --user"; as_user flatpak remotes --user --show-details
+} > "$OUTD/network.txt" 2>&1
+
+FPLOG="$OUTD/flatpak-install.log"
+: > "$FPLOG"
+added=no
+n=0
+while [ "$n" -lt 5 ]; do
+  n=$((n + 1))
+  if [ -s "$REPOFILE" ]; then
+    as_user flatpak remote-add --user --if-not-exists --from flathub "$REPOFILE" 2>&1 | tee -a "$FPLOG" >&2
+  fi
+  if as_user flatpak remotes --user 2>/dev/null | grep -q '^flathub'; then added=yes; echo "flathub remote added from the host-fetched file (try $n)"; break; fi
+  if as_user flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo 2>&1 | tee -a "$FPLOG" >&2 \
+    && as_user flatpak remotes --user 2>/dev/null | grep -q '^flathub'; then
+    added=yes; echo "flathub remote added from the URL (try $n)"; break
+  fi
+  echo "flathub remote-add failed (try $n of 5)"; sleep 15
+done
+if [ "$added" = yes ]; then
+  SCOPE=user; REMOTE=flathub
+else
+  # GNOME OS may already ship a system Flathub remote; use it as root.
+  REMOTE="$(flatpak remotes --system --columns=name,url 2>/dev/null | awk '/dl\.flathub\.org/ {print $1; exit}')"
+  if [ -n "$REMOTE" ]; then
+    SCOPE=system
+    echo "user remote failed; falling back to the system remote $REMOTE"
+  else
+    echo "no usable Flathub remote"; exit 1
+  fi
+fi
+echo "$SCOPE $REMOTE" > "$OUTD/flathub-remote"
+echo "flathub path: $SCOPE remote $REMOTE"
+if [ "$SCOPE" = system ]; then
+  fp() { flatpak install --system -y --noninteractive "$@"; }
+  have() { flatpak info --system "$1" >/dev/null 2>&1 || as_user flatpak info "$1" >/dev/null 2>&1; }
+else
+  fp() { as_user flatpak install --user -y --noninteractive "$@"; }
+  have() { as_user flatpak info "$1" >/dev/null 2>&1; }
+fi
+fp "$REMOTE" org.freedesktop.Platform//26.08 2>>"$FPLOG" \
+  || echo "note: the 26.08 runtime install failed; the bundle install may still pull it"
+if ! have org.gnome.Characters; then
+  fp "$REMOTE" org.gnome.Characters 2>>"$FPLOG" \
+    || { echo "Characters could not be installed"; echo "Characters could not be installed" >> "$OUTD/FAILURE"; }
+fi
+exit 0
+FH
 cat > "$WORK/in/run.sh" <<'RUN'
 #!/bin/sh
 # Runs inside the GNOME OS guest as root. stdout and stderr go to the serial
@@ -247,58 +327,10 @@ as_user() {
     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uidn/bus" "$@"
 }
 cp /run/cin/compass.flatpak /tmp/compass.flatpak && chmod 644 /tmp/compass.flatpak
-# Wait for the network: the unit only orders itself after network-online.
-if command -v nm-online >/dev/null 2>&1; then
-  nm-online -s -q -t 300 || echo "note: nm-online gave up"
-else
-  i=0
-  while [ "$i" -lt 60 ] && ! getent hosts dl.flathub.org >/dev/null 2>&1; do i=$((i + 1)); sleep 5; done
-fi
-{
-  echo "## ip addr"; ip addr
-  echo "## ip route"; ip route
-  echo "## resolv.conf"; cat /etc/resolv.conf
-  if command -v resolvectl >/dev/null 2>&1; then echo "## resolvectl status"; resolvectl status; fi
-  echo "## getent hosts dl.flathub.org"; getent hosts dl.flathub.org
-  if command -v curl >/dev/null 2>&1; then
-    echo "## curl flathub.flatpakrepo"; curl -sSI --max-time 30 https://dl.flathub.org/repo/flathub.flatpakrepo
-  fi
-  echo "## flatpak remotes --system"; as_user flatpak remotes --system --show-details
-  echo "## flatpak remotes --user"; as_user flatpak remotes --user --show-details
-} > "$OUTD/network.txt" 2>&1
-
 FPLOG="$OUTD/flatpak-install.log"
-: > "$FPLOG"
-# A system remote pointing at Flathub (GNOME OS may ship one) is noted, but the
-# installs go to --user from a user remote either way, so the choice is the same.
-if as_user flatpak remotes --system --show-details 2>/dev/null | grep -q 'dl.flathub.org'; then
-  echo "a system remote already points at dl.flathub.org; installing --user from a user remote"
-else
-  echo "no system Flathub remote; adding a user remote"
-fi
-added=no
-n=0
-while [ "$n" -lt 5 ]; do
-  n=$((n + 1))
-  if [ -s /run/cin/flathub.flatpakrepo ]; then
-    as_user flatpak remote-add --user --if-not-exists --from flathub /run/cin/flathub.flatpakrepo 2>&1 | tee -a "$FPLOG" >&2
-  fi
-  if as_user flatpak remotes --user 2>/dev/null | grep -q '^flathub'; then added=yes; echo "flathub remote added from the host-fetched file (try $n)"; break; fi
-  if as_user flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo 2>&1 | tee -a "$FPLOG" >&2 \
-    && as_user flatpak remotes --user 2>/dev/null | grep -q '^flathub'; then
-    added=yes; echo "flathub remote added from the URL (try $n)"; break
-  fi
-  echo "flathub remote-add failed (try $n of 5)"; sleep 15
-done
-[ "$added" = yes ] || { fail "could not add Flathub"; exit 1; }
-as_user flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//26.08 2>>"$FPLOG" \
-  || echo "note: the 26.08 runtime install failed; the bundle install may still pull it"
+sh /run/cin/flathub.sh "$U" "$uidn" /run/cin/flathub.flatpakrepo "$OUTD" || { fail "could not add Flathub"; exit 1; }
 as_user flatpak install --user -y --noninteractive --bundle /tmp/compass.flatpak 2>>"$FPLOG" \
   || { fail "Flatpak install failed"; exit 1; }
-if ! as_user flatpak info org.gnome.Characters >/dev/null 2>&1; then
-  as_user flatpak install --user -y --noninteractive flathub org.gnome.Characters 2>>"$FPLOG" \
-    || fail "Characters could not be installed"
-fi
 
 i=0
 while [ "$i" -lt 60 ] && ! as_user busctl --user status org.gnome.Shell >/dev/null 2>&1; do i=$((i + 1)); sleep 5; done
@@ -553,18 +585,24 @@ ssh_flow() {
   done
   guest "test -S /run/user/$uidn/bus" || die "the session bus never appeared"
 
-  as_user flatpak remote-add --user --if-not-exists flathub \
-    https://dl.flathub.org/repo/flathub.flatpakrepo || die "could not add Flathub"
+  scp "${scp_opts[@]}" "$WORK/in/flathub.sh" "root@$SSH_HOST:/tmp/flathub.sh" >/dev/null \
+    || die "could not copy flathub.sh"
+  if [ -s "$WORK/in/flathub.flatpakrepo" ]; then
+    scp "${scp_opts[@]}" "$WORK/in/flathub.flatpakrepo" "root@$SSH_HOST:/tmp/flathub.flatpakrepo" >/dev/null || true
+  fi
+  fh_rc=0
+  guest "sh /tmp/flathub.sh $SESSION_USER $uidn /tmp/flathub.flatpakrepo /tmp/compass-out" || fh_rc=$?
+  for f in network.txt flatpak-install.log flathub-remote FAILURE; do
+    scp "${scp_opts[@]}" "root@$SSH_HOST:/tmp/compass-out/$f" "$OUT/$f" >/dev/null 2>&1 || true
+  done
+  if [ "$fh_rc" -ne 0 ]; then
+    gh_error_tail "network.txt" "$OUT/network.txt" 40
+    gh_error_tail "flatpak-install.log" "$OUT/flatpak-install.log" 40
+    die "could not add Flathub"
+  fi
   guest "chmod 644 /tmp/compass.flatpak"
-  as_user flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//26.08 \
-    >"$OUT/flatpak-install.log" 2>&1 || log "note: the 26.08 runtime install failed; the bundle install may still pull it"
   as_user flatpak install --user -y --noninteractive --bundle /tmp/compass.flatpak \
     >>"$OUT/flatpak-install.log" 2>&1 || { cat "$OUT/flatpak-install.log"; die "Flatpak install failed"; }
-  if ! as_user flatpak info --user org.gnome.Characters >/dev/null 2>&1 \
-    && ! as_user flatpak info --system org.gnome.Characters >/dev/null 2>&1; then
-    as_user flatpak install --user -y --noninteractive flathub org.gnome.Characters \
-      >>"$OUT/flatpak-install.log" 2>&1 || log "note: Characters could not be installed"
-  fi
   as_user flatpak list --columns=application,version,origin > "$OUT/flatpak-list.txt" 2>&1 || true
 
   # ---- (d) start Compass, type smile ----------------------------------------
