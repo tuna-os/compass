@@ -28,6 +28,11 @@ OVMF_CODE="${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}"
 OVMF_VARS_TEMPLATE="${OVMF_VARS_TEMPLATE:-/usr/share/OVMF/OVMF_VARS_4M.fd}"
 BOOT_BUDGET_S="${BOOT_BUDGET_S:-900}"
 
+# QEMU needs /dev/kvm; the runner user cannot open it, so rerun privileged as corral does.
+if [ "$(id -u)" -ne 0 ] && [ -e /dev/kvm ] && { [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; }; then
+  exec sudo -E env "PATH=$PATH" "$0" "$@"
+fi
+
 mkdir -p "$OUT"
 # / on the runner is small; the vm-host action leaves a roomy /mnt/corral.
 if [ -z "${TMPDIR:-}" ] && [ -d /mnt/corral ] && [ -w /mnt/corral ]; then
@@ -40,6 +45,9 @@ QEMU_PID=""
 cleanup() {
   if [ -n "$QEMU_PID" ]; then kill "$QEMU_PID" 2>/dev/null || true; fi
   rm -rf "$WORK"
+  if [ -n "${SUDO_UID:-}" ] && [ -n "${OUT:-}" ] && [ -d "$OUT" ]; then
+    chown -R "$SUDO_UID:${SUDO_GID:-$SUDO_UID}" "$OUT" 2>/dev/null || true
+  fi
 }
 trap cleanup EXIT
 
@@ -238,6 +246,9 @@ shot() {
 guest "id $SESSION_USER >/dev/null 2>&1 || useradd -m -s /bin/bash $SESSION_USER; passwd -d $SESSION_USER || true
 mkdir -p /etc/gdm
 printf '[daemon]\nAutomaticLoginEnable=true\nAutomaticLogin=$SESSION_USER\nInitialSetupEnable=false\n' > /etc/gdm/custom.conf
+install -d -o $SESSION_USER -g $SESSION_USER -m 0755 /home/$SESSION_USER/.config
+printf 'yes\\n' > /home/$SESSION_USER/.config/gnome-initial-setup-done
+chown $SESSION_USER:$SESSION_USER /home/$SESSION_USER/.config/gnome-initial-setup-done
 loginctl enable-linger $SESSION_USER || true
 systemctl restart gdm || true" || die "could not create the session user"
 
