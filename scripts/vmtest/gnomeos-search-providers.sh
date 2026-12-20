@@ -167,6 +167,9 @@ RemainAfterExit=yes
 WantedBy=multi-user.target
 UNIT
 PROBE_B64="$(base64 -w0 < "$WORK/probe.service")"
+# The generator only installs the unit file and ignores [Install], so a dropin
+# on multi-user.target pulls it in.
+DROPIN_B64="$(printf '[Unit]\nWants=compass-probe.service\n' | base64 -w0)"
 
 cat > "$WORK/vsock-proxy.py" <<'PY'
 import socket, sys, threading
@@ -204,6 +207,7 @@ qemu-system-x86_64 \
   -smbios "type=11,value=io.systemd.credential:ssh.authorized_keys.root=$PUBKEY" \
   -smbios "type=11,value=io.systemd.credential.binary:ssh.ephemeral-authorized_keys-all=$PUBKEY_B64" \
   -smbios "type=11,value=io.systemd.credential.binary:systemd.extra-unit.compass-probe.service=$PROBE_B64" \
+  -smbios "type=11,value=io.systemd.credential.binary:systemd.unit-dropin.multi-user.target=$DROPIN_B64" \
   -qmp "unix:$QMP,server=on,wait=off" \
   -display none -serial "file:$OUT/serial.log" &
 QEMU_PID=$!
