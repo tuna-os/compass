@@ -35,8 +35,9 @@ on:
         description: >-
           Which jobs to run: all; control (stock Bluefin, no Compass); compass
           (the checks below in a real session); launcher (open it, look at it,
-          type at it); spike-a (the portal's Super+Space). Every one but control
-          builds the Flatpak first.
+          type at it); spike-a (the portal's Super+Space); gnomeos (dispatch-only:
+          a GNOME OS 51 VM, type `smile`, keep screenshots and the provider
+          log, #556). Every one but control builds the Flatpak first.
         type: choice
         default: all
         options:
@@ -45,6 +46,7 @@ on:
           - compass
           - launcher
           - spike-a
+          - gnomeos
       checks:
         description: >-
           The `compass` job's checks: packaging/vmtest/checks.sh subcommands,
@@ -624,5 +626,46 @@ jobs:
         with:
           name: launcher
           path: vmtest-out/
+          retention-days: 14
+          if-no-files-found: warn
+
+  # Dispatch-only evidence for #556: do search providers (Characters) answer in
+  # the Flatpak on GNOME 51? Plain QEMU because corral boots bootc images only.
+  # Report-only: red means the VM did not boot or the Flatpak did not install.
+  gnomeos-search-providers:
+    name: "GNOME OS 51 search providers (report-only)"
+    if: github.event_name == 'workflow_dispatch' && inputs.jobs == 'gnomeos'
+    needs: flatpak
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Fetch the Flatpak bundle
+        uses: actions/download-artifact@v4.3.0
+        with:
+          name: flatpak-bundle
+          path: gnomeos-in
+
+      - uses: $/.github/actions/vm-host
+
+      - name: Install OVMF and ImageMagick
+        run: sudo apt-get install -y -qq ovmf imagemagick openssh-client xz-utils
+
+      - name: Boot GNOME OS, install the Flatpak, type smile
+        run: |
+          scripts/vmtest/gnomeos-search-providers.sh \
+            gnomeos-in/org.tunaos.compass.flatpak gnomeos-out
+
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: gnomeos-search-providers
+          path: gnomeos-out/
           retention-days: 14
           if-no-files-found: warn
