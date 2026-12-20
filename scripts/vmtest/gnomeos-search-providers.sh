@@ -247,14 +247,56 @@ as_user() {
     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uidn/bus" "$@"
 }
 cp /run/cin/compass.flatpak /tmp/compass.flatpak && chmod 644 /tmp/compass.flatpak
-as_user flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo \
-  || { fail "could not add Flathub"; exit 1; }
-as_user flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//26.08 \
+# Wait for the network: the unit only orders itself after network-online.
+if command -v nm-online >/dev/null 2>&1; then
+  nm-online -s -q -t 300 || echo "note: nm-online gave up"
+else
+  i=0
+  while [ "$i" -lt 60 ] && ! getent hosts dl.flathub.org >/dev/null 2>&1; do i=$((i + 1)); sleep 5; done
+fi
+{
+  echo "## ip addr"; ip addr
+  echo "## ip route"; ip route
+  echo "## resolv.conf"; cat /etc/resolv.conf
+  if command -v resolvectl >/dev/null 2>&1; then echo "## resolvectl status"; resolvectl status; fi
+  echo "## getent hosts dl.flathub.org"; getent hosts dl.flathub.org
+  if command -v curl >/dev/null 2>&1; then
+    echo "## curl flathub.flatpakrepo"; curl -sSI --max-time 30 https://dl.flathub.org/repo/flathub.flatpakrepo
+  fi
+  echo "## flatpak remotes --system"; as_user flatpak remotes --system --show-details
+  echo "## flatpak remotes --user"; as_user flatpak remotes --user --show-details
+} > "$OUTD/network.txt" 2>&1
+
+FPLOG="$OUTD/flatpak-install.log"
+: > "$FPLOG"
+# A system remote pointing at Flathub (GNOME OS may ship one) is noted, but the
+# installs go to --user from a user remote either way, so the choice is the same.
+if as_user flatpak remotes --system --show-details 2>/dev/null | grep -q 'dl.flathub.org'; then
+  echo "a system remote already points at dl.flathub.org; installing --user from a user remote"
+else
+  echo "no system Flathub remote; adding a user remote"
+fi
+added=no
+n=0
+while [ "$n" -lt 5 ]; do
+  n=$((n + 1))
+  if [ -s /run/cin/flathub.flatpakrepo ]; then
+    as_user flatpak remote-add --user --if-not-exists --from flathub /run/cin/flathub.flatpakrepo 2>&1 | tee -a "$FPLOG" >&2
+  fi
+  if as_user flatpak remotes --user 2>/dev/null | grep -q '^flathub'; then added=yes; echo "flathub remote added from the host-fetched file (try $n)"; break; fi
+  if as_user flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo 2>&1 | tee -a "$FPLOG" >&2 \
+    && as_user flatpak remotes --user 2>/dev/null | grep -q '^flathub'; then
+    added=yes; echo "flathub remote added from the URL (try $n)"; break
+  fi
+  echo "flathub remote-add failed (try $n of 5)"; sleep 15
+done
+[ "$added" = yes ] || { fail "could not add Flathub"; exit 1; }
+as_user flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//26.08 2>>"$FPLOG" \
   || echo "note: the 26.08 runtime install failed; the bundle install may still pull it"
-as_user flatpak install --user -y --noninteractive --bundle /tmp/compass.flatpak \
+as_user flatpak install --user -y --noninteractive --bundle /tmp/compass.flatpak 2>>"$FPLOG" \
   || { fail "Flatpak install failed"; exit 1; }
 if ! as_user flatpak info org.gnome.Characters >/dev/null 2>&1; then
-  as_user flatpak install --user -y --noninteractive flathub org.gnome.Characters \
+  as_user flatpak install --user -y --noninteractive flathub org.gnome.Characters 2>>"$FPLOG" \
     || fail "Characters could not be installed"
 fi
 
@@ -284,6 +326,8 @@ cp /etc/os-release "$OUTD/os-release.txt"
 exit 0
 RUN
 sed -i "s/@USER@/$SESSION_USER/; s/@APP@/$APP/" "$WORK/in/run.sh"
+curl -fsSL --retry 3 -o "$WORK/in/flathub.flatpakrepo" https://dl.flathub.org/repo/flathub.flatpakrepo \
+  || { echo "note: could not fetch flathub.flatpakrepo on the host; the guest falls back to the URL"; rm -f "$WORK/in/flathub.flatpakrepo"; }
 chmod -R a+rX "$WORK/in"
 truncate -s 2G "$WORK/in.img"
 mke2fs -q -t ext4 -L COMPASSIN -d "$WORK/in" "$WORK/in.img"
@@ -294,6 +338,7 @@ cat > "$WORK/driver.service" <<'UNIT'
 [Unit]
 Description=Compass in-guest driver
 After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=oneshot
@@ -305,7 +350,7 @@ RemainAfterExit=yes
 WantedBy=multi-user.target
 UNIT
 DRIVER_B64="$(base64 -w0 < "$WORK/driver.service")"
-DROPIN_B64="$(printf '[Unit]\nWants=compass-probe.service compass-driver.service\n' | base64 -w0)"
+DROPIN_B64="$(printf '[Unit]\nWants=compass-probe.service compass-driver.service network-online.target\n' | base64 -w0)"
 
 cat > "$WORK/vsock-proxy.py" <<'PY'
 import socket, sys, threading
@@ -598,6 +643,10 @@ in_guest_flow() {
   done
   log "DONE seen: $DONE_SEEN"
   collect_guest_out || die "could not collect anything from the guest"
+  if [ -s "$OUT/FAILURE" ]; then
+    gh_error_tail "guest-run.log" "$OUT/guest-run.log" 40
+    gh_error_tail "flatpak-install.log" "$OUT/flatpak-install.log" 40
+  fi
   [ -e "$OUT/os-release.txt" ] || [ -e "$OUT/engine.log" ] || die "nothing could be collected from the guest"
 }
 
@@ -613,6 +662,18 @@ FENCE='```'
   if [ "$CHANNEL" = in-guest ]; then
     echo "- READY seen: $READY_SEEN; DONE seen: $DONE_SEEN"
     [ ! -s "$OUT/FAILURE" ] || echo "- Guest stage failures: $(tr '\n' ';' < "$OUT/FAILURE")"
+    if [ -s "$OUT/FAILURE" ]; then
+      echo
+      echo "Last 40 lines of guest-run.log:"
+      echo "$FENCE"
+      tail -n 40 "$OUT/guest-run.log" 2>/dev/null || true
+      echo "$FENCE"
+      echo
+      echo "Guest network state (network.txt):"
+      echo "$FENCE"
+      cat "$OUT/network.txt" 2>/dev/null || true
+      echo "$FENCE"
+    fi
   fi
   echo
   echo "Guest /etc/os-release:"
