@@ -293,15 +293,17 @@ jobs:
       # Not `target`: a release tree is several GB, and the actions cache is
       # shared with every other workflow. sccache carries the compiled crates,
       # on local disk and saved as one entry (the GHA backend wrote one per artifact).
-      - name: Cache sccache
-        uses: actions/cache@v5.1.0
+      - name: Restore sccache
+        id: sccache-cache
+        uses: actions/cache/restore@v5.1.0
         with:
           path: .sccache
           key: sccache-upstream-compare-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: sccache-upstream-compare-${{ runner.os }}-
 
-      - name: Cache cargo
-        uses: actions/cache@v5.1.0
+      - name: Restore cargo
+        id: cargo-cache
+        uses: actions/cache/restore@v5.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -310,8 +312,9 @@ jobs:
           restore-keys: upstream-compare-${{ runner.os }}-
 
       # compare.sh verifies the checksum whether the file came from here or not.
-      - name: Cache the upstream AppImage
-        uses: actions/cache@v5.1.0
+      - name: Restore the upstream AppImage
+        id: appimage-cache
+        uses: actions/cache/restore@v5.1.0
         with:
           path: bench-cache
           key: upstream-appimage-${{ hashFiles('scripts/bench/baseline.json') }}
@@ -351,6 +354,29 @@ jobs:
             ${{ runner.temp }}/compare/ping/
           if-no-files-found: warn
           retention-days: 30
+
+      - name: Save sccache
+        if: github.ref == 'refs/heads/main' && success() && steps.sccache-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5.1.0
+        with:
+          path: .sccache
+          key: sccache-upstream-compare-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Save cargo
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: upstream-compare-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Save the upstream AppImage
+        if: github.ref == 'refs/heads/main' && success() && steps.appimage-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5.1.0
+        with:
+          path: bench-cache
+          key: upstream-appimage-${{ hashFiles('scripts/bench/baseline.json') }}
 
   # THE UPSTREAM GATE. The policy is the regression gate's: blocking on a push to
   # `main`, a warning elsewhere, and no verdict until 30 compatible runs from

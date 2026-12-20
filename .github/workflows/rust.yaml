@@ -84,8 +84,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
-          restore-keys: cargo-${{ runner.os }}-
+          key: rust-dev-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: rust-dev-${{ runner.os }}-
 
       - name: Check formatting
         run: cargo fmt --all -- --check
@@ -162,7 +162,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          key: rust-dev-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
 
   # Coverage is evidence, not a gate: the report goes up as an artifact so a
   # coverage-gap finding can cite a reproducible run at this revision. No
@@ -316,8 +316,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Cache cargo
-        uses: actions/cache@v5.1.0
+      - name: Restore cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v5.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -327,6 +328,15 @@ jobs:
 
       - name: Build and test the crate alone
         run: ./scripts/ci/extension-api-seam.sh
+
+      - name: Save cargo cache
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: seam-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
 
   crypto-parity:
     name: The two clipboard crypto implementations interoperate
@@ -344,8 +354,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: crypto-parity-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: crypto-parity-${{ runner.os }}-
+          key: rust-dev-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: rust-dev-${{ runner.os }}-
 
       # Same trick as scorer-parity, for the same reason: vicinae::crypto is a
       # standalone static library whose only Linux dependency is OpenSSL, so
@@ -387,15 +397,6 @@ jobs:
           echo 'CORRECT implementations differ on every call. Each engine decrypts'
           echo "what the other wrote instead, which is what interchangeable means."
 
-      - name: Save cargo cache
-        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: crypto-parity-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
 
   scorer-parity:
     name: The two scorers agree on the corpus
@@ -413,8 +414,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: scorer-parity-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: scorer-parity-${{ runner.os }}-
+          key: rust-dev-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: rust-dev-${{ runner.os }}-
 
       # No CMake, no Qt, no server, no display. vicinae::fuzzy is a header-only
       # INTERFACE library, which is the entire reason this tier-1 job can diff
@@ -446,15 +447,6 @@ jobs:
           echo 'parity Phase 1 gates on, and is not the same thing — that needs'
           echo 'a ranked-output path in the C++ engine (PLAN.md §8.1a rung 2).'
 
-      - name: Save cargo cache
-        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: scorer-parity-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
 
   # The one job that runs the REAL extension runtime against the Rust host.
   #
@@ -490,8 +482,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: runtime-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: runtime-${{ runner.os }}-
+          key: rust-dev-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: rust-dev-${{ runner.os }}-
 
       - name: Build the extension runtime
         run: ./scripts/build-extension-runtime.sh
@@ -540,15 +532,6 @@ jobs:
           node ../../src/typescript/api/dist/bin.js build -o /tmp/browser-tabs-build
           npm test
 
-      - name: Save cargo cache
-        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: runtime-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
 
   # Suite 4 (the SLA benches), the per-commit idle RSS and the regression gate
   # that judges both live in perf.yaml, which also runs on a schedule so the

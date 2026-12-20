@@ -35,9 +35,13 @@ job have no `target` cache, so they keep sccache on a local `SCCACHE_DIR`
 saved as one `actions/cache` entry. The `target` caches in `rust.yaml`, `perf.yaml` (suite4) and
 `suite1.yaml` now restore with `actions/cache/restore` and save with
 `actions/cache/save` only on main after a green job; `actions.lock` pins them
-under their parent `actions/cache` entries. Still to do:
-save-only-on-main for flatpak-runtime and the perf caches without a `target`
-dir, the shared dev-profile key, the cleanup and the measurement below.
+under their parent `actions/cache` entries. The flatpak-runtime cache, the
+`perf.yaml` upstream-compare caches (sccache, cargo, AppImage) and the
+`rust.yaml` `extension-api-seam` cargo cache follow the same restore-then-save-on-main
+shape. `check`, `crypto-parity`, `scorer-parity` and `extension-runtime` share
+one `rust-dev-` target key, and only `check` saves it. `wlroots.yaml` is
+unchanged: it never runs on a push to main. Still to do: the one-off purge of
+stale caches and the measurement below.
 
 ## Proposed change
 
