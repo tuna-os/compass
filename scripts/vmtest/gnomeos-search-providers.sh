@@ -289,7 +289,8 @@ retry() {
     # No pipe: sh has no pipefail, so a pipe would report tee's status.
     if "$@" >>"$FPLOG" 2>&1; then return 0; fi
     tail -n 20 "$FPLOG" >&2
-    echo "retry $r of 3: $*"; sleep 10
+    echo "retry $r of 3: $*"
+    [ "$r" -lt 3 ] && sleep 10
   done
   return 1
 }

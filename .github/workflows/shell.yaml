@@ -188,6 +188,11 @@ jobs:
       - name: A receipt cannot claim a capability it did not prove
         run: python3 scripts/vmtest/receipt-selftest.py
 
+      # The GNOME OS guest's Flathub setup: retries, FAILURE and UNCOVERED
+      # lines, and runtime-before-Characters order, against stub flatpak.
+      - name: The GNOME OS guest retries and records failed installs
+        run: python3 scripts/vmtest/gnomeos-flathub-selftest.py
+
       # The same, for Tier 2's readiness waits: the real spike against stub
       # compositor, client and bus.
       - name: The headless spike bounds its probes and notices a dead compositor
