@@ -32,8 +32,12 @@ The sccache GHA backend is removed. `rust.yaml` (`check`, `coverage`, `paint`,
 `suite0`) and the `perf.yaml` SLA job no longer use sccache, because each
 restores a `target` cache. `wlroots.yaml` and the `perf.yaml` upstream-compare
 job have no `target` cache, so they keep sccache on a local `SCCACHE_DIR`
-saved as one `actions/cache` entry. Still to do: the save-only-on-main split,
-the shared dev-profile key, the cleanup and the measurement below.
+saved as one `actions/cache` entry. The `target` caches in `rust.yaml`, `perf.yaml` (suite4) and
+`suite1.yaml` now restore with `actions/cache/restore` and save with
+`actions/cache/save` only on main after a green job; `actions.lock` pins them
+under their parent `actions/cache` entries. Still to do:
+save-only-on-main for flatpak-runtime and the perf caches without a `target`
+dir, the shared dev-profile key, the cleanup and the measurement below.
 
 ## Proposed change
 
@@ -45,6 +49,7 @@ every key listed above.
 
 ```yaml
       - name: Restore cargo
+        id: cargo-cache
         uses: actions/cache/restore@v5.1.0
         with:
           path: |
@@ -57,7 +62,7 @@ every key listed above.
       # ... build and test steps ...
 
       - name: Save cargo
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5.1.0
         with:
           path: |
@@ -66,6 +71,9 @@ every key listed above.
             target
           key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
 ```
+
+Guard the save with `cache-hit != 'true'`: cache keys are immutable, so a
+save on an exact hit would compress `target` only to be rejected with HTTP 409.
 
 Put the save step after the build and give it `if: always() && ...` only if a
 partial cache is worth keeping; the default is to save on success.

@@ -95,8 +95,9 @@ jobs:
       - name: Install the xkbcommon headers
         run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev
 
-      - name: Cache cargo
-        uses: actions/cache@v5.1.0
+      - name: Restore cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v5.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -162,6 +163,16 @@ jobs:
           # into two red steps saying the same thing.
           if-no-files-found: warn
           retention-days: 90
+
+      - name: Save cargo cache
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: suite4-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
 
   # THE REGRESSION GATE. §8.8: "every PR informational; blocking on `main`".
   #
