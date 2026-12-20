@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 
 use compass_core::root_items::RootConfig;
 use compass_core::search_providers::{
-    GnomeSearchSettings, gnome_enables, is_compass_itself, is_provider_enabled, is_subsearch,
-    sort_providers,
+    GnomeSearchSettings, gnome_enables, is_compass_itself, is_installed_store_hit,
+    is_provider_enabled, is_subsearch, sort_providers,
 };
 use compass_ipc::{
     ErrorKind, ProtocolError, Request, Response, SearchProviderGroup, SearchProviderHit,
@@ -460,9 +460,19 @@ pub(super) async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -
         Request::ListSearchProviders => Response::SearchProviders {
             providers: service.list().await,
         },
-        Request::SearchProviders { query } => Response::SearchProviderResults {
-            groups: service.search(&query).await,
-        },
+        Request::SearchProviders { query } => {
+            let mut groups = service.search(&query).await;
+            let guard = state.read().await;
+            let index = guard.app_index();
+            for group in &mut groups {
+                let desktop_id = group.desktop_id.as_deref();
+                group
+                    .results
+                    .retain(|hit| !is_installed_store_hit(index, desktop_id, &hit.id));
+            }
+            groups.retain(|group| !group.results.is_empty());
+            Response::SearchProviderResults { groups }
+        }
         Request::ActivateSearchProviderResult {
             provider_id,
             result_id,

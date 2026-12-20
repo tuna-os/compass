@@ -41,6 +41,22 @@ pub fn app_for_desktop_id<'a>(index: &'a AppIndex, desktop_id: &str) -> Option<&
     })
 }
 
+/// The desktop id of Bazaar, the Flatpak store whose provider offers apps to install.
+pub const BAZAAR_DESKTOP_ID: &str = "io.github.kolunmi.Bazaar.desktop";
+
+/// Whether a store provider's hit is for an application that is already
+/// installed. Bazaar answers with AppStream ids, which are desktop ids with
+/// or without `.desktop`; an installed app already has its own row, so the
+/// store hit is dropped. Other providers' hits are never dropped.
+#[must_use]
+pub fn is_installed_store_hit(
+    index: &AppIndex,
+    provider_desktop_id: Option<&str>,
+    hit_id: &str,
+) -> bool {
+    provider_desktop_id == Some(BAZAAR_DESKTOP_ID) && app_for_desktop_id(index, hit_id).is_some()
+}
+
 /// The GSettings schema GNOME Shell reads its search providers' switches from.
 pub const GNOME_SCHEMA: &str = "org.gnome.desktop.search-providers";
 
@@ -254,6 +270,43 @@ pub fn is_subsearch(previous_terms: &[String], next_terms: &[String]) -> bool {
 mod tests {
     use super::*;
     use crate::root_items::{ItemConfig, ProviderConfig};
+
+    #[test]
+    fn bazaar_hits_for_installed_apps_are_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("org.example.Installed.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Installed\nExec=true\n",
+        )
+        .unwrap();
+        let index = AppIndex::builder().dir(dir.path()).build();
+        let bazaar = Some(BAZAAR_DESKTOP_ID);
+        assert!(is_installed_store_hit(
+            &index,
+            bazaar,
+            "org.example.Installed"
+        ));
+        assert!(is_installed_store_hit(
+            &index,
+            bazaar,
+            "org.example.Installed.desktop"
+        ));
+        assert!(!is_installed_store_hit(
+            &index,
+            bazaar,
+            "org.example.Missing"
+        ));
+        assert!(!is_installed_store_hit(
+            &index,
+            Some("org.gnome.Nautilus.desktop"),
+            "org.example.Installed"
+        ));
+        assert!(!is_installed_store_hit(
+            &index,
+            None,
+            "org.example.Installed"
+        ));
+    }
 
     fn gnome(disabled: &[&str], enabled: &[&str]) -> GnomeSearchSettings {
         GnomeSearchSettings {
