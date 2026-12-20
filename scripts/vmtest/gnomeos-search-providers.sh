@@ -10,10 +10,10 @@
 # Usage: gnomeos-search-providers.sh <flatpak-bundle> <out-dir>
 set -euo pipefail
 
-# TODO(#556): pin the real GNOME OS 51.x VM image. Take the URL from
-# https://os.gnome.org and the digest from `sha256sum` of that file. With the
-# digest empty the script refuses to boot, after printing the digest it saw.
-GNOMEOS_URL="${GNOMEOS_URL:-https://os.gnome.org/download/latest/gnome_os_vm.img.xz}"
+# GNOME OS publishes .iso images. With GNOMEOS_URL unset the newest 51.x x86_64
+# ISO is resolved below. Pin the URL and the digest from `sha256sum` once known.
+# With the digest empty the script refuses to boot, after printing the digest.
+GNOMEOS_URL="${GNOMEOS_URL:-}"
 GNOMEOS_SHA256="${GNOMEOS_SHA256:-}"
 # Fail closed: an empty digest is refused unless this is set for the one
 # discovery run that yields the digest to pin.
@@ -29,6 +29,11 @@ OVMF_VARS_TEMPLATE="${OVMF_VARS_TEMPLATE:-/usr/share/OVMF/OVMF_VARS_4M.fd}"
 BOOT_BUDGET_S="${BOOT_BUDGET_S:-900}"
 
 mkdir -p "$OUT"
+# / on the runner is small; the vm-host action leaves a roomy /mnt/corral.
+if [ -z "${TMPDIR:-}" ] && [ -d /mnt/corral ] && [ -w /mnt/corral ]; then
+  TMPDIR=/mnt/corral
+  export TMPDIR
+fi
 WORK="$(mktemp -d)"
 QMP="$WORK/qmp.sock"
 QEMU_PID=""
@@ -39,10 +44,55 @@ cleanup() {
 trap cleanup EXIT
 
 log() { printf '[gnomeos] %s\n' "$*" | tee -a "$OUT/driver.log"; }
-die() { log "FAIL: $*"; exit 1; }
+die() {
+  log "FAIL: $*"
+  if [ -s "$OUT/serial.log" ]; then
+    log "serial.log tail:"
+    tail -n 60 "$OUT/serial.log" | tee -a "$OUT/driver.log" || true
+  fi
+  exit 1
+}
+
+# Newest 51.x x86_64 ISO URL on stdout, empty if none. Stable directories
+# (51, 51.0, 51.2) win over 51.alpha/beta/rc.
+resolve_gnomeos_url() {
+  local base=https://download.gnome.org/gnomeos/ listing dirs dir isos iso cand
+  listing="$(curl -fsL --retry 2 "$base" 2>/dev/null || true)"
+  dirs="$(printf '%s\n' "$listing" | grep -o 'href="51[^"/]*/"' | sed 's/^href="//; s/\/"$//' | sort -V -u || true)"
+  for dir in $(printf '%s\n' "$dirs" | grep -E '^51(\.[0-9]+)*$' | sort -rV) \
+    $(printf '%s\n' "$dirs" | grep -vE '^51(\.[0-9]+)*$' | sort -rV); do
+    isos="$(curl -fsL --retry 2 "$base$dir/" 2>/dev/null | grep -o 'href="[^"]*x86_64[^"]*\.iso"' | sed 's/^href="//; s/"$//' || true)"
+    iso="$(printf '%s\n' "$isos" | head -n1)"
+    [ -n "$iso" ] || continue
+    case "$iso" in http*) cand="$iso" ;; *) cand="$base$dir/$iso" ;; esac
+    if curl -fsIL "$cand" >/dev/null 2>&1; then printf '%s\n' "$cand"; return 0; fi
+  done
+  local page link
+  page="$(curl -fsL --retry 2 https://os.gnome.org/ 2>/dev/null || true)"
+  link="$(printf '%s\n' "$page" | grep -oE 'href="[^"]*(51|[Pp]review)[^"]*x86_64\.iso"' | head -n1 | sed 's/^href="//; s/"$//' || true)"
+  case "$link" in
+    "") ;;
+    http*) cand="$link" ;;
+    /*) cand="https://os.gnome.org$link" ;;
+    *) cand="https://os.gnome.org/$link" ;;
+  esac
+  if [ -n "$link" ] && curl -fsIL "$cand" >/dev/null 2>&1; then printf '%s\n' "$cand"; return 0; fi
+  for cand in https://os.gnome.org/download/stable/51/gnome_os_x86_64.iso \
+    https://os.gnome.org/download/latest/gnome_os_x86_64.iso; do
+    if curl -fsIL "$cand" >/dev/null 2>&1; then printf '%s\n' "$cand"; return 0; fi
+  done
+}
 
 # ---- (a) the image -------------------------------------------------------
-IMG_XZ="$WORK/gnomeos.img.xz"
+if [ -z "$GNOMEOS_URL" ]; then
+  GNOMEOS_URL="$(resolve_gnomeos_url)"
+  [ -n "$GNOMEOS_URL" ] || die "could not resolve a GNOME OS 51.x ISO URL"
+fi
+case "$GNOMEOS_URL" in
+  *.xz) IMG_XZ="$WORK/gnomeos.img.xz" ;;
+  *) IMG_XZ="$WORK/gnomeos.iso" ;;
+esac
+log "GNOMEOS_URL=$GNOMEOS_URL"
 log "downloading $GNOMEOS_URL"
 curl -fL --retry 3 -o "$IMG_XZ" "$GNOMEOS_URL" || die "image download failed"
 actual="$(sha256sum "$IMG_XZ" | cut -d' ' -f1)"
@@ -57,11 +107,44 @@ case "$GNOMEOS_URL" in
   *.xz) xz -d "$IMG_XZ"; DISK="${IMG_XZ%.xz}" ;;
   *) DISK="$IMG_XZ" ;;
 esac
+log "image sha256: $actual"
+case "$DISK" in
+  *.iso) BOOT_DRIVE=(-drive "file=$DISK,media=cdrom,readonly=on") ;;
+  *) BOOT_DRIVE=(-drive "file=$DISK,format=raw,if=virtio,snapshot=on") ;;
+esac
+truncate -s 16G "$WORK/scratch.img"
 
 # ---- (b) boot with credentials ------------------------------------------
 ssh-keygen -q -t ed25519 -N '' -f "$WORK/key"
 PUBKEY="$(cat "$WORK/key.pub")"
 cp "$OVMF_VARS_TEMPLATE" "$WORK/vars.fd"
+PUBKEY_B64="$(printf '%s\n' "$PUBKEY" | base64 -w0)"
+
+VSOCK_ARGS=()
+VSOCK=0
+if [ -r /dev/vhost-vsock ] && [ -w /dev/vhost-vsock ]; then
+  VSOCK_ARGS=(-device 'vhost-vsock-pci,guest-cid=42')
+  VSOCK=1
+fi
+cat > "$WORK/vsock-proxy.py" <<'PY'
+import socket, sys, threading
+s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
+s.connect((int(sys.argv[1]), int(sys.argv[2])))
+def up():
+    while True:
+        d = sys.stdin.buffer.read1(65536)
+        if not d:
+            s.shutdown(socket.SHUT_WR)
+            return
+        s.sendall(d)
+threading.Thread(target=up, daemon=True).start()
+while True:
+    d = s.recv(65536)
+    if not d:
+        break
+    sys.stdout.buffer.write(d)
+    sys.stdout.buffer.flush()
+PY
 
 # SMBIOS type 11 credentials are systemd's own channel for first-boot config.
 # Commas inside a value would need doubling; an ed25519 key has none.
@@ -70,27 +153,53 @@ qemu-system-x86_64 \
   -machine q35 \
   -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE" \
   -drive "if=pflash,format=raw,file=$WORK/vars.fd" \
-  -drive "file=$DISK,format=raw,if=virtio,snapshot=on" \
+  "${BOOT_DRIVE[@]}" \
+  -drive "file=$WORK/scratch.img,format=raw,if=virtio" \
+  "${VSOCK_ARGS[@]}" \
   -device virtio-vga \
   -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22" \
   -device virtio-net-pci,netdev=n0 \
   -smbios "type=11,value=io.systemd.credential:ssh.authorized_keys.root=$PUBKEY" \
+  -smbios "type=11,value=io.systemd.credential.binary:ssh.ephemeral-authorized_keys-all=$PUBKEY_B64" \
   -qmp "unix:$QMP,server=on,wait=off" \
   -display none -serial "file:$OUT/serial.log" &
 QEMU_PID=$!
 
-ssh_opts=(-i "$WORK/key" -p "$SSH_PORT" -o StrictHostKeyChecking=no
+common_opts=(-i "$WORK/key" -o StrictHostKeyChecking=no
   -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5)
+# TCP through the forwarded port first; use_vsock switches to AF_VSOCK.
+ssh_opts=("${common_opts[@]}" -p "$SSH_PORT")
+scp_opts=("${common_opts[@]}" -P "$SSH_PORT")
+SSH_HOST=127.0.0.1
+use_tcp() {
+  ssh_opts=("${common_opts[@]}" -p "$SSH_PORT")
+  scp_opts=("${common_opts[@]}" -P "$SSH_PORT")
+  SSH_HOST=127.0.0.1
+}
+use_vsock() {
+  local pc="ProxyCommand=python3 -I $WORK/vsock-proxy.py 42 22"
+  ssh_opts=("${common_opts[@]}" -o "$pc")
+  scp_opts=("${common_opts[@]}" -o "$pc")
+  SSH_HOST=gnomeos
+}
 # shellcheck disable=SC2029 # the remote command is meant to be expanded here
-guest() { ssh "${ssh_opts[@]}" root@127.0.0.1 "$@"; }
+guest() { ssh "${ssh_opts[@]}" "root@$SSH_HOST" "$@"; }
 
 deadline=$((SECONDS + BOOT_BUDGET_S))
-until guest true 2>/dev/null; do
+until guest true 2>/dev/null || {
+  if [ "$VSOCK" = 1 ]; then
+    use_vsock
+    guest true 2>/dev/null || { use_tcp; false; }
+  else
+    false
+  fi
+}; do
   kill -0 "$QEMU_PID" 2>/dev/null || die "QEMU exited before the guest answered ssh"
   [ "$SECONDS" -lt "$deadline" ] || die "guest did not answer ssh within ${BOOT_BUDGET_S}s"
   sleep 5
 done
-log "guest is up"
+log "guest is up (ssh host: $SSH_HOST)"
+guest 'cat /etc/os-release' > "$OUT/os-release.txt" 2>&1 || true
 
 # Python is the QMP client: no socat on the runner, and QMP wants a handshake.
 qmp() {
@@ -133,12 +242,11 @@ loginctl enable-linger $SESSION_USER || true
 systemctl restart gdm || true" || die "could not create the session user"
 
 # ---- (c) Flatpak and Characters -------------------------------------------
-scp -i "$WORK/key" -P "$SSH_PORT" -o StrictHostKeyChecking=no \
-  -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "$BUNDLE" root@127.0.0.1:/tmp/compass.flatpak >/dev/null \
+scp "${scp_opts[@]}" "$BUNDLE" "root@$SSH_HOST:/tmp/compass.flatpak" >/dev/null \
   || die "could not copy the Flatpak bundle"
 uidn="$(guest id -u "$SESSION_USER")"
 as_user() {
-  guest "runuser -u $SESSION_USER -- env XDG_RUNTIME_DIR=/run/user/$uidn \
+  guest "runuser -u $SESSION_USER -- env HOME=/home/$SESSION_USER XDG_RUNTIME_DIR=/run/user/$uidn \
 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uidn/bus $*"
 }
 for _ in $(seq 1 60); do
@@ -150,15 +258,24 @@ guest "test -S /run/user/$uidn/bus" || die "the session bus never appeared"
 as_user flatpak remote-add --user --if-not-exists flathub \
   https://dl.flathub.org/repo/flathub.flatpakrepo || die "could not add Flathub"
 guest "chmod 644 /tmp/compass.flatpak"
+as_user flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//26.08 \
+  >"$OUT/flatpak-install.log" 2>&1 || log "note: the 26.08 runtime install failed; the bundle install may still pull it"
 as_user flatpak install --user -y --noninteractive --bundle /tmp/compass.flatpak \
-  >"$OUT/flatpak-install.log" 2>&1 || { cat "$OUT/flatpak-install.log"; die "Flatpak install failed"; }
-if ! as_user flatpak info org.gnome.Characters >/dev/null 2>&1; then
+  >>"$OUT/flatpak-install.log" 2>&1 || { cat "$OUT/flatpak-install.log"; die "Flatpak install failed"; }
+if ! as_user flatpak info --user org.gnome.Characters >/dev/null 2>&1 \
+  && ! as_user flatpak info --system org.gnome.Characters >/dev/null 2>&1; then
   as_user flatpak install --user -y --noninteractive flathub org.gnome.Characters \
     >>"$OUT/flatpak-install.log" 2>&1 || log "note: Characters could not be installed"
 fi
 as_user flatpak list --columns=application,version,origin > "$OUT/flatpak-list.txt" 2>&1 || true
 
 # ---- (d) start Compass, type smile ----------------------------------------
+for _ in $(seq 1 60); do
+  as_user busctl --user status org.gnome.Shell >/dev/null 2>&1 && break
+  sleep 5
+done
+as_user busctl --user status org.gnome.Shell >/dev/null 2>&1 \
+  || log "note: org.gnome.Shell never appeared on the user bus"
 wl=""
 for _ in $(seq 1 60); do
   wl="$(guest "ls /run/user/$uidn | grep -m1 '^wayland-[0-9]*$'" || true)"
@@ -188,10 +305,16 @@ as_user flatpak run $APP query --json smile > "$OUT/query-smile.json" 2>&1 || tr
 # TODO(#556): run `checks.sh search-providers` in the guest. It assumes the
 # `compass` flatpak installation and a system-wide install, not this --user one.
 
+FENCE='```'
 {
   echo "### GNOME OS search-provider check (#556)"
   echo
   echo "Image: \`$GNOMEOS_URL\` (sha256 \`$actual\`)"
+  echo
+  echo "Guest /etc/os-release:"
+  echo "$FENCE"
+  cat "$OUT/os-release.txt" 2>/dev/null || true
+  echo "$FENCE"
   echo
   if grep -q 'search provider is not reachable.*org.gnome.Characters' "$OUT/engine.log" 2>/dev/null; then
     echo "- The not-reachable warning **names org.gnome.Characters**."
