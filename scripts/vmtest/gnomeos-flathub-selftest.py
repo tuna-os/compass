@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Selftest for the guest-side flathub.sh heredoc in gnomeos-search-providers.sh.
+
+Property: the runtime install is retried 3 times and recorded in FAILURE when
+it keeps failing, a transient failure leaves no FAILURE entry, a failed
+Characters install writes an UNCOVERED line, and the runtime goes in before
+Characters. The script is run under sh with stub flatpak/runuser/sleep.
+"""
+import os, re, subprocess, sys, tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SRC = (HERE / "gnomeos-search-providers.sh").read_text()
+FH = re.search(r"<<'FH'\n(.*?)\nFH\n", SRC, re.S).group(1)
+
+FLATPAK = r"""#!/bin/sh
+echo "flatpak $*" >> "$STUB_LOG"
+case "$*" in
+  "remotes --user"*) echo flathub; exit 0;;
+  "remotes --system"*) exit 0;;
+  "info "*) exit 1;;
+  *"install"*)
+    for a in "$@"; do case "$a" in
+      org.freedesktop.Platform//*) k=platform;; org.gnome.Characters) k=chars;; esac; done
+    f="$STUB_STATE/$k.n"; n=$(cat "$f" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$f"
+    fail=$(cat "$STUB_STATE/$k.fail" 2>/dev/null || echo 0)
+    [ "$n" -le "$fail" ] && exit 1
+    exit 0;;
+esac
+exit 0
+"""
+RUNUSER = '#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done; shift\nshift  # env\nwhile case "$1" in *=*) true;; *) false;; esac; do shift; done\nexec "$@"\n'
+
+
+def run(plat_fail, chars_fail):
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        bindir, state, out = d / "bin", d / "state", d / "out"
+        for p in (bindir, state):
+            p.mkdir()
+        for name, body in (("flatpak", FLATPAK), ("runuser", RUNUSER)):
+            (bindir / name).write_text(body)
+        for name in ("sleep", "nm-online", "ip", "curl", "getent"):
+            (bindir / name).write_text("#!/bin/sh\nexit 0\n")
+        for p in bindir.iterdir():
+            p.chmod(0o755)
+        (state / "platform.fail").write_text(str(plat_fail))
+        (state / "chars.fail").write_text(str(chars_fail))
+        (d / "fh.sh").write_text(FH)
+        env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}",
+                   STUB_LOG=str(d / "log"), STUB_STATE=str(state))
+        r = subprocess.run(["sh", str(d / "fh.sh"), "u", "1000", str(d / "none"), str(out), "26.08"],
+                           env=env, capture_output=True, text=True)
+        log = (d / "log").read_text().splitlines()
+        fail = (out / "FAILURE").read_text() if (out / "FAILURE").exists() else ""
+        return r.returncode, log, fail
+
+
+def installs(log):
+    return [l for l in log if " install " in l]
+
+
+def main():
+    rc, log, fail = run(99, 0)
+    ins = installs(log)
+    assert rc == 0, rc
+    assert sum("Platform//26.08" in l for l in ins) == 3, ins
+    assert "the 26.08 runtime install failed" in fail, fail
+
+    rc, log, fail = run(1, 0)
+    assert sum("Platform//26.08" in l for l in installs(log)) == 2
+    assert fail == "", fail
+
+    rc, log, fail = run(0, 99)
+    assert "UNCOVERED: Characters could not be installed" in fail, fail
+
+    ins = installs(run(0, 0)[1])
+    pi = next(i for i, l in enumerate(ins) if "Platform" in l)
+    ci = next(i for i, l in enumerate(ins) if "Characters" in l)
+    assert pi < ci, ins
+    print("ok")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
