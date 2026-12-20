@@ -47,6 +47,13 @@ on:
           - launcher
           - spike-a
           - gnomeos
+      gnomeos_allow_unpinned:
+        description: >-
+          gnomeos only: boot the image even though GNOMEOS_SHA256 is not
+          pinned in the script. For the one discovery run that prints the
+          digest to pin.
+        type: boolean
+        default: false
       checks:
         description: >-
           The `compass` job's checks: packaging/vmtest/checks.sh subcommands,
@@ -657,6 +664,8 @@ jobs:
         run: sudo apt-get install -y -qq ovmf imagemagick openssh-client xz-utils
 
       - name: Boot GNOME OS, install the Flatpak, type smile
+        env:
+          GNOMEOS_ALLOW_UNPINNED: ${{ inputs.gnomeos_allow_unpinned && '1' || '0' }}
         run: |
           scripts/vmtest/gnomeos-search-providers.sh \
             gnomeos-in/org.tunaos.compass.flatpak gnomeos-out

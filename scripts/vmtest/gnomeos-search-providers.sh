@@ -11,11 +11,13 @@
 set -euo pipefail
 
 # TODO(#556): pin the real GNOME OS 51.x VM image. Take the URL from
-# https://os.gnome.org and the digest from `sha256sum` of that file. While the
-# digest is empty the script prints the digest it saw and warns, so the first
-# dispatch yields the value to pin; it does not pretend to have verified it.
+# https://os.gnome.org and the digest from `sha256sum` of that file. With the
+# digest empty the script refuses to boot, after printing the digest it saw.
 GNOMEOS_URL="${GNOMEOS_URL:-https://os.gnome.org/download/latest/gnome_os_vm.img.xz}"
 GNOMEOS_SHA256="${GNOMEOS_SHA256:-}"
+# Fail closed: an empty digest is refused unless this is set for the one
+# discovery run that yields the digest to pin.
+GNOMEOS_ALLOW_UNPINNED="${GNOMEOS_ALLOW_UNPINNED:-0}"
 
 BUNDLE="${1:?usage: $0 <flatpak-bundle> <out-dir>}"
 OUT="${2:?usage: $0 <flatpak-bundle> <out-dir>}"
@@ -45,7 +47,9 @@ log "downloading $GNOMEOS_URL"
 curl -fL --retry 3 -o "$IMG_XZ" "$GNOMEOS_URL" || die "image download failed"
 actual="$(sha256sum "$IMG_XZ" | cut -d' ' -f1)"
 if [ -z "$GNOMEOS_SHA256" ]; then
-  log "WARNING: GNOMEOS_SHA256 is not pinned; the downloaded file has sha256 $actual"
+  log "downloaded file has sha256 $actual"
+  [ "$GNOMEOS_ALLOW_UNPINNED" = 1 ] || die "GNOMEOS_SHA256 is not pinned; pin the digest above or set GNOMEOS_ALLOW_UNPINNED=1 for a discovery run"
+  log "WARNING: booting an unverified image (GNOMEOS_ALLOW_UNPINNED=1)"
 elif [ "$actual" != "$GNOMEOS_SHA256" ]; then
   die "sha256 mismatch: expected $GNOMEOS_SHA256, got $actual"
 fi
