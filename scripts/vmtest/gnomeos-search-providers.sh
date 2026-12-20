@@ -52,17 +52,37 @@ cleanup() {
 trap cleanup EXIT
 
 log() { printf '[gnomeos] %s\n' "$*" | tee -a "$OUT/driver.log"; }
+
+# A GitHub Actions error annotation; check-run annotations are readable without
+# auth, so a failure reason reaches whoever rules on the run next.
+gh_error() {
+  local msg="$1"
+  msg="${msg//'%'/%25}"
+  msg="${msg//$'\r'/}"
+  msg="${msg//$'\n'/%0A}"
+  printf '::error title=gnomeos::%s\n' "$msg"
+}
+# gh_error_tail <label> <file> <lines>, only when the file is non-empty.
+gh_error_tail() {
+  [ -s "$2" ] || return 0
+  gh_error "$1 (last $3 lines):
+$(tail -n "$3" "$2" 2>/dev/null || true)"
+}
+
 die() {
   log "FAIL: $*"
+  gh_error "FAIL: $*"
   # Best effort: a failed screenshot must not mask the original error.
   if [ -S "$QMP" ] && type shot >/dev/null 2>&1; then
     shot failure >/dev/null 2>&1 || true
   fi
+  gh_error_tail "qemu.log" "$OUT/qemu.log" 40
   if [ -s "$OUT/serial.log" ]; then
     copy_probe
     log "serial.log tail:"
     tail -n 60 "$OUT/serial.log" | tee -a "$OUT/driver.log" || true
   fi
+  gh_error_tail "serial.log" "$OUT/serial.log" 30
   exit 1
 }
 
@@ -193,24 +213,60 @@ PY
 
 # SMBIOS type 11 credentials are systemd's own channel for first-boot config.
 # Commas inside a value would need doubling; an ed25519 key has none.
-qemu-system-x86_64 \
-  -enable-kvm -cpu host -smp 4 -m 6144 \
-  -machine q35 \
-  -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE" \
-  -drive "if=pflash,format=raw,file=$WORK/vars.fd" \
-  "${BOOT_DRIVE[@]}" \
-  -drive "file=$WORK/scratch.img,format=raw,if=virtio" \
-  "${VSOCK_ARGS[@]}" \
-  -device virtio-vga \
-  -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22" \
-  -device virtio-net-pci,netdev=n0 \
-  -smbios "type=11,value=io.systemd.credential:ssh.authorized_keys.root=$PUBKEY" \
-  -smbios "type=11,value=io.systemd.credential.binary:ssh.ephemeral-authorized_keys-all=$PUBKEY_B64" \
-  -smbios "type=11,value=io.systemd.credential.binary:systemd.extra-unit.compass-probe.service=$PROBE_B64" \
-  -smbios "type=11,value=io.systemd.credential.binary:systemd.unit-dropin.multi-user.target=$DROPIN_B64" \
-  -qmp "unix:$QMP,server=on,wait=off" \
-  -display none -serial "file:$OUT/serial.log" &
-QEMU_PID=$!
+# Profiles: full (as designed), novsock (no vhost-vsock device), minimal (also
+# only the two ssh key credentials), tried in turn when QEMU exits at startup.
+launch_qemu() {
+  local profile="$1" vsock_args=() cred_args=()
+  if [ "$profile" = full ]; then vsock_args=("${VSOCK_ARGS[@]}"); fi
+  cred_args=(
+    -smbios "type=11,value=io.systemd.credential:ssh.authorized_keys.root=$PUBKEY"
+    -smbios "type=11,value=io.systemd.credential.binary:ssh.ephemeral-authorized_keys-all=$PUBKEY_B64")
+  if [ "$profile" != minimal ]; then
+    cred_args+=(
+      -smbios "type=11,value=io.systemd.credential.binary:systemd.extra-unit.compass-probe.service=$PROBE_B64"
+      -smbios "type=11,value=io.systemd.credential.binary:systemd.unit-dropin.multi-user.target=$DROPIN_B64")
+  fi
+  # shellcheck disable=SC2054 # commas are inside QEMU option values
+  QEMU_CMD=(qemu-system-x86_64
+    -enable-kvm -cpu host -smp 4 -m 6144
+    -machine q35
+    -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE"
+    -drive "if=pflash,format=raw,file=$WORK/vars.fd"
+    "${BOOT_DRIVE[@]}"
+    -drive "file=$WORK/scratch.img,format=raw,if=virtio"
+    "${vsock_args[@]}"
+    -device virtio-vga
+    -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22"
+    -device virtio-net-pci,netdev=n0
+    "${cred_args[@]}"
+    -qmp "unix:$QMP,server=on,wait=off"
+    -display none -serial "file:$OUT/serial.log")
+  : > "$OUT/serial.log"
+  rm -f "$QMP"
+  "${QEMU_CMD[@]}" 2>"$OUT/qemu.log" &
+  QEMU_PID=$!
+}
+
+QEMU_PROFILE=""
+for profile in full novsock minimal; do
+  launch_qemu "$profile"
+  # The command line, with long base64 credential values cut short.
+  log "QEMU profile $profile: $(printf '%s\n' "${QEMU_CMD[*]}" \
+    | sed -E 's/(binary:[^=]*=)([A-Za-z0-9+\/=]{16})[A-Za-z0-9+\/=]*/\1\2.../g')"
+  sleep 15
+  if kill -0 "$QEMU_PID" 2>/dev/null; then
+    QEMU_PROFILE="$profile"
+    break
+  fi
+  log "QEMU exited at startup under profile $profile; qemu.log tail:"
+  tail -n 40 "$OUT/qemu.log" | tee -a "$OUT/driver.log" || true
+  gh_error_tail "QEMU profile $profile exited at startup" "$OUT/qemu.log" 40
+  mv -f "$OUT/qemu.log" "$OUT/qemu-$profile.log"
+  QEMU_PID=""
+  if [ "$profile" = full ]; then VSOCK=0; fi
+done
+[ -n "$QEMU_PROFILE" ] || die "QEMU exited at startup under every profile"
+log "QEMU booted with profile $QEMU_PROFILE (VSOCK=$VSOCK)"
 
 common_opts=(-i "$WORK/key" -o StrictHostKeyChecking=no
   -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5)
