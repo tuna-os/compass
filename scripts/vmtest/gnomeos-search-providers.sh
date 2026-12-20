@@ -19,6 +19,9 @@ GNOMEOS_SHA256="${GNOMEOS_SHA256:-}"
 # discovery run that yields the digest to pin.
 GNOMEOS_ALLOW_UNPINNED="${GNOMEOS_ALLOW_UNPINNED:-0}"
 
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RTVER="$(sed -n "s/^runtime-version: *'\\{0,1\\}\\([^']*\\)'\\{0,1\\} *$/\\1/p" "$SELF_DIR/../../packaging/flatpak/org.tunaos.compass.yaml" 2>/dev/null | head -n1)"
+RTVER="${RTVER:-26.08}"
 BUNDLE="${1:?usage: $0 <flatpak-bundle> <out-dir>}"
 OUT="${2:?usage: $0 <flatpak-bundle> <out-dir>}"
 APP=org.tunaos.compass
@@ -208,13 +211,14 @@ cp "$BUNDLE" "$WORK/in/compass.flatpak"
 cat > "$WORK/in/flathub.sh" <<'FH'
 #!/bin/sh
 # Guest-side Flathub setup, shared by the in-guest and ssh flows. Runs as root.
-# Usage: flathub.sh USER UID REPOFILE OUTDIR
+# Usage: flathub.sh USER UID REPOFILE OUTDIR RUNTIME_VERSION
 # Writes network.txt, flatpak-install.log and flathub-remote into OUTDIR. Exits
 # non-zero only when no usable Flathub remote exists.
 U=$1
 uidn=$2
 REPOFILE=$3
 OUTD=$4
+RTVER=$5
 mkdir -p "$OUTD"
 as_user() {
   runuser -u "$U" -- env HOME="/home/$U" XDG_RUNTIME_DIR="/run/user/$uidn" \
@@ -277,11 +281,21 @@ else
   fp() { as_user flatpak install --user -y --noninteractive "$@"; }
   have() { as_user flatpak info "$1" >/dev/null 2>&1; }
 fi
-fp "$REMOTE" org.freedesktop.Platform//26.08 2>>"$FPLOG" \
-  || echo "note: the 26.08 runtime install failed; the bundle install may still pull it"
+# The bundle carries the app only, so the runtime has to be there first.
+retry() {
+  r=0
+  while [ "$r" -lt 3 ]; do
+    r=$((r + 1))
+    "$@" 2>&1 | tee -a "$FPLOG" >&2 && return 0
+    echo "retry $r of 3: $*"; sleep 10
+  done
+  return 1
+}
+retry fp "$REMOTE" "org.freedesktop.Platform//$RTVER" \
+  || { echo "the $RTVER runtime install failed" >> "$OUTD/FAILURE"; echo "the $RTVER runtime install failed"; }
 if ! have org.gnome.Characters; then
-  fp "$REMOTE" org.gnome.Characters 2>>"$FPLOG" \
-    || { echo "Characters could not be installed"; echo "Characters could not be installed" >> "$OUTD/FAILURE"; }
+  retry fp "$REMOTE" org.gnome.Characters \
+    || { echo "UNCOVERED: Characters could not be installed"; echo "UNCOVERED: Characters could not be installed" >> "$OUTD/FAILURE"; }
 fi
 exit 0
 FH
@@ -328,9 +342,9 @@ as_user() {
 }
 cp /run/cin/compass.flatpak /tmp/compass.flatpak && chmod 644 /tmp/compass.flatpak
 FPLOG="$OUTD/flatpak-install.log"
-sh /run/cin/flathub.sh "$U" "$uidn" /run/cin/flathub.flatpakrepo "$OUTD" || { fail "could not add Flathub"; exit 1; }
-as_user flatpak install --user -y --noninteractive --bundle /tmp/compass.flatpak 2>>"$FPLOG" \
-  || { fail "Flatpak install failed"; exit 1; }
+sh /run/cin/flathub.sh "$U" "$uidn" /run/cin/flathub.flatpakrepo "$OUTD" @RTVER@ || { fail "could not add Flathub"; exit 1; }
+as_user flatpak install --user -y --noninteractive --bundle /tmp/compass.flatpak >>"$FPLOG" 2>&1 \
+  || { echo "::error::flatpak-install.log (last 40 lines):"; tail -n 40 "$FPLOG"; fail "Flatpak install failed"; exit 1; }
 
 i=0
 while [ "$i" -lt 60 ] && ! as_user busctl --user status org.gnome.Shell >/dev/null 2>&1; do i=$((i + 1)); sleep 5; done
@@ -357,7 +371,7 @@ journalctl _UID="$uidn" --no-pager > "$OUTD/journal-user.txt" 2>&1
 cp /etc/os-release "$OUTD/os-release.txt"
 exit 0
 RUN
-sed -i "s/@USER@/$SESSION_USER/; s/@APP@/$APP/" "$WORK/in/run.sh"
+sed -i "s/@USER@/$SESSION_USER/; s/@APP@/$APP/; s/@RTVER@/$RTVER/" "$WORK/in/run.sh"
 curl -fsSL --retry 3 -o "$WORK/in/flathub.flatpakrepo" https://dl.flathub.org/repo/flathub.flatpakrepo \
   || { echo "note: could not fetch flathub.flatpakrepo on the host; the guest falls back to the URL"; rm -f "$WORK/in/flathub.flatpakrepo"; }
 chmod -R a+rX "$WORK/in"
@@ -591,7 +605,7 @@ ssh_flow() {
     scp "${scp_opts[@]}" "$WORK/in/flathub.flatpakrepo" "root@$SSH_HOST:/tmp/flathub.flatpakrepo" >/dev/null || true
   fi
   fh_rc=0
-  guest "sh /tmp/flathub.sh $SESSION_USER $uidn /tmp/flathub.flatpakrepo /tmp/compass-out" || fh_rc=$?
+  guest "sh /tmp/flathub.sh $SESSION_USER $uidn /tmp/flathub.flatpakrepo /tmp/compass-out $RTVER" || fh_rc=$?
   for f in network.txt flatpak-install.log flathub-remote FAILURE; do
     scp "${scp_opts[@]}" "root@$SSH_HOST:/tmp/compass-out/$f" "$OUT/$f" >/dev/null 2>&1 || true
   done
@@ -602,7 +616,8 @@ ssh_flow() {
   fi
   guest "chmod 644 /tmp/compass.flatpak"
   as_user flatpak install --user -y --noninteractive --bundle /tmp/compass.flatpak \
-    >>"$OUT/flatpak-install.log" 2>&1 || { cat "$OUT/flatpak-install.log"; die "Flatpak install failed"; }
+    >>"$OUT/flatpak-install.log" 2>&1 \
+    || { gh_error_tail "flatpak-install.log" "$OUT/flatpak-install.log" 40; die "Flatpak install failed"; }
   as_user flatpak list --columns=application,version,origin > "$OUT/flatpak-list.txt" 2>&1 || true
 
   # ---- (d) start Compass, type smile ----------------------------------------
