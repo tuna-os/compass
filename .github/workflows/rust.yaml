@@ -77,6 +77,7 @@ jobs:
           cargo clippy --version
 
       - name: Restore cargo cache
+        id: cargo-cache
         uses: actions/cache/restore@v5.1.0
         with:
           path: |
@@ -154,7 +155,7 @@ jobs:
         run: cargo test --workspace --doc
 
       - name: Save cargo cache
-        if: github.ref == 'refs/heads/main' && success()
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5.1.0
         with:
           path: |
@@ -194,6 +195,7 @@ jobs:
           tool: cargo-llvm-cov nextest
 
       - name: Restore cargo cache
+        id: cargo-cache
         uses: actions/cache/restore@v5.1.0
         with:
           path: |
@@ -221,7 +223,7 @@ jobs:
           if-no-files-found: error
 
       - name: Save cargo cache
-        if: github.ref == 'refs/heads/main' && success()
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5.1.0
         with:
           path: |
@@ -273,6 +275,7 @@ jobs:
           rustup run "$MSRV" rustc --version
 
       - name: Restore cargo cache
+        id: cargo-cache
         uses: actions/cache/restore@v5.1.0
         with:
           path: |
@@ -290,7 +293,7 @@ jobs:
             cargo build --release --locked -p compass
 
       - name: Save cargo cache
-        if: github.ref == 'refs/heads/main' && success()
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5.1.0
         with:
           path: |
@@ -334,6 +337,7 @@ jobs:
           persist-credentials: false
 
       - name: Restore cargo cache
+        id: cargo-cache
         uses: actions/cache/restore@v5.1.0
         with:
           path: |
@@ -384,7 +388,7 @@ jobs:
           echo "what the other wrote instead, which is what interchangeable means."
 
       - name: Save cargo cache
-        if: github.ref == 'refs/heads/main' && success()
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5.1.0
         with:
           path: |
@@ -402,6 +406,7 @@ jobs:
           persist-credentials: false
 
       - name: Restore cargo cache
+        id: cargo-cache
         uses: actions/cache/restore@v5.1.0
         with:
           path: |
@@ -442,7 +447,7 @@ jobs:
           echo 'a ranked-output path in the C++ engine (PLAN.md §8.1a rung 2).'
 
       - name: Save cargo cache
-        if: github.ref == 'refs/heads/main' && success()
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5.1.0
         with:
           path: |
@@ -478,6 +483,7 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev
 
       - name: Restore cargo cache
+        id: cargo-cache
         uses: actions/cache/restore@v5.1.0
         with:
           path: |
@@ -535,7 +541,7 @@ jobs:
           npm test
 
       - name: Save cargo cache
-        if: github.ref == 'refs/heads/main' && success()
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5.1.0
         with:
           path: |
@@ -566,6 +572,7 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev
 
       - name: Restore cargo cache
+        id: cargo-cache
         uses: actions/cache/restore@v5.1.0
         with:
           path: |
@@ -608,7 +615,7 @@ jobs:
         run: cargo test --locked -p compass-ui --test paint -- --nocapture
 
       - name: Save cargo cache
-        if: github.ref == 'refs/heads/main' && success()
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5.1.0
         with:
           path: |
@@ -638,6 +645,7 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev
 
       - name: Restore cargo cache
+        id: cargo-cache
         uses: actions/cache/restore@v5.1.0
         with:
           path: |
@@ -676,7 +684,7 @@ jobs:
             --rust target/release/compass | tee "$GITHUB_STEP_SUMMARY"
 
       - name: Save cargo cache
-        if: github.ref == 'refs/heads/main' && success()
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5.1.0
         with:
           path: |

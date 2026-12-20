@@ -49,6 +49,7 @@ every key listed above.
 
 ```yaml
       - name: Restore cargo
+        id: cargo-cache
         uses: actions/cache/restore@v5.1.0
         with:
           path: |
@@ -61,7 +62,7 @@ every key listed above.
       # ... build and test steps ...
 
       - name: Save cargo
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5.1.0
         with:
           path: |
@@ -70,6 +71,9 @@ every key listed above.
             target
           key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
 ```
+
+Guard the save with `cache-hit != 'true'`: cache keys are immutable, so a
+save on an exact hit would compress `target` only to be rejected with HTTP 409.
 
 Put the save step after the build and give it `if: always() && ...` only if a
 partial cache is worth keeping; the default is to save on success.

@@ -96,6 +96,7 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev
 
       - name: Restore cargo cache
+        id: cargo-cache
         uses: actions/cache/restore@v5.1.0
         with:
           path: |
@@ -164,7 +165,7 @@ jobs:
           retention-days: 90
 
       - name: Save cargo cache
-        if: github.ref == 'refs/heads/main' && success()
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5.1.0
         with:
           path: |
