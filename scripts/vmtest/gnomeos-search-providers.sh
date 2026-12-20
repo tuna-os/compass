@@ -54,11 +54,25 @@ trap cleanup EXIT
 log() { printf '[gnomeos] %s\n' "$*" | tee -a "$OUT/driver.log"; }
 die() {
   log "FAIL: $*"
+  # Best effort: a failed screenshot must not mask the original error.
+  if [ -S "$QMP" ] && type shot >/dev/null 2>&1; then
+    shot failure >/dev/null 2>&1 || true
+  fi
   if [ -s "$OUT/serial.log" ]; then
+    copy_probe
     log "serial.log tail:"
     tail -n 60 "$OUT/serial.log" | tee -a "$OUT/driver.log" || true
   fi
   exit 1
+}
+
+# The COMPASS-PROBE section of serial.log into driver.log and summary.md.
+copy_probe() {
+  local probe
+  probe="$(sed -n '/COMPASS-PROBE-BEGIN/,/COMPASS-PROBE-END/p' "$OUT/serial.log" 2>/dev/null | tr -d '\r' || true)"
+  [ -n "$probe" ] || { log "no COMPASS-PROBE output on the serial console"; return 0; }
+  printf '%s\n' "$probe" >> "$OUT/driver.log"
+  { printf '\n### Guest probe\n\n%s\n%s\n%s\n' '```' "$probe" '```'; } >> "$OUT/summary.md"
 }
 
 # Newest 51.x x86_64 ISO URL on stdout, empty if none. Stable directories
@@ -128,12 +142,35 @@ PUBKEY="$(cat "$WORK/key.pub")"
 cp "$OVMF_VARS_TEMPLATE" "$WORK/vars.fd"
 PUBKEY_B64="$(printf '%s\n' "$PUBKEY" | base64 -w0)"
 
+modprobe vhost_vsock 2>/dev/null || true
 VSOCK_ARGS=()
 VSOCK=0
 if [ -r /dev/vhost-vsock ] && [ -w /dev/vhost-vsock ]; then
   VSOCK_ARGS=(-device 'vhost-vsock-pci,guest-cid=42')
   VSOCK=1
 fi
+log "VSOCK=$VSOCK"
+
+# systemd 256+ extra-unit credential: starts sshd, installs the root key when
+# the image has not, and prints diagnostics on the serial console.
+cat > "$WORK/probe.service" <<'UNIT'
+[Unit]
+Description=Compass guest access probe
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'systemctl start sshd.socket sshd.service ssh.service sshd-vsock.socket 2>/dev/null; if [ ! -f /root/.ssh/authorized_keys ] && [ -r /run/credentials/@system/ssh.authorized_keys.root ]; then mkdir -p /root/.ssh; chmod 0700 /root/.ssh; cp /run/credentials/@system/ssh.authorized_keys.root /root/.ssh/authorized_keys; chmod 0600 /root/.ssh/authorized_keys; fi; { echo COMPASS-PROBE-BEGIN; cat /etc/os-release; echo "sshd: $(command -v sshd || echo none)"; systemctl status "sshd*" --no-pager; ss -ltnp; ls /run/credentials/@system; echo COMPASS-PROBE-END; } >/dev/ttyS0 2>&1'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+PROBE_B64="$(base64 -w0 < "$WORK/probe.service")"
+# The generator only installs the unit file and ignores [Install], so a dropin
+# on multi-user.target pulls it in.
+DROPIN_B64="$(printf '[Unit]\nWants=compass-probe.service\n' | base64 -w0)"
+
 cat > "$WORK/vsock-proxy.py" <<'PY'
 import socket, sys, threading
 s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
@@ -169,6 +206,8 @@ qemu-system-x86_64 \
   -device virtio-net-pci,netdev=n0 \
   -smbios "type=11,value=io.systemd.credential:ssh.authorized_keys.root=$PUBKEY" \
   -smbios "type=11,value=io.systemd.credential.binary:ssh.ephemeral-authorized_keys-all=$PUBKEY_B64" \
+  -smbios "type=11,value=io.systemd.credential.binary:systemd.extra-unit.compass-probe.service=$PROBE_B64" \
+  -smbios "type=11,value=io.systemd.credential.binary:systemd.unit-dropin.multi-user.target=$DROPIN_B64" \
   -qmp "unix:$QMP,server=on,wait=off" \
   -display none -serial "file:$OUT/serial.log" &
 QEMU_PID=$!
@@ -194,6 +233,7 @@ use_vsock() {
 guest() { ssh "${ssh_opts[@]}" "root@$SSH_HOST" "$@"; }
 
 deadline=$((SECONDS + BOOT_BUDGET_S))
+next_log=$SECONDS
 until guest true 2>/dev/null || {
   if [ "$VSOCK" = 1 ]; then
     use_vsock
@@ -203,6 +243,14 @@ until guest true 2>/dev/null || {
   fi
 }; do
   kill -0 "$QEMU_PID" 2>/dev/null || die "QEMU exited before the guest answered ssh"
+  if [ "$SECONDS" -ge "$next_log" ]; then
+    log "still no ssh after $((SECONDS - deadline + BOOT_BUDGET_S))s: tried TCP port $SSH_PORT$([ "$VSOCK" = 1 ] && echo ', then vsock cid 42 port 22')"
+    next_log=$((SECONDS + 60))
+  fi
+  if grep -q COMPASS-PROBE-END "$OUT/serial.log" 2>/dev/null \
+    && sed -n '/COMPASS-PROBE-BEGIN/,/COMPASS-PROBE-END/p' "$OUT/serial.log" | grep -q '^sshd: none'; then
+    die "GNOME OS image ships no sshd; guest access needs another channel"
+  fi
   [ "$SECONDS" -lt "$deadline" ] || die "guest did not answer ssh within ${BOOT_BUDGET_S}s"
   sleep 5
 done
