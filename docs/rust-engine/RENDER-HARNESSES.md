@@ -245,6 +245,16 @@ guest (`fakevm.py`) and proves each of those paths, hangs and a late shell
 included, without a VM; `scripts/tier2/spike-selftest.py` does the same for the
 headless spike's readiness probes.
 
+**GNOME OS search providers (#556).** `scripts/vmtest/gnomeos-search-providers.sh`
+is a dispatch-only, report-only job (`gnomeos-search-providers` in
+`vm-tier.yaml`; Actions → VM tier → Run workflow with `jobs: gnomeos`). It boots
+a GNOME OS 51 disk image in plain QEMU (corral boots bootc images only),
+installs the Flatpak, types `smile` through QMP and uploads screenshots and the
+engine log as the `gnomeos-search-providers` artifact. It fails only when the VM
+does not boot or the Flatpak does not install; whether Characters answered is
+read from the artifact. The script refuses an unpinned image: pin `GNOMEOS_URL`
+and `GNOMEOS_SHA256`, or tick `gnomeos_allow_unpinned` for the one discovery run that prints the digest.
+
 ## Playwright mechanics that will bite you
 
 Every one of these cost a run to discover.
