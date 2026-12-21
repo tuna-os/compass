@@ -222,9 +222,30 @@ REPOFILE=$3
 OUTD=$4
 RTVER=$5
 mkdir -p "$OUTD"
+if command -v runuser >/dev/null 2>&1; then
+  USER_EXEC_MODE=runuser
+elif command -v setpriv >/dev/null 2>&1; then
+  USER_EXEC_MODE=setpriv
+else
+  USER_EXEC_MODE=systemd-run
+fi
 as_user() {
-  runuser -u "$U" -- env HOME="/home/$U" XDG_RUNTIME_DIR="/run/user/$uidn" \
-    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uidn/bus" "$@"
+  case "$USER_EXEC_MODE" in
+    runuser)
+      runuser -u "$U" -- env HOME="/home/$U" XDG_RUNTIME_DIR="/run/user/$uidn" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uidn/bus" "$@"
+      ;;
+    setpriv)
+      setpriv --reuid="$U" --regid="$U" --init-groups -- env HOME="/home/$U" \
+        XDG_RUNTIME_DIR="/run/user/$uidn" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uidn/bus" "$@"
+      ;;
+    systemd-run)
+      systemd-run --uid="$U" --pipe --wait --quiet --collect --service-type=exec \
+        -p "WorkingDirectory=/home/$U" env HOME="/home/$U" XDG_RUNTIME_DIR="/run/user/$uidn" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uidn/bus" "$@"
+      ;;
+  esac
 }
 # The unit only orders itself after network-online, so wait here.
 if command -v nm-online >/dev/null 2>&1; then
@@ -245,6 +266,7 @@ fi
   echo "## flatpak remotes --system"; as_user flatpak remotes --system --show-details
   echo "## flatpak remotes --user"; as_user flatpak remotes --user --show-details
 } > "$OUTD/network.txt" 2>&1
+printf 'session-user-exec: %s\n' "$USER_EXEC_MODE" >> "$OUTD/network.txt"
 
 FPLOG="$OUTD/flatpak-install.log"
 : > "$FPLOG"
@@ -344,8 +366,18 @@ while [ "$i" -lt 300 ] && [ ! -S "/run/user/$uidn/bus" ]; do i=$((i + 1)); sleep
 [ -S "/run/user/$uidn/bus" ] || { fail "the session bus never appeared"; exit 1; }
 
 as_user() {
-  runuser -u "$U" -- env HOME="/home/$U" XDG_RUNTIME_DIR="/run/user/$uidn" \
-    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uidn/bus" "$@"
+  if command -v runuser >/dev/null 2>&1; then
+    runuser -u "$U" -- env HOME="/home/$U" XDG_RUNTIME_DIR="/run/user/$uidn" \
+      DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uidn/bus" "$@"
+  elif command -v setpriv >/dev/null 2>&1; then
+    setpriv --reuid="$U" --regid="$U" --init-groups -- env HOME="/home/$U" \
+      XDG_RUNTIME_DIR="/run/user/$uidn" \
+      DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uidn/bus" "$@"
+  else
+    systemd-run --uid="$U" --pipe --wait --quiet --collect --service-type=exec \
+      -p "WorkingDirectory=/home/$U" env HOME="/home/$U" XDG_RUNTIME_DIR="/run/user/$uidn" \
+      DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uidn/bus" "$@"
+  fi
 }
 cp /run/cin/compass.flatpak /tmp/compass.flatpak && chmod 644 /tmp/compass.flatpak
 FPLOG="$OUTD/flatpak-install.log"
@@ -618,9 +650,33 @@ ssh_flow() {
   scp "${scp_opts[@]}" "$BUNDLE" "root@$SSH_HOST:/tmp/compass.flatpak" >/dev/null \
     || die "could not copy the Flatpak bundle"
   uidn="$(guest id -u "$SESSION_USER")"
+  USER_EXEC_LOGGED=no
   as_user() {
-    guest "runuser -u $SESSION_USER -- env HOME=/home/$SESSION_USER XDG_RUNTIME_DIR=/run/user/$uidn \
-  DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uidn/bus $*"
+    local rc
+    if guest "if command -v runuser >/dev/null 2>&1; then
+  [ -e /run/compass-user-exec-mechanism ] || printf runuser > /run/compass-user-exec-mechanism
+  exec runuser -u $SESSION_USER -- env HOME=/home/$SESSION_USER XDG_RUNTIME_DIR=/run/user/$uidn \
+    DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uidn/bus $*
+elif command -v setpriv >/dev/null 2>&1; then
+  [ -e /run/compass-user-exec-mechanism ] || printf setpriv > /run/compass-user-exec-mechanism
+  exec setpriv --reuid=$SESSION_USER --regid=$SESSION_USER --init-groups -- env \
+    HOME=/home/$SESSION_USER XDG_RUNTIME_DIR=/run/user/$uidn \
+    DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uidn/bus $*
+else
+  [ -e /run/compass-user-exec-mechanism ] || printf systemd-run > /run/compass-user-exec-mechanism
+  exec systemd-run --uid=$SESSION_USER --pipe --wait --quiet --collect --service-type=exec \
+    -p WorkingDirectory=/home/$SESSION_USER env HOME=/home/$SESSION_USER \
+    XDG_RUNTIME_DIR=/run/user/$uidn DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uidn/bus $*
+fi"; then
+      rc=0
+    else
+      rc=$?
+    fi
+    if [ "$USER_EXEC_LOGGED" != yes ]; then
+      log "session-user-exec: $(guest 'cat /run/compass-user-exec-mechanism' 2>/dev/null || echo unknown)"
+      USER_EXEC_LOGGED=yes
+    fi
+    return "$rc"
   }
   for _ in $(seq 1 60); do
     guest "test -S /run/user/$uidn/bus" 2>/dev/null && break
