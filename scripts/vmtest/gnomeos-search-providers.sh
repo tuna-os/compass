@@ -45,6 +45,7 @@ fi
 WORK="$(mktemp -d)"
 QMP="$WORK/qmp.sock"
 QEMU_PID=""
+GUEST_OUT_COLLECTED=no
 cleanup() {
   if [ -n "$QEMU_PID" ]; then kill "$QEMU_PID" 2>/dev/null || true; fi
   rm -rf "$WORK"
@@ -715,6 +716,7 @@ ssh_flow() {
 # and copy what run.sh collected into $OUT.
 collect_guest_out() {
   local mnt="$WORK/outmnt"
+  [ "$GUEST_OUT_COLLECTED" != yes ] || return 0
   [ -s "$WORK/out.img" ] || return 1
   if [ -n "$QEMU_PID" ] && kill -0 "$QEMU_PID" 2>/dev/null; then
     kill "$QEMU_PID" 2>/dev/null || true
@@ -725,13 +727,30 @@ collect_guest_out() {
   cp -a "$mnt"/. "$OUT"/ 2>/dev/null || true
   umount "$mnt" || true
   rm -rf "$OUT/lost+found"
+  GUEST_OUT_COLLECTED=yes
+}
+
+report_guest_install_failure() {
+  if grep -q -e 'runtime install failed' -e 'Flatpak install failed' "$OUT/FAILURE" 2>/dev/null; then
+    gh_error_tail "guest-run.log" "$OUT/guest-run.log" 40
+    gh_error_tail "flatpak-install.log" "$OUT/flatpak-install.log" 40
+    if [ -s "$OUT/bundle-diagnostics.txt" ]; then
+      tee -a "$OUT/driver.log" "$OUT/summary.md" >>"${GITHUB_STEP_SUMMARY:-/dev/null}" <"$OUT/bundle-diagnostics.txt" || true
+    fi
+    die "in-guest failure: $(tr '\n' ';' < "$OUT/FAILURE")"
+  fi
 }
 
 in_guest_flow() {
   local i
   for ((i = 0; i * 5 < BOOT_BUDGET_S; i++)); do
     if serial_has READY; then READY_SEEN=yes; break; fi
-    if serial_has DONE; then die "the in-guest driver finished without READY (see guest-run.log)"; fi
+    if serial_has DONE; then
+      DONE_SEEN=yes
+      collect_guest_out || die "could not collect anything from the guest"
+      report_guest_install_failure
+      die "the in-guest driver finished without READY (see guest-run.log)"
+    fi
     kill -0 "$QEMU_PID" 2>/dev/null || die "QEMU exited before READY"
     sleep 5
   done
@@ -754,12 +773,7 @@ in_guest_flow() {
   fi
   # Install failures fail the job with the guest's reason; UNCOVERED (Characters
   # missing) and search content never do, because the check is report-only.
-  if grep -q -e 'runtime install failed' -e 'Flatpak install failed' "$OUT/FAILURE" 2>/dev/null; then
-    if [ -s "$OUT/bundle-diagnostics.txt" ]; then
-      tee -a "$OUT/driver.log" "$OUT/summary.md" >>"${GITHUB_STEP_SUMMARY:-/dev/null}" <"$OUT/bundle-diagnostics.txt" || true
-    fi
-    die "in-guest failure: $(tr '\n' ';' < "$OUT/FAILURE")"
-  fi
+  report_guest_install_failure
   [ -e "$OUT/os-release.txt" ] || [ -e "$OUT/engine.log" ] || die "nothing could be collected from the guest"
 }
 
