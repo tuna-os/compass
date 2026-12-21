@@ -359,8 +359,8 @@ as_user flatpak install --user -y --noninteractive --bundle /tmp/compass.flatpak
       echo '```'
       echo "## flatpak remotes --user --show-details"
       as_user flatpak remotes --user --show-details 2>&1 || true
-      echo "## flatpak info org.freedesktop.Platform/@RTVER@"
-      as_user flatpak info "org.freedesktop.Platform/@RTVER@" 2>&1 || true
+      echo "## flatpak info org.freedesktop.Platform//@RTVER@"
+      as_user flatpak info "org.freedesktop.Platform//@RTVER@" 2>&1 || true
       echo "## df -h"
       df -h 2>&1 || true
       echo "## ls -lh /tmp/compass.flatpak"
