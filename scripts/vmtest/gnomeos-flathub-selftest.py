@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Selftest for the guest-side flathub.sh heredoc in gnomeos-search-providers.sh.
 
-Property: the runtime install is retried 3 times and recorded in FAILURE when
-it keeps failing, a transient failure leaves no FAILURE entry, a failed
-Characters install writes an UNCOVERED line, and the runtime goes in before
-Characters. The script is run under sh with stub flatpak/runuser/sleep.
+Property: the runtime install is retried 3 times and, when it keeps failing,
+recorded in FAILURE with a non-zero exit; a transient failure leaves no
+FAILURE entry and exits 0; a failed Characters install writes an UNCOVERED
+line and still exits 0; and the runtime goes in before Characters. The script
+is run under sh with stub flatpak/runuser/sleep.
 """
 import os, re, subprocess, sys, tempfile
 from pathlib import Path
@@ -63,15 +64,18 @@ def installs(log):
 def main():
     rc, log, fail = run(99, 0)
     ins = installs(log)
-    assert rc == 0, rc
+    assert rc == 1, rc
     assert sum("Platform//26.08" in l for l in ins) == 3, ins
     assert "the 26.08 runtime install failed" in fail, fail
+    assert not any("Characters" in l for l in ins), ins
 
     rc, log, fail = run(1, 0)
+    assert rc == 0, rc
     assert sum("Platform//26.08" in l for l in installs(log)) == 2
     assert fail == "", fail
 
     rc, log, fail = run(0, 99)
+    assert rc == 0, rc
     assert "UNCOVERED: Characters could not be installed" in fail, fail
 
     ins = installs(run(0, 0)[1])

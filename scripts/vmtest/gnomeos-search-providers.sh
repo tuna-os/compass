@@ -45,6 +45,7 @@ fi
 WORK="$(mktemp -d)"
 QMP="$WORK/qmp.sock"
 QEMU_PID=""
+GUEST_OUT_COLLECTED=no
 cleanup() {
   if [ -n "$QEMU_PID" ]; then kill "$QEMU_PID" 2>/dev/null || true; fi
   rm -rf "$WORK"
@@ -213,7 +214,8 @@ cat > "$WORK/in/flathub.sh" <<'FH'
 # Guest-side Flathub setup, shared by the in-guest and ssh flows. Runs as root.
 # Usage: flathub.sh USER UID REPOFILE OUTDIR RUNTIME_VERSION
 # Writes network.txt, flatpak-install.log and flathub-remote into OUTDIR. Exits
-# non-zero only when no usable Flathub remote exists.
+# non-zero when no usable Flathub remote exists or the Platform runtime install
+# fails; a missing Characters stays UNCOVERED with exit 0.
 U=$1
 uidn=$2
 REPOFILE=$3
@@ -294,8 +296,10 @@ retry() {
   done
   return 1
 }
+# A missing runtime would fail the bundle install later without naming why, so
+# it is fatal here; a missing Characters only narrows the evidence (UNCOVERED).
 retry fp "$REMOTE" "org.freedesktop.Platform//$RTVER" \
-  || { echo "the $RTVER runtime install failed" >> "$OUTD/FAILURE"; echo "the $RTVER runtime install failed"; }
+  || { echo "the $RTVER runtime install failed" >> "$OUTD/FAILURE"; echo "the $RTVER runtime install failed"; exit 1; }
 if ! have org.gnome.Characters; then
   retry fp "$REMOTE" org.gnome.Characters \
     || { echo "UNCOVERED: Characters could not be installed"; echo "UNCOVERED: Characters could not be installed" >> "$OUTD/FAILURE"; }
@@ -345,9 +349,31 @@ as_user() {
 }
 cp /run/cin/compass.flatpak /tmp/compass.flatpak && chmod 644 /tmp/compass.flatpak
 FPLOG="$OUTD/flatpak-install.log"
-sh /run/cin/flathub.sh "$U" "$uidn" /run/cin/flathub.flatpakrepo "$OUTD" @RTVER@ || { fail "could not add Flathub"; exit 1; }
+sh /run/cin/flathub.sh "$U" "$uidn" /run/cin/flathub.flatpakrepo "$OUTD" @RTVER@ \
+  || { grep -q 'runtime install failed' "$OUTD/FAILURE" 2>/dev/null || fail "could not add Flathub"; exit 1; }
 as_user flatpak install --user -y --noninteractive --bundle /tmp/compass.flatpak >>"$FPLOG" 2>&1 \
-  || { echo "::error::flatpak-install.log (last 40 lines):"; tail -n 40 "$FPLOG"; fail "Flatpak install failed"; exit 1; }
+  || {
+    {
+      echo "### Flatpak bundle-install diagnostics (in-guest)"
+      echo
+      echo '```'
+      echo "## flatpak remotes --user --show-details"
+      as_user flatpak remotes --user --show-details 2>&1 || true
+      echo "## flatpak info org.freedesktop.Platform//@RTVER@"
+      as_user flatpak info "org.freedesktop.Platform//@RTVER@" 2>&1 || true
+      echo "## df -h"
+      df -h 2>&1 || true
+      echo "## ls -lh /tmp/compass.flatpak"
+      ls -lh /tmp/compass.flatpak 2>&1 || true
+      echo "## flatpak-install.log (last 100 lines)"
+      tail -n 100 "$FPLOG" 2>&1 || true
+      echo '```'
+    } | tee "$OUTD/bundle-diagnostics.txt" 2>&1 || true
+    echo "::error::flatpak-install.log (last 40 lines):"
+    tail -n 40 "$FPLOG"
+    fail "Flatpak install failed"
+    exit 1
+  }
 
 i=0
 while [ "$i" -lt 60 ] && ! as_user busctl --user status org.gnome.Shell >/dev/null 2>&1; do i=$((i + 1)); sleep 5; done
@@ -615,12 +641,36 @@ ssh_flow() {
   if [ "$fh_rc" -ne 0 ]; then
     gh_error_tail "network.txt" "$OUT/network.txt" 40
     gh_error_tail "flatpak-install.log" "$OUT/flatpak-install.log" 40
-    die "could not add Flathub"
+    if [ -s "$OUT/FAILURE" ]; then
+      die "Flathub or runtime setup failed: $(tr '\n' ';' < "$OUT/FAILURE")"
+    fi
+    die "Flathub or runtime setup failed"
   fi
+  # The bundle install used to fail without naming why; gather why first so
+  # driver.log and the summary name the cause.
+  bundle_diag() {
+    {
+      echo "### Flatpak bundle-install diagnostics (ssh)"
+      echo
+      echo '```'
+      echo "## flatpak remotes --user --show-details"
+      as_user flatpak remotes --user --show-details 2>&1 || true
+      echo "## flatpak info org.freedesktop.Platform//$RTVER"
+      as_user flatpak info "org.freedesktop.Platform//$RTVER" 2>&1 || true
+      echo "## df -h"
+      guest "df -h" 2>&1 || true
+      echo "## ls -lh /tmp/compass.flatpak"
+      guest "ls -lh /tmp/compass.flatpak" 2>&1 || true
+      echo "## flatpak-install.log (last 100 lines)"
+      tail -n 100 "$OUT/flatpak-install.log" 2>&1 || true
+      echo '```'
+    } >"$WORK/bundle-diag.txt" 2>&1 || true
+    tee -a "$OUT/driver.log" "$OUT/summary.md" >>"${GITHUB_STEP_SUMMARY:-/dev/null}" <"$WORK/bundle-diag.txt" || true
+  }
   guest "chmod 644 /tmp/compass.flatpak"
   as_user flatpak install --user -y --noninteractive --bundle /tmp/compass.flatpak \
     >>"$OUT/flatpak-install.log" 2>&1 \
-    || { gh_error_tail "flatpak-install.log" "$OUT/flatpak-install.log" 40; die "Flatpak install failed"; }
+    || { bundle_diag; gh_error_tail "flatpak-install.log" "$OUT/flatpak-install.log" 40; die "Flatpak install failed"; }
   as_user flatpak list --columns=application,version,origin > "$OUT/flatpak-list.txt" 2>&1 || true
 
   # ---- (d) start Compass, type smile ----------------------------------------
@@ -666,6 +716,7 @@ ssh_flow() {
 # and copy what run.sh collected into $OUT.
 collect_guest_out() {
   local mnt="$WORK/outmnt"
+  [ "$GUEST_OUT_COLLECTED" != yes ] || return 0
   [ -s "$WORK/out.img" ] || return 1
   if [ -n "$QEMU_PID" ] && kill -0 "$QEMU_PID" 2>/dev/null; then
     kill "$QEMU_PID" 2>/dev/null || true
@@ -676,13 +727,30 @@ collect_guest_out() {
   cp -a "$mnt"/. "$OUT"/ 2>/dev/null || true
   umount "$mnt" || true
   rm -rf "$OUT/lost+found"
+  GUEST_OUT_COLLECTED=yes
+}
+
+report_guest_install_failure() {
+  if grep -q -e 'runtime install failed' -e 'Flatpak install failed' "$OUT/FAILURE" 2>/dev/null; then
+    gh_error_tail "guest-run.log" "$OUT/guest-run.log" 40
+    gh_error_tail "flatpak-install.log" "$OUT/flatpak-install.log" 40
+    if [ -s "$OUT/bundle-diagnostics.txt" ]; then
+      tee -a "$OUT/driver.log" "$OUT/summary.md" >>"${GITHUB_STEP_SUMMARY:-/dev/null}" <"$OUT/bundle-diagnostics.txt" || true
+    fi
+    die "in-guest failure: $(tr '\n' ';' < "$OUT/FAILURE")"
+  fi
 }
 
 in_guest_flow() {
   local i
   for ((i = 0; i * 5 < BOOT_BUDGET_S; i++)); do
     if serial_has READY; then READY_SEEN=yes; break; fi
-    if serial_has DONE; then die "the in-guest driver finished without READY (see guest-run.log)"; fi
+    if serial_has DONE; then
+      DONE_SEEN=yes
+      collect_guest_out || die "could not collect anything from the guest"
+      report_guest_install_failure
+      die "the in-guest driver finished without READY (see guest-run.log)"
+    fi
     kill -0 "$QEMU_PID" 2>/dev/null || die "QEMU exited before READY"
     sleep 5
   done
@@ -703,6 +771,9 @@ in_guest_flow() {
     gh_error_tail "guest-run.log" "$OUT/guest-run.log" 40
     gh_error_tail "flatpak-install.log" "$OUT/flatpak-install.log" 40
   fi
+  # Install failures fail the job with the guest's reason; UNCOVERED (Characters
+  # missing) and search content never do, because the check is report-only.
+  report_guest_install_failure
   [ -e "$OUT/os-release.txt" ] || [ -e "$OUT/engine.log" ] || die "nothing could be collected from the guest"
 }
 
