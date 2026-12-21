@@ -202,3 +202,7 @@ jobs:
       # checked on every PR rather than first at 04:00 on main.
       - name: The release decision still counts what ships
         run: python3 scripts/ci/release-due.py --selftest
+
+      # The weekly unreleased-fix check must include the private advisory route.
+      - name: Harden-titled security fixes are counted
+        run: python3 scripts/ci/unreleased-security-fixes-selftest.py
