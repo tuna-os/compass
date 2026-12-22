@@ -11,7 +11,7 @@
 # Usage: gnomeos-search-providers.sh <flatpak-bundle> <out-dir>
 set -euo pipefail
 
-# GNOME OS publishes .iso images. With GNOMEOS_URL unset the newest 51.x x86_64
+# GNOME OS publishes .iso images. With GNOMEOS_URL unset the stable 51 x86_64
 # ISO is resolved below. Pin the URL and the digest from `sha256sum` once known.
 # With the digest empty the script refuses to boot, after printing the digest.
 GNOMEOS_URL="${GNOMEOS_URL:-}"
@@ -30,7 +30,7 @@ SESSION_USER=compass
 SSH_PORT="${SSH_PORT:-2222}"
 OVMF_CODE="${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}"
 OVMF_VARS_TEMPLATE="${OVMF_VARS_TEMPLATE:-/usr/share/OVMF/OVMF_VARS_4M.fd}"
-BOOT_BUDGET_S="${BOOT_BUDGET_S:-900}"
+BOOT_BUDGET_S="${BOOT_BUDGET_S:-1200}"
 
 # QEMU needs /dev/kvm; the runner user cannot open it, so rerun privileged as corral does.
 if [ "$(id -u)" -ne 0 ] && [ -e /dev/kvm ] && { [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; }; then
@@ -112,9 +112,12 @@ copy_probe() {
     | tee -a "$OUT/summary.md" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 }
 
-# Newest 51.x x86_64 ISO URL on stdout, empty if none. Stable directories
-# (51, 51.0, 51.2) win over 51.alpha/beta/rc.
+# A 51.x x86_64 ISO URL on stdout, empty if none. The stable link redirects to
+# the current point release; the directory listing can stop at 51.rc, so it is
+# the fallback. There, 51, 51.0 and 51.2 win over 51.alpha/beta/rc.
 resolve_gnomeos_url() {
+  local stable=https://os.gnome.org/download/stable/51/gnome_os_x86_64.iso
+  if curl -fsIL --retry 2 "$stable" >/dev/null 2>&1; then printf '%s\n' "$stable"; return 0; fi
   local base=https://download.gnome.org/gnomeos/ listing dirs dir isos iso cand
   listing="$(curl -fsL --retry 2 "$base" 2>/dev/null || true)"
   dirs="$(printf '%s\n' "$listing" | grep -o 'href="51[^"/]*/"' | sed 's/^href="//; s/\/"$//' | sort -V -u || true)"
@@ -136,10 +139,8 @@ resolve_gnomeos_url() {
     *) cand="https://os.gnome.org/$link" ;;
   esac
   if [ -n "$link" ] && curl -fsIL "$cand" >/dev/null 2>&1; then printf '%s\n' "$cand"; return 0; fi
-  for cand in https://os.gnome.org/download/stable/51/gnome_os_x86_64.iso \
-    https://os.gnome.org/download/latest/gnome_os_x86_64.iso; do
-    if curl -fsIL "$cand" >/dev/null 2>&1; then printf '%s\n' "$cand"; return 0; fi
-  done
+  cand=https://os.gnome.org/download/latest/gnome_os_x86_64.iso
+  if curl -fsIL "$cand" >/dev/null 2>&1; then printf '%s\n' "$cand"; fi
 }
 
 # ---- (a) the image -------------------------------------------------------
@@ -153,7 +154,9 @@ case "$GNOMEOS_URL" in
 esac
 log "GNOMEOS_URL=$GNOMEOS_URL"
 log "downloading $GNOMEOS_URL"
-curl -fL --retry 3 -o "$IMG_XZ" "$GNOMEOS_URL" || die "image download failed"
+GNOMEOS_FINAL_URL="$(curl -fL --retry 3 -o "$IMG_XZ" -w '%{url_effective}' "$GNOMEOS_URL")" \
+  || die "image download failed"
+log "redirected to $GNOMEOS_FINAL_URL"
 actual="$(sha256sum "$IMG_XZ" | cut -d' ' -f1)"
 if [ -z "$GNOMEOS_SHA256" ]; then
   log "downloaded file has sha256 $actual"
@@ -405,6 +408,211 @@ timeout 60 flatpak run --command=gdbus "$APP" call --session --timeout 20 \
   --method org.gnome.Shell.SearchProvider2.GetInitialResultSet "['smile']" 2>&1 || rc=$?
 echo "exit code: $rc"
 CP
+cat > "$WORK/in/prepare-session.sh" <<'PS'
+#!/bin/sh
+# Clears what covers the launcher in a first GNOME OS session: the welcome and
+# installer windows, and the overview. Shared by both flows; runs as root.
+# Usage: prepare-session.sh autostart USER OUTDIR   before gdm restarts
+#        prepare-session.sh settle USER OUTDIR      before the launcher starts
+# Best effort: a step that cannot run prints a `note:` line, and the exit code
+# is always 0. What it saw goes in OUTDIR/session.txt, because the owner of the
+# welcome window was not known when this was written (#556).
+STAGE=$1
+U=$2
+OUTD=$3
+# The paths are overridable for the selftest only.
+AUTOSTART_DIRS="${COMPASS_AUTOSTART_DIRS:-/etc/xdg/autostart /usr/share/gnome/autostart}"
+USER_HOME="${COMPASS_USER_HOME:-/home/$U}"
+PROC="${COMPASS_PROC_DIR:-/proc}"
+[ -d "$OUTD" ] || mkdir -p "$OUTD" 2>/dev/null
+REPORT="$OUTD/session.txt"
+( : >> "$REPORT" ) 2>/dev/null || REPORT=/dev/null
+say() { echo "$*"; echo "$*" >> "$REPORT"; }
+note() { say "note: $*"; }
+has() { command -v "$1" >/dev/null 2>&1; }
+uidn="$(id -u "$U" 2>/dev/null)"
+[ -n "$uidn" ] || note "no uid for $U"
+
+as_user() {
+  if has runuser; then
+    runuser -u "$U" -- env HOME="/home/$U" XDG_RUNTIME_DIR="/run/user/$uidn" \
+      DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uidn/bus" "$@"
+  elif has setpriv; then
+    setpriv --reuid="$U" --regid="$U" --init-groups -- env HOME="/home/$U" \
+      XDG_RUNTIME_DIR="/run/user/$uidn" \
+      DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uidn/bus" "$@"
+  else
+    systemd-run --uid="$U" --pipe --wait --quiet --collect --service-type=exec \
+      -p "WorkingDirectory=/home/$U" env HOME="/home/$U" XDG_RUNTIME_DIR="/run/user/$uidn" \
+      DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uidn/bus" "$@"
+  fi
+}
+
+# A tour, initial-setup, installer or welcome program, by file or process name.
+# The short forms are what the kernel's 15-character process name leaves.
+is_welcome() {
+  case "$1" in
+    *gnome-tour* | *gnome.Tour* | *initial-s* | *[Ii]nstaller* | gnomeos-install | *gnome.Insta* | *[Ww]elcome*) return 0 ;;
+  esac
+  return 1
+}
+
+mask_autostart() {
+  conf="$USER_HOME/.config/autostart"
+  for dir in $AUTOSTART_DIRS; do
+    for f in "$dir"/*.desktop; do
+      [ -r "$f" ] || continue
+      name=${f##*/}
+      command_line=
+      while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in Exec=*) command_line=${line#Exec=}; break ;; esac
+      done < "$f"
+      say "autostart: $f: $command_line"
+      is_welcome "$name" || is_welcome "$command_line" || continue
+      [ -d "$conf" ] || mkdir -p "$conf" 2>/dev/null
+      if (printf '[Desktop Entry]\nType=Application\nName=%s\nHidden=true\n' "$name" > "$conf/$name") 2>/dev/null; then
+        say "masked: $name"
+        chown "$U:$U" "$conf" "$conf/$name" 2>/dev/null || note "could not give $conf/$name to $U"
+      else
+        note "could not mask $name"
+      fi
+    done
+  done
+}
+
+# Two things need the user's bus, which lingering starts. The welcome dialog
+# can be GNOME Shell's own, which no autostart entry or process name reveals.
+# And systemd turned the autostart entries into units when the user manager
+# started, so it has to read the overrides.
+tell_session() {
+  i=0
+  while [ "$i" -lt 10 ] && [ ! -S "/run/user/$uidn/bus" ]; do i=$((i + 1)); sleep 1 2>/dev/null; done
+  as_user gsettings set org.gnome.shell welcome-dialog-last-shown-version 999.0 2>/dev/null \
+    || note "could not turn off GNOME Shell's welcome dialog"
+  as_user systemctl --user daemon-reload 2>/dev/null \
+    || note "the user manager did not reload the autostart entries"
+}
+
+shell_started() {
+  has journalctl || { note "no journalctl; not waiting for GNOME Shell"; return 0; }
+  i=0
+  while [ "$i" -lt 60 ]; do
+    case "$(journalctl -b --no-pager "_UID=$uidn" 2>/dev/null)" in
+      *"GNOME Shell started at"*) say "GNOME Shell has started"; return 0 ;;
+    esac
+    i=$((i + 1)); sleep 2 2>/dev/null
+  done
+  note "GNOME Shell never logged that it started"
+}
+
+# Sets active, active_user and active_uid for seat0.
+read_seat() {
+  active="$(loginctl show-seat seat0 -p ActiveSession --value 2>/dev/null)"
+  active_user=
+  active_uid=
+  if [ -n "$active" ]; then
+    active_user="$(loginctl show-session "$active" -p Name --value 2>/dev/null)"
+    active_uid="$(loginctl show-session "$active" -p User --value 2>/dev/null)"
+  fi
+  say "seat0: active session ${active:-unknown}, user ${active_user:-unknown}"
+}
+
+check_seat() {
+  has loginctl || { note "no loginctl; the active session is unknown"; return 0; }
+  sessions="$(loginctl list-sessions --no-legend 2>/dev/null)"
+  { echo "## loginctl list-sessions"; echo "$sessions"; } >> "$REPORT"
+  read_seat
+  [ "$active_user" != "$U" ] || return 0
+  note "seat0's active session belongs to ${active_user:-nobody}, not $U"
+  own="$(echo "$sessions" | while read -r id _ user seat _; do
+    if [ "$user" = "$U" ] && [ "$seat" = seat0 ]; then echo "$id"; break; fi
+  done)"
+  [ -n "$own" ] || { note "$U has no session on seat0"; return 0; }
+  other_uid=$active_uid
+  loginctl activate "$own" 2>/dev/null || note "could not activate session $own"
+  sleep 3 2>/dev/null
+  read_seat
+}
+
+# PID|name|exe of the processes of the graphical user and the session user.
+session_procs() {
+  for d in "$PROC"/[0-9]*; do
+    [ -r "$d/status" ] || continue
+    owner=
+    comm=
+    {
+      while read -r field value _; do
+        case "$field" in Uid:) owner=$value; break ;; esac
+      done < "$d/status"
+      [ -n "$owner" ] || continue
+      case " $uidn $active_uid $other_uid " in *" $owner "*) ;; *) continue ;; esac
+      read -r comm < "$d/comm"
+      exe="$(readlink "$d/exe")"
+    } 2>/dev/null
+    echo "${d##*/}|$comm|$exe"
+  done
+}
+
+# By process name or executable, never by command line: `pkill -f` can match
+# the shell that runs it.
+end_welcome() {
+  for signal in TERM KILL; do
+    session_procs | while IFS='|' read -r pid name exe; do
+      is_welcome "$name" || is_welcome "${exe##*/}" || continue
+      kill -s "$signal" "$pid" 2>/dev/null && say "terminated: $pid $name $exe ($signal)"
+    done
+    sleep 2 2>/dev/null
+  done
+}
+
+overview() {
+  if has gdbus; then
+    if [ "$1" = Set ]; then set -- Set org.gnome.Shell OverviewActive "<false>"; else set -- Get org.gnome.Shell OverviewActive; fi
+    method=$1
+    shift
+    as_user gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
+      --method "org.freedesktop.DBus.Properties.$method" "$@" 2>/dev/null
+  elif [ "$1" = Set ]; then
+    as_user busctl --user set-property org.gnome.Shell /org/gnome/Shell org.gnome.Shell OverviewActive b false 2>/dev/null
+  else
+    as_user busctl --user get-property org.gnome.Shell /org/gnome/Shell org.gnome.Shell OverviewActive 2>/dev/null
+  fi
+}
+
+close_overview() {
+  has gdbus || has busctl || { note "no gdbus or busctl; leaving the overview alone"; return 0; }
+  value="$(overview Get)"
+  say "OverviewActive before: ${value:-unreadable}"
+  overview Set >/dev/null || note "could not set OverviewActive"
+  i=0
+  while [ "$i" -lt 15 ]; do
+    value="$(overview Get)"
+    case "$value" in *false*) break ;; esac
+    i=$((i + 1)); sleep 2 2>/dev/null
+  done
+  say "OverviewActive after: ${value:-unreadable}"
+  case "$value" in *false*) ;; *) note "the overview did not report itself closed" ;; esac
+}
+
+active_uid=
+other_uid=
+say "## $STAGE"
+case "$STAGE" in
+  autostart)
+    mask_autostart
+    tell_session
+    ;;
+  settle)
+    shell_started
+    check_seat
+    { echo "## processes (pid|name|exe)"; session_procs; } >> "$REPORT"
+    end_welcome
+    close_overview
+    ;;
+  *) note "unknown stage $STAGE" ;;
+esac
+exit 0
+PS
 cat > "$WORK/in/run.sh" <<'RUN'
 #!/bin/sh
 # Runs inside the GNOME OS guest as root. stdout and stderr go to the serial
@@ -436,6 +644,7 @@ install -d -o "$U" -g "$U" -m 0755 "/home/$U/.config"
 printf 'yes\n' > "/home/$U/.config/gnome-initial-setup-done"
 chown "$U:$U" "/home/$U/.config/gnome-initial-setup-done"
 loginctl enable-linger "$U" || true
+sh /run/cin/prepare-session.sh autostart "$U" "$OUTD"
 systemctl restart gdm || true
 uidn="$(id -u "$U")"
 i=0
@@ -509,9 +718,17 @@ as_user env WAYLAND_DISPLAY="${wl:-wayland-0}" XDG_SESSION_TYPE=wayland \
 i=0
 while [ "$i" -lt 60 ] && ! as_user flatpak run "$APP" ping >/dev/null 2>&1; do i=$((i + 1)); sleep 5; done
 as_user flatpak run "$APP" ping >/dev/null 2>&1 || echo "note: the engine never answered a ping"
+sh /run/cin/prepare-session.sh settle "$U" "$OUTD"
+ui_log() { sed 's/\x1b\[[0-9;]*m//g' /tmp/compass-ui.err 2>/dev/null; }
+# On GNOME OS VMs with llvmpipe the launcher can panic on Vulkan and never open
+# (#542). Drop WGPU_BACKEND here and in the ssh flow once that is fixed.
 as_user env WAYLAND_DISPLAY="${wl:-wayland-0}" XDG_SESSION_TYPE=wayland \
-  setsid flatpak run --env=COMPASS_NO_ONBOARDING=1 "$APP" ui >/tmp/compass-ui.err 2>&1 </dev/null &
-sleep 20
+  RUST_LOG=info,compass_ui::state=debug \
+  setsid flatpak run --env=COMPASS_NO_ONBOARDING=1 --env=WGPU_BACKEND=gl "$APP" ui >/tmp/compass-ui.err 2>&1 </dev/null &
+i=0
+while [ "$i" -lt 60 ] && ! ui_log | grep -q 'compass_ui::state: .*window=open'; do i=$((i + 1)); sleep 2; done
+[ "$i" -lt 60 ] || echo "note: the launcher never logged an open window"
+sleep 5
 echo READY
 # The host types `smile` and takes its screenshots in this window.
 sleep 40
@@ -519,7 +736,7 @@ sleep 40
 as_user sh /run/cin/characters-probe.sh "$APP" > "$OUTD/characters-probe.txt" 2>&1
 as_user sh /run/cin/characters-probe.sh "$APP" ini > "$OUTD/characters-provider.ini"
 sed 's/\x1b\[[0-9;]*m//g' /tmp/compass-engine.err > "$OUTD/engine.log" 2>&1
-cp /tmp/compass-ui.err "$OUTD/ui.log" 2>&1
+ui_log > "$OUTD/ui.log"
 as_user flatpak run "$APP" query --json smile > "$OUTD/query-smile.json" 2>&1
 as_user flatpak list --columns=application,version,origin > "$OUTD/flatpak-list.txt" 2>&1
 as_user flatpak info org.gnome.Characters > "$OUTD/characters-info.txt" 2>&1
@@ -658,7 +875,7 @@ guest() { ssh "${ssh_opts[@]}" "root@$SSH_HOST" "$@"; }
 # Python is the QMP client: no socat on the runner, and QMP wants a handshake.
 qmp() {
   python3 -I - "$QMP" "$@" <<'PY'
-import json, socket, sys
+import json, socket, sys, time
 sock = socket.socket(socket.AF_UNIX)
 sock.connect(sys.argv[1])
 f = sock.makefile("rw")
@@ -676,6 +893,7 @@ if verb == "screendump":
 elif verb == "keys":
     for k in sys.argv[3:]:
         call("send-key", keys=[{"type": "qcode", "data": k}])
+        time.sleep(0.15)
 PY
 }
 shot() {
@@ -733,6 +951,8 @@ ssh_flow() {
   # gave us, without patching the image. If gnome-initial-setup grabs the seat
   # first, this is the step to adjust once the first run's serial.log and
   # screenshots show what the image does.
+  scp "${scp_opts[@]}" "$WORK/in/prepare-session.sh" "root@$SSH_HOST:/tmp/prepare-session.sh" >/dev/null \
+    || log "note: could not copy prepare-session.sh"
   guest "id $SESSION_USER >/dev/null 2>&1 || useradd -m -s /bin/bash $SESSION_USER; passwd -d $SESSION_USER || true
   mkdir -p /etc/gdm
   printf '[daemon]\nAutomaticLoginEnable=true\nAutomaticLogin=$SESSION_USER\nInitialSetupEnable=false\n' > /etc/gdm/custom.conf
@@ -740,6 +960,7 @@ ssh_flow() {
   printf 'yes\\n' > /home/$SESSION_USER/.config/gnome-initial-setup-done
   chown $SESSION_USER:$SESSION_USER /home/$SESSION_USER/.config/gnome-initial-setup-done
   loginctl enable-linger $SESSION_USER || true
+  sh /tmp/prepare-session.sh autostart $SESSION_USER /tmp/compass-out || true
   systemctl restart gdm || true" || die "could not create the session user"
 
   # ---- (c) Flatpak and Characters -------------------------------------------
@@ -861,11 +1082,41 @@ fi"; then
     sleep 5
   done
   as_user flatpak run $APP ping >/dev/null 2>&1 || log "note: the engine never answered a ping"
+  settle_session() {
+    guest "sh /tmp/prepare-session.sh settle $SESSION_USER /tmp/compass-out" 2>&1 | tee -a "$OUT/driver.log" \
+      || log "note: the session preparation did not finish"
+  }
+  ui_log() { guest "cat /tmp/compass-ui.err" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' || true; }
+  # wait_ui_state <seconds> <pattern>: a launcher state line matching it.
+  wait_ui_state() {
+    local deadline=$((SECONDS + $1))
+    until grep -q "compass_ui::state: $2" <<< "$(ui_log)"; do
+      [ "$SECONDS" -lt "$deadline" ] || return 1
+      sleep 2
+    done
+  }
+  settle_session
+  # On GNOME OS VMs with llvmpipe the launcher can panic on Vulkan and never
+  # open (#542). Drop WGPU_BACKEND here and in run.sh once that is fixed.
   as_user "WAYLAND_DISPLAY=${wl:-wayland-0} XDG_SESSION_TYPE=wayland \
-  setsid flatpak run --env=COMPASS_NO_ONBOARDING=1 $APP ui >/tmp/compass-ui.err 2>&1 < /dev/null &" || true
-  sleep 20
+  RUST_LOG=info,compass_ui::state=debug \
+  setsid flatpak run --env=COMPASS_NO_ONBOARDING=1 --env=WGPU_BACKEND=gl $APP ui >/tmp/compass-ui.err 2>&1 < /dev/null &" || true
+  wait_ui_state 120 '.*window=open' || log "note: the launcher never logged an open window"
+  sleep 5
   shot before-typing
   qmp keys s m i l e
+  if ! wait_ui_state 20 'query="smile"'; then
+    log "note: the launcher did not report the query; preparing the session again"
+    shot typing-retry
+    settle_session
+    # Only into an empty field, so that late keys are not doubled.
+    if grep -q 'compass_ui::state: query="" ' <<< "$(ui_log | grep -F 'compass_ui::state: ' | tail -n 1)"; then
+      qmp keys s m i l e
+      wait_ui_state 20 'query="smile"' || log "note: the launcher did not report the query after a retry"
+    else
+      log "note: not retyping; the launcher's last state does not show an empty query"
+    fi
+  fi
   sleep 10
   shot after-typing
 
@@ -876,7 +1127,8 @@ fi"; then
   as_user sh /tmp/characters-probe.sh "$APP" > "$OUT/characters-probe.txt" 2>&1 || true
   as_user sh /tmp/characters-probe.sh "$APP" ini > "$OUT/characters-provider.ini" || true
   guest "cat /tmp/compass-engine.err" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' > "$OUT/engine.log" || true
-  guest "cat /tmp/compass-ui.err" 2>/dev/null > "$OUT/ui.log" || true
+  ui_log > "$OUT/ui.log"
+  scp "${scp_opts[@]}" "root@$SSH_HOST:/tmp/compass-out/session.txt" "$OUT/session.txt" >/dev/null 2>&1 || true
   as_user flatpak run $APP query --json smile > "$OUT/query-smile.json" 2>&1 || true
   as_user flatpak info org.gnome.Characters > "$OUT/characters-info.txt" 2>&1 || true
   as_user busctl --user list 2>&1 | grep -i gnome > "$OUT/busctl-gnome.txt" || true
@@ -956,9 +1208,10 @@ in_guest_flow() {
 # ANSWERED: the direct probe and the OCR are evidence for a reader, not for this.
 # A silent engine is UNCOVERED, because keys that never reached the launcher look
 # the same. `answered provider=` keeps out "search provider answered too slowly
-# for the shell", which is about Compass's own provider.
+# for the shell", which is about Compass's own provider. ui.log only explains a
+# missing answer, and only when it was collected.
 characters_verdict() {
-  local dir="$1" log="$1/engine.log"
+  local dir="$1" log="$1/engine.log" ui="$1/ui.log"
   local id='org\.gnome\.Characters(\.[A-Za-z0-9_.-]+)?'
   if grep -qE "search provider answered provider=$id results=[1-9]" "$log" 2>/dev/null; then
     echo "VERDICT: ANSWERED"
@@ -969,6 +1222,10 @@ characters_verdict() {
     echo "VERDICT: UNCOVERED: the engine never answered a ping"
   elif [ ! -s "$log" ]; then
     echo "VERDICT: UNCOVERED: engine.log is empty"
+  elif [ -e "$ui" ] && ! grep -q 'compass_ui::state: .*window=open' "$ui"; then
+    echo "VERDICT: UNCOVERED: the launcher window never opened"
+  elif [ -e "$ui" ] && ! grep -q 'compass_ui::state: query="smile"' "$ui"; then
+    echo "VERDICT: UNCOVERED: the launcher never received the query smile"
   elif ! grep -qE 'search provider (answered provider=|failed|is not reachable)' "$log"; then
     echo "VERDICT: UNCOVERED: engine.log shows no provider activity"
   else
@@ -1003,6 +1260,38 @@ provider_lines() {
   grep -v 'org\.gnome\.Characters' <<< "$lines" || true
 }
 
+launcher_query_line() {
+  if [ ! -e "$OUT/ui.log" ]; then
+    echo 'Launcher reported query="smile": unknown (no ui.log)'
+  elif grep -q 'compass_ui::state: query="smile"' "$OUT/ui.log"; then
+    echo 'Launcher reported query="smile": yes'
+  else
+    echo 'Launcher reported query="smile": no'
+  fi
+}
+
+# What the launcher said, most useful first so the notice's cut keeps it.
+launcher_lines() {
+  launcher_query_line
+  echo "Panics and shader errors:"
+  grep -E 'panicked|Shader requires' "$OUT/ui.log" 2>/dev/null | head -n 5 | cut -c1-300 || true
+  echo "Last state lines:"
+  grep -F 'compass_ui::state: ' "$OUT/ui.log" 2>/dev/null | tail -n 5 | cut -c1-300 || true
+  echo "Other ui.log lines (last 10):"
+  grep -vE 'compass_ui::state: |MESA|radv' "$OUT/ui.log" 2>/dev/null | tail -n 10 | cut -c1-120 || true
+}
+
+# session.txt without the raw tables: the findings, then each program once.
+session_lines() {
+  [ -s "$OUT/session.txt" ] || { echo missing; return 0; }
+  grep -E '^(note|seat0|masked|terminated|OverviewActive)' "$OUT/session.txt" | cut -c1-160 | head -n 15 || true
+  echo "Programs in the session:"
+  # On one line, as the executable's name, plus the process name when that differs.
+  awk -F'|' '/^[0-9]+\|/ { exe = $3; sub(/.*\//, "", exe); print (index(exe, $2) == 1 ? exe : $2 "(" exe ")") }' \
+    "$OUT/session.txt" | sort -u | paste -sd' ' || true
+  grep '^autostart' "$OUT/session.txt" | cut -c1-160 || true
+}
+
 # At most 8 notices: GitHub shows 10 per step.
 publish_evidence() {
   local version
@@ -1010,6 +1299,7 @@ publish_evidence() {
   gh_notice "$VERDICT
 Guest channel: $CHANNEL; guest VERSION_ID: ${version:-unknown}"
   gh_notice "GNOMEOS_URL=$GNOMEOS_URL
+Redirected to: $GNOMEOS_FINAL_URL
 GNOMEOS_SHA256=$actual"
   gh_notice "Not-reachable warnings per bus name:
 $(not_reachable_counts)
@@ -1021,8 +1311,9 @@ characters-info.txt:
 $(head -n 12 "$OUT/characters-info.txt" 2>/dev/null || echo missing)"
   gh_notice "after-typing.png, by OCR:
 $(cat "$OUT/after-typing.txt" 2>/dev/null || echo missing)"
-  gh_notice "ui.log (last 15 lines):
-$(tail -n 15 "$OUT/ui.log" 2>/dev/null || echo missing)"
+  gh_notice "$(launcher_lines)"
+  gh_notice "session.txt:
+$(session_lines)"
   if [ -s "$OUT/FAILURE" ]; then
     gh_notice "FAILURE:
 $(cat "$OUT/FAILURE")"
@@ -1041,7 +1332,9 @@ FENCE='```'
   echo
   echo "$VERDICT"
   echo
-  echo "Image: \`$GNOMEOS_URL\` (sha256 \`$actual\`)"
+  launcher_query_line
+  echo
+  echo "Image: \`$GNOMEOS_URL\`, redirected to \`$GNOMEOS_FINAL_URL\` (sha256 \`$actual\`)"
   echo
   echo "- Guest channel: **$CHANNEL**"
   if [ "$CHANNEL" = in-guest ]; then
