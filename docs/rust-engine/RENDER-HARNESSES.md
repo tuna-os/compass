@@ -251,8 +251,12 @@ is a dispatch-only, report-only job (`gnomeos-search-providers` in
 a GNOME OS 51 disk image in plain QEMU (corral boots bootc images only),
 installs the Flatpak, types `smile` through QMP and uploads screenshots and the
 engine log as the `gnomeos-search-providers` artifact. It fails only when the VM
-does not boot or the Flatpak does not install; whether Characters answered is
-read from the artifact. The script refuses an unpinned image: pin `GNOMEOS_URL`
+does not boot or the Flatpak does not install. Whether Characters answered is a
+`VERDICT:` line (`ANSWERED`, `NOT ANSWERED` or `UNCOVERED: <reason>`), decided
+from the engine log alone. The verdict and the key evidence (the image digest,
+the provider log lines, a direct D-Bus probe from the Compass sandbox and the
+OCR text of the last screenshot) are published as notice annotations on the
+check run; the screenshots themselves stay in the artifact. The script refuses an unpinned image: pin `GNOMEOS_URL`
 and `GNOMEOS_SHA256`, or tick `gnomeos_allow_unpinned` for the one discovery run that prints the digest.
 
 ## Playwright mechanics that will bite you

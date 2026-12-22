@@ -313,6 +313,13 @@ impl SearchProviderService {
         let mut next_ids = HashMap::with_capacity(answers.len());
         let mut groups = Vec::with_capacity(answers.len());
         for (answer, raw_ids) in answers {
+            // Counts only: the query and the results are the user's.
+            // scripts/vmtest/gnomeos-search-providers.sh reads this line.
+            tracing::debug!(
+                provider = %answer.provider.id,
+                results = answer.results.len(),
+                "search provider answered"
+            );
             next_ids.insert(answer.provider.id.clone(), raw_ids);
             groups.push(SearchProviderGroup {
                 provider_id: answer.provider.id,

@@ -484,3 +484,100 @@ async fn a_provider_the_bus_does_not_know_is_skipped_until_rescan() {
         other => panic!("unexpected SearchProviders answer: {other:?}"),
     }
 }
+
+/// Collects what a `tracing_subscriber` layer writes.
+#[derive(Clone, Default)]
+struct LogBuffer(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogBuffer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Property: a provider that answers is logged by id and result count, and the
+/// log never carries the query, a result's name or a result's id.
+/// `scripts/vmtest/gnomeos-search-providers.sh` reads this exact line.
+#[tokio::test]
+async fn an_answer_is_logged_as_a_count_without_the_query_or_the_results() {
+    let Some(bus) =
+        bus::start_or_skip("an_answer_is_logged_as_a_count_without_the_query_or_the_results")
+    else {
+        return;
+    };
+    let _server = zbus::connection::Builder::address(bus.address())
+        .unwrap()
+        .name("org.mock.Letters")
+        .unwrap()
+        .serve_at(
+            "/org/mock/Letters",
+            MockProvider {
+                calls: Arc::default(),
+            },
+        )
+        .unwrap()
+        .build()
+        .await
+        .unwrap();
+    let client = zbus::connection::Builder::address(bus.address())
+        .unwrap()
+        .build()
+        .await
+        .unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let state = Arc::new(RwLock::new(EngineState::with_index(
+        AppIndex::builder().dir(dir.path()).build(),
+        Box::new(JsonFrecencyStore::in_memory(Arc::new(SystemClock))),
+        SocketPath::exact(dir.path().join("ipc.sock")),
+        50,
+    )));
+    let provider = ProviderInfo {
+        id: "org.mock.Letters".to_owned(),
+        desktop_id: Some("org.mock.Letters.desktop".to_owned()),
+        bus_name: "org.mock.Letters".to_owned(),
+        object_path: "/org/mock/Letters".to_owned(),
+        version: 2,
+        default_disabled: false,
+    };
+    state
+        .read()
+        .await
+        .set_search_providers(vec![provider], Some(client), None)
+        .await;
+
+    let buffer = LogBuffer::default();
+    let writer = buffer.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter("info,compass::serve::search_providers=debug")
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    let answer = handle(
+        &state,
+        Request::SearchProviders {
+            query: "budget".to_owned(),
+        },
+    )
+    .await;
+    drop(guard);
+
+    assert!(
+        matches!(&answer, Response::SearchProviderResults { groups } if groups[0].results.len() == 2),
+        "{answer:?}"
+    );
+    let log = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
+    assert!(
+        log.contains("search provider answered provider=org.mock.Letters results=2\n"),
+        "{log:?}"
+    );
+    for private in ["budget", "Letter doc", "doc-1", "letter.odt"] {
+        assert!(!log.contains(private), "{private:?} was logged: {log}");
+    }
+}

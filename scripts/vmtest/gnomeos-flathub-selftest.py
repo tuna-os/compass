@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Selftest the GNOME OS driver's user-execution paths.
+"""Selftest the GNOME OS driver's user-execution paths and its verdict.
 
 Property: the runtime install is retried 3 times and, when it keeps failing,
 recorded in FAILURE with a non-zero exit; a transient failure leaves no
@@ -12,6 +12,10 @@ Flatpak storage goes on the scratch disk when it mounts, after the image's own
 system installation is copied there, and a scratch disk that does not mount
 never fails the setup. The runtime, Characters and the Compass bundle all use
 the scope recorded in flathub-remote. `mount` and `chown` are always stubs.
+
+The verdict is ANSWERED only when the engine itself logged a non-empty
+Characters answer: no probe result, OCR text or other provider can produce it,
+and evidence that cannot tell is UNCOVERED, never NOT ANSWERED.
 """
 import os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
@@ -19,6 +23,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SRC = (HERE / "gnomeos-search-providers.sh").read_text()
 FH = re.search(r"<<'FH'\n(.*?)\nFH\n", SRC, re.S).group(1)
+CP = re.search(r"<<'CP'\n(.*?)\nCP\n", SRC, re.S).group(1)
 RUN = re.search(r"<<'RUN'\n(.*?)\nRUN\n", SRC, re.S).group(1)
 
 FLATPAK = r"""#!/bin/sh
@@ -262,6 +267,136 @@ def check_bundle_scope():
                 f"user: flatpak install --user {tail}"]
 
 
+ENGINE = "2026-12-22T10:00:00.000000Z  "
+DISCOVERED = ENGINE + "INFO compass::serve::search_providers: discovered search providers providers=4\n"
+SLOW = ENGINE + "WARN compass_search_provider::serve: search provider answered too slowly for the shell; sent nothing\n"
+
+
+def answered(provider, results):
+    return (f"{ENGINE}DEBUG compass::serve::search_providers: search provider answered "
+            f"provider={provider} results={results}\n")
+
+
+def failed(provider):
+    return (f"{ENGINE}WARN compass_search_provider: search provider failed "
+            f"provider={provider} err=search provider {provider} did not answer in time\n")
+
+
+def unreachable(bus):
+    return (f"{ENGINE}WARN compass::serve::search_providers: search provider is not reachable; in a "
+            f"Flatpak, grant it with `flatpak override --talk-name={bus}` provider={bus} bus_name={bus}\n")
+
+
+CHARS = "org.gnome.Characters"
+INSTALLED = {
+    "characters-provider.ini": f"[Shell Search Provider]\nBusName={CHARS}\n",
+    # Evidence for a reader. It says yes in every case, and must decide none.
+    "characters-probe.txt": "(['1F600'],)\nexit code: 0\n",
+    "after-typing.txt": "Characters\nsmiling face\n",
+}
+
+
+def verdict(**files):
+    """characters_verdict on a directory of fixture files (`_` is `.`, None is absent)."""
+    with tempfile.TemporaryDirectory() as temp:
+        fixture = dict(INSTALLED)
+        fixture.update({name.replace("__", "-").replace("_", "."): text for name, text in files.items()})
+        for name, text in fixture.items():
+            if text is not None:
+                (Path(temp) / name).write_text(text)
+        script = ("set -euo pipefail\n" + extract_function(SRC, name="characters_verdict")
+                  + '\nv="$(characters_verdict "$1")"\necho "$v"\n')
+        r = subprocess.run(["bash", "-c", script, "sh", temp], capture_output=True, text=True)
+        assert r.returncode == 0 and r.stderr == "", (files, r.stderr)
+        return r.stdout.strip()
+
+
+def check_answered_only_when_the_engine_logged_a_characters_answer():
+    yes, no, unknown = "VERDICT: ANSWERED", "VERDICT: NOT ANSWERED", "VERDICT: UNCOVERED: "
+    calc = answered("org.gnome.Calculator", 1)
+    assert verdict(engine_log=DISCOVERED + answered(CHARS, 5)) == yes
+    # Installed but silent, while another provider shows that the query arrived.
+    assert verdict(engine_log=DISCOVERED + calc) == no
+    assert verdict(engine_log=DISCOVERED + calc + answered(CHARS, 0)) == no
+    assert verdict(engine_log=DISCOVERED + unreachable(CHARS)) == no
+    assert verdict(engine_log=DISCOVERED + failed(CHARS)) == no
+    # Nothing shows that a query reached the engine.
+    assert verdict(engine_log=DISCOVERED + SLOW) == unknown + "engine.log shows no provider activity"
+    for empty in ("", None):
+        assert verdict(engine_log=empty) == unknown + "engine.log is empty"
+    missing = {"characters__provider_ini": "",
+               "characters__info_txt": f"error: {CHARS}/*unspecified*/*unspecified* not installed\n"}
+    assert verdict(engine_log=DISCOVERED + calc, **missing) == unknown + "Characters is not installed"
+    for name in ("guest__run_log", "driver_log"):
+        note = {name: "[gnomeos] note: the engine never answered a ping\n"}
+        assert verdict(engine_log=DISCOVERED + calc, **note) == unknown + "the engine never answered a ping"
+
+
+def probe(ini, gdbus=True, mode=()):
+    """characters-probe.sh against a stub flatpak: (stdout, the gdbus argument list)."""
+    with tempfile.TemporaryDirectory() as temp:
+        temp = Path(temp)
+        exports = temp / ".local/share/flatpak/exports/share/gnome-shell/search-providers"
+        exports.mkdir(parents=True)
+        if ini:
+            (exports / f"{CHARS}.search-provider.ini").write_text(ini)
+        stub = temp / "bin" / "flatpak"
+        stub.parent.mkdir()
+        stub.write_text(
+            '#!/bin/sh\ncase "$2" in\n'
+            f'  --command=sh) exit {0 if gdbus else 1};;\n'
+            '  --command=gdbus) for a in "$@"; do echo "$a" >> "$STUB_LOG"; done; echo refused >&2; exit 7;;\n'
+            'esac\n')
+        stub.chmod(0o755)
+        log = temp / "log"
+        env = dict(os.environ, HOME=str(temp), STUB_LOG=str(log), PATH=f"{stub.parent}:{os.environ['PATH']}")
+        r = subprocess.run(["sh", "-c", CP, "sh", "org.tunaos.compass", *mode],
+                           env=env, capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        return r.stdout, log.read_text().splitlines() if log.exists() else []
+
+
+def check_probe_reads_the_ini_and_records_every_failure():
+    ini = "[Shell Search Provider]\nBusName=org.example.Chars\nObjectPath=/org/example/Chars\nVersion=2\n"
+    out, argv = probe(ini)
+    assert argv[argv.index("--dest") + 1] == "org.example.Chars", argv
+    assert argv[argv.index("--object-path") + 1] == "/org/example/Chars", argv
+    assert argv[-1] == "['smile']", argv
+    assert "refused\nexit code: 7\n" in out, out
+    assert "gdbus is missing" in probe(ini, gdbus=False)[0]
+    assert "no org.gnome.Characters search-provider ini found" in probe(None)[0]
+    assert probe(ini, mode=("ini",)) == (ini, [])
+    assert probe(None, mode=("ini",)) == ("", [])
+
+
+def check_evidence_is_published_as_bounded_notices():
+    """Missing files never abort, and each file's text stays on its annotation's line."""
+    names = ("gh_annotate", "not_reachable_counts", "provider_lines", "publish_evidence")
+    script = "\n".join(
+        ["set -euo pipefail", 'OUT="$1"', "VERDICT=V CHANNEL=ssh GNOMEOS_URL=U actual=S",
+         re.search(r"(?m)^gh_notice\(\) .*$", SRC).group(0),
+         *(extract_function(SRC, name=n) for n in names), "publish_evidence"])
+    with tempfile.TemporaryDirectory() as temp:
+        def publish():
+            r = subprocess.run(["bash", "-c", script, "sh", temp], capture_output=True, text=True)
+            assert r.returncode == 0, r.stderr
+            lines = r.stdout.splitlines()
+            assert len(lines) <= 8, lines
+            assert all(l.startswith("::notice title=gnomeos::") for l in lines), lines
+            return lines
+
+        assert len(publish()) == 6
+        out = Path(temp)
+        (out / "FAILURE").write_text("50%\n::error::x\n")
+        (out / "ui.log").write_text("x" * 9000)
+        (out / "engine.log").write_text(
+            answered("org.gnome.Calculator", 1) * 60 + unreachable("org.gnome.Weather") + answered(CHARS, 5))
+        lines = publish()
+        assert lines[-1].endswith("FAILURE:%0A50%25%0A::error::x"), lines[-1]
+        assert max(map(len, lines)) < 3300, [len(l) for l in lines]
+        assert "1 org.gnome.Weather" in lines[2] and f"provider={CHARS} results=5" in lines[2], lines[2]
+
+
 def main():
     rc, log, fail, network = run(99, 0)
     ins = installs(log)
@@ -312,6 +447,9 @@ def main():
     check_storage()
     check_system_scope()
     check_bundle_scope()
+    check_answered_only_when_the_engine_logged_a_characters_answer()
+    check_probe_reads_the_ini_and_records_every_failure()
+    check_evidence_is_published_as_bounded_notices()
     print("ok")
 
 
