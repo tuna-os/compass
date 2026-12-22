@@ -5,7 +5,8 @@
 #
 # Plain QEMU, not corral: corral vmtest boots bootc images only, and GNOME OS
 # ships raw VM disk images. Report-only. It fails when the VM does not boot or
-# the Flatpak does not install, and never on what the search returned.
+# the Flatpak does not install, and never on what the search returned. What it
+# returned is published as a VERDICT line and `::notice` annotations.
 #
 # Usage: gnomeos-search-providers.sh <flatpak-bundle> <out-dir>
 set -euo pipefail
@@ -57,15 +58,18 @@ trap cleanup EXIT
 
 log() { printf '[gnomeos] %s\n' "$*" | tee -a "$OUT/driver.log"; }
 
-# A GitHub Actions error annotation; check-run annotations are readable without
-# auth, so a failure reason reaches whoever rules on the run next.
-gh_error() {
-  local msg="$1"
+# GitHub Actions annotations; check-run annotations are readable without auth,
+# so the reason and the evidence reach whoever rules on the run next.
+gh_annotate() {
+  local level="$1" msg="$2"
   msg="${msg//'%'/%25}"
   msg="${msg//$'\r'/}"
   msg="${msg//$'\n'/%0A}"
-  printf '::error title=gnomeos::%s\n' "$msg"
+  printf '::%s title=gnomeos::%s\n' "$level" "$msg"
 }
+gh_error() { gh_annotate error "$1"; }
+# Cut before escaping, so an escape sequence is never split.
+gh_notice() { gh_annotate notice "${1:0:3000}"; }
 # gh_error_tail <label> <file> <lines>, only when the file is non-empty.
 gh_error_tail() {
   [ -s "$2" ] || return 0
@@ -366,6 +370,41 @@ if ! have org.gnome.Characters; then
 fi
 exit 0
 FH
+cat > "$WORK/in/characters-probe.sh" <<'CP'
+#!/bin/sh
+# Asks Characters for `smile` from inside the Compass sandbox, so the call goes
+# through the same D-Bus proxy and grants as the engine's. Shared by both flows;
+# runs as the session user.
+# Usage: characters-probe.sh APP        the probe, on stdout and stderr
+#        characters-probe.sh APP ini    the provider's description, or nothing
+APP=$1
+ini=
+for dir in "$HOME/.local/share/flatpak/exports/share" /var/lib/flatpak/exports/share /usr/share; do
+  for f in "$dir"/gnome-shell/search-providers/org.gnome.Characters*.ini; do
+    if [ -r "$f" ]; then ini=$f; break 2; fi
+  done
+done
+if [ "${2:-}" = ini ]; then
+  [ -z "$ini" ] || cat "$ini"
+  exit 0
+fi
+[ -n "$ini" ] || { echo "no org.gnome.Characters search-provider ini found"; exit 0; }
+key() { sed -n "s/^$1 *= *//p" "$ini" | tr -d '\r' | head -n 1; }
+bus_name="$(key BusName)"
+object_path="$(key ObjectPath)"
+echo "ini: $ini"
+echo "BusName: $bus_name"
+echo "ObjectPath: $object_path"
+if ! found="$(timeout 60 flatpak run --command=sh "$APP" -c 'command -v gdbus' 2>&1)"; then
+  echo "gdbus is missing from the runtime, or the sandbox did not start: $found"
+  exit 0
+fi
+rc=0
+timeout 60 flatpak run --command=gdbus "$APP" call --session --timeout 20 \
+  --dest "$bus_name" --object-path "$object_path" \
+  --method org.gnome.Shell.SearchProvider2.GetInitialResultSet "['smile']" 2>&1 || rc=$?
+echo "exit code: $rc"
+CP
 cat > "$WORK/in/run.sh" <<'RUN'
 #!/bin/sh
 # Runs inside the GNOME OS guest as root. stdout and stderr go to the serial
@@ -464,7 +503,8 @@ i=0
 while [ "$i" -lt 60 ] && ! as_user busctl --user status org.gnome.Shell >/dev/null 2>&1; do i=$((i + 1)); sleep 5; done
 wl="$(ls "/run/user/$uidn" | grep -m1 '^wayland-[0-9]*$')"
 echo "wayland display: ${wl:-none}"
-as_user env WAYLAND_DISPLAY="${wl:-wayland-0}" XDG_SESSION_TYPE=wayland RUST_LOG=info \
+as_user env WAYLAND_DISPLAY="${wl:-wayland-0}" XDG_SESSION_TYPE=wayland \
+  RUST_LOG=info,compass::serve::search_providers=debug \
   setsid flatpak run "$APP" serve --no-hotkey >/tmp/compass-engine.err 2>&1 </dev/null &
 i=0
 while [ "$i" -lt 60 ] && ! as_user flatpak run "$APP" ping >/dev/null 2>&1; do i=$((i + 1)); sleep 5; done
@@ -476,6 +516,8 @@ echo READY
 # The host types `smile` and takes its screenshots in this window.
 sleep 40
 
+as_user sh /run/cin/characters-probe.sh "$APP" > "$OUTD/characters-probe.txt" 2>&1
+as_user sh /run/cin/characters-probe.sh "$APP" ini > "$OUTD/characters-provider.ini"
 sed 's/\x1b\[[0-9;]*m//g' /tmp/compass-engine.err > "$OUTD/engine.log" 2>&1
 cp /tmp/compass-ui.err "$OUTD/ui.log" 2>&1
 as_user flatpak run "$APP" query --json smile > "$OUTD/query-smile.json" 2>&1
@@ -811,7 +853,8 @@ fi"; then
     sleep 5
   done
   log "wayland display: ${wl:-none}"
-  as_user "WAYLAND_DISPLAY=${wl:-wayland-0} XDG_SESSION_TYPE=wayland RUST_LOG=info \
+  as_user "WAYLAND_DISPLAY=${wl:-wayland-0} XDG_SESSION_TYPE=wayland \
+  RUST_LOG=info,compass::serve::search_providers=debug \
   setsid flatpak run $APP serve --no-hotkey >/tmp/compass-engine.err 2>&1 < /dev/null &" || true
   for _ in $(seq 1 60); do
     as_user flatpak run $APP ping >/dev/null 2>&1 && break
@@ -827,6 +870,11 @@ fi"; then
   shot after-typing
 
   # ---- (e) evidence ---------------------------------------------------------
+  scp "${scp_opts[@]}" "$WORK/in/characters-probe.sh" "root@$SSH_HOST:/tmp/characters-probe.sh" >/dev/null \
+    || log "note: could not copy characters-probe.sh"
+  guest "chmod 644 /tmp/characters-probe.sh" || true
+  as_user sh /tmp/characters-probe.sh "$APP" > "$OUT/characters-probe.txt" 2>&1 || true
+  as_user sh /tmp/characters-probe.sh "$APP" ini > "$OUT/characters-provider.ini" || true
   guest "cat /tmp/compass-engine.err" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' > "$OUT/engine.log" || true
   guest "cat /tmp/compass-ui.err" 2>/dev/null > "$OUT/ui.log" || true
   as_user flatpak run $APP query --json smile > "$OUT/query-smile.json" 2>&1 || true
@@ -904,11 +952,94 @@ in_guest_flow() {
   [ -e "$OUT/os-release.txt" ] || [ -e "$OUT/engine.log" ] || die "nothing could be collected from the guest"
 }
 
+# The verdict line for the evidence in DIR. Only the engine's own log can say
+# ANSWERED: the direct probe and the OCR are evidence for a reader, not for this.
+# A silent engine is UNCOVERED, because keys that never reached the launcher look
+# the same. `answered provider=` keeps out "search provider answered too slowly
+# for the shell", which is about Compass's own provider.
+characters_verdict() {
+  local dir="$1" log="$1/engine.log"
+  local id='org\.gnome\.Characters(\.[A-Za-z0-9_.-]+)?'
+  if grep -qE "search provider answered provider=$id results=[1-9]" "$log" 2>/dev/null; then
+    echo "VERDICT: ANSWERED"
+  elif [ ! -s "$dir/characters-provider.ini" ] \
+    && ! grep -qE '^ *ID: org\.gnome\.Characters$' "$dir/characters-info.txt" 2>/dev/null; then
+    echo "VERDICT: UNCOVERED: Characters is not installed"
+  elif grep -qs 'note: the engine never answered a ping' "$dir/guest-run.log" "$dir/driver.log"; then
+    echo "VERDICT: UNCOVERED: the engine never answered a ping"
+  elif [ ! -s "$log" ]; then
+    echo "VERDICT: UNCOVERED: engine.log is empty"
+  elif ! grep -qE 'search provider (answered provider=|failed|is not reachable)' "$log"; then
+    echo "VERDICT: UNCOVERED: engine.log shows no provider activity"
+  else
+    echo "VERDICT: NOT ANSWERED"
+  fi
+}
+
+# Best effort: OCR never fails the job.
+ocr_screenshots() {
+  local name as_root=()
+  if ! command -v tesseract >/dev/null 2>&1; then
+    [ "$(id -u)" -eq 0 ] || as_root=(sudo -n)
+    timeout 300 "${as_root[@]}" apt-get install -y -qq tesseract-ocr >/dev/null 2>&1 || true
+  fi
+  for name in before-typing after-typing; do
+    timeout 120 tesseract "$OUT/$name.png" stdout > "$OUT/$name.txt" 2>/dev/null \
+      || echo "OCR unavailable" > "$OUT/$name.txt"
+  done
+}
+
+# Not-reachable warnings as "<count> <bus name>" lines.
+not_reachable_counts() {
+  grep 'search provider is not reachable' "$OUT/engine.log" 2>/dev/null \
+    | sed -n 's/.*bus_name=\([^ ]*\).*/\1/p' | sort | uniq -c || true
+}
+
+# The provider lines of engine.log, Characters first so the cut keeps them.
+provider_lines() {
+  local lines
+  lines="$(grep 'search provider' "$OUT/engine.log" 2>/dev/null || true)"
+  grep 'org\.gnome\.Characters' <<< "$lines" || true
+  grep -v 'org\.gnome\.Characters' <<< "$lines" || true
+}
+
+# At most 8 notices: GitHub shows 10 per step.
+publish_evidence() {
+  local version
+  version="$(sed -n 's/^VERSION_ID=//p' "$OUT/os-release.txt" 2>/dev/null | tr -d '"' || true)"
+  gh_notice "$VERDICT
+Guest channel: $CHANNEL; guest VERSION_ID: ${version:-unknown}"
+  gh_notice "GNOMEOS_URL=$GNOMEOS_URL
+GNOMEOS_SHA256=$actual"
+  gh_notice "Not-reachable warnings per bus name:
+$(not_reachable_counts)
+engine.log provider lines:
+$(provider_lines)"
+  gh_notice "characters-probe.txt:
+$(cat "$OUT/characters-probe.txt" 2>/dev/null || echo missing)
+characters-info.txt:
+$(head -n 12 "$OUT/characters-info.txt" 2>/dev/null || echo missing)"
+  gh_notice "after-typing.png, by OCR:
+$(cat "$OUT/after-typing.txt" 2>/dev/null || echo missing)"
+  gh_notice "ui.log (last 15 lines):
+$(tail -n 15 "$OUT/ui.log" 2>/dev/null || echo missing)"
+  if [ -s "$OUT/FAILURE" ]; then
+    gh_notice "FAILURE:
+$(cat "$OUT/FAILURE")"
+  fi
+}
+
 if [ "$CHANNEL" = ssh ]; then ssh_flow; else in_guest_flow; fi
+
+ocr_screenshots
+VERDICT="$(characters_verdict "$OUT")"
+log "$VERDICT"
 
 FENCE='```'
 {
   echo "### GNOME OS search-provider check (#556)"
+  echo
+  echo "$VERDICT"
   echo
   echo "Image: \`$GNOMEOS_URL\` (sha256 \`$actual\`)"
   echo
@@ -941,8 +1072,17 @@ FENCE='```'
     echo "- No not-reachable warning names org.gnome.Characters."
   fi
   echo "- ServiceUnknown / not-reachable warning lines per bus name:"
-  grep 'search provider is not reachable' "$OUT/engine.log" 2>/dev/null \
-    | sed -n 's/.*bus_name=\([^ ]*\).*/\1/p' | sort | uniq -c | sed 's/^/  - /' || true
-  echo "- Read \`after-typing.png\` for whether Characters rows appeared."
+  not_reachable_counts | sed 's/^/  - /'
+  echo
+  echo "Supporting evidence, which does not decide the verdict. Direct probe from the Compass sandbox:"
+  echo "$FENCE"
+  cat "$OUT/characters-probe.txt" 2>/dev/null || true
+  echo "$FENCE"
+  echo
+  echo "Text in \`after-typing.png\`, by OCR:"
+  echo "$FENCE"
+  cat "$OUT/after-typing.txt" 2>/dev/null || true
+  echo "$FENCE"
 } | tee "$OUT/summary.md" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+publish_evidence
 log "done"
