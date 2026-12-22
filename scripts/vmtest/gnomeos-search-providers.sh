@@ -167,7 +167,10 @@ case "$DISK" in
   *.iso) BOOT_DRIVE=(-drive "file=$DISK,media=cdrom,readonly=on") ;;
   *) BOOT_DRIVE=(-drive "file=$DISK,format=raw,if=virtio,snapshot=on") ;;
 esac
+# The live ISO's own writable storage is too small to install a Flatpak
+# runtime; flathub.sh mounts this disk by label and keeps Flatpak's storage on it.
 truncate -s 16G "$WORK/scratch.img"
+mke2fs -q -t ext4 -L COMPASSSCR "$WORK/scratch.img"
 
 # ---- (b) boot with credentials ------------------------------------------
 ssh-keygen -q -t ed25519 -N '' -f "$WORK/key"
@@ -247,6 +250,37 @@ as_user() {
       ;;
   esac
 }
+# Flatpak's storage goes on the scratch disk. Best effort: without it the
+# installs still get their chance on whatever space the image has. The paths are
+# overridable for the selftest only.
+SCRATCH="${COMPASS_SCRATCH_DIR:-/run/cscratch}"
+SYSTEM_FLATPAK="${COMPASS_SYSTEM_FLATPAK_DIR:-/var/lib/flatpak}"
+VAR_TMP="${COMPASS_VAR_TMP_DIR:-/var/tmp}"
+USER_HOME="${COMPASS_USER_HOME:-/home/$U}"
+SCRATCH_STATE=unavailable
+setup_scratch() {
+  command -v mount >/dev/null 2>&1 || { echo "note: no mount command; not using the scratch disk"; return 0; }
+  mkdir -p "$SCRATCH" && mount -L COMPASSSCR "$SCRATCH" \
+    || { echo "note: the scratch disk did not mount; using the image's own storage"; return 0; }
+  SCRATCH_STATE=mounted
+  mkdir -p "$SCRATCH/flatpak-system" "$SCRATCH/flatpak-user" "$SCRATCH/var-tmp"
+  chmod 1777 "$SCRATCH/var-tmp"
+  # The image may configure its Flathub remote here, so the bind must not hide it.
+  mkdir -p "$SYSTEM_FLATPAK"
+  if cp -a "$SYSTEM_FLATPAK/." "$SCRATCH/flatpak-system/"; then
+    mount --bind "$SCRATCH/flatpak-system" "$SYSTEM_FLATPAK" || echo "note: could not bind $SYSTEM_FLATPAK"
+  else
+    echo "note: could not copy $SYSTEM_FLATPAK; leaving it in place"
+  fi
+  mkdir -p "$VAR_TMP"
+  mount --bind "$SCRATCH/var-tmp" "$VAR_TMP" || echo "note: could not bind $VAR_TMP"
+  user_flatpak="$USER_HOME/.local/share/flatpak"
+  mkdir -p "$user_flatpak" \
+    && chown "$U:$U" "$USER_HOME/.local" "$USER_HOME/.local/share" "$user_flatpak" "$SCRATCH/flatpak-user" \
+    && mount --bind "$SCRATCH/flatpak-user" "$user_flatpak" \
+    || echo "note: could not bind $user_flatpak"
+}
+setup_scratch
 # The unit only orders itself after network-online, so wait here.
 if command -v nm-online >/dev/null 2>&1; then
   nm-online -s -q -t 300 || echo "note: nm-online gave up"
@@ -266,7 +300,11 @@ fi
   echo "## flatpak remotes --system"; as_user flatpak remotes --system --show-details
   echo "## flatpak remotes --user"; as_user flatpak remotes --user --show-details
 } > "$OUTD/network.txt" 2>&1
-printf 'session-user-exec: %s\n' "$USER_EXEC_MODE" >> "$OUTD/network.txt"
+{
+  printf 'session-user-exec: %s\n' "$USER_EXEC_MODE"
+  printf 'scratch: %s\n' "$SCRATCH_STATE"
+  echo "## df -h"; df -h
+} >> "$OUTD/network.txt" 2>&1
 
 FPLOG="$OUTD/flatpak-install.log"
 : > "$FPLOG"
@@ -321,7 +359,7 @@ retry() {
 # A missing runtime would fail the bundle install later without naming why, so
 # it is fatal here; a missing Characters only narrows the evidence (UNCOVERED).
 retry fp "$REMOTE" "org.freedesktop.Platform//$RTVER" \
-  || { echo "the $RTVER runtime install failed" >> "$OUTD/FAILURE"; echo "the $RTVER runtime install failed"; exit 1; }
+  || { { echo "## df -h"; df -h; } >> "$FPLOG" 2>&1; echo "the $RTVER runtime install failed" >> "$OUTD/FAILURE"; echo "the $RTVER runtime install failed"; exit 1; }
 if ! have org.gnome.Characters; then
   retry fp "$REMOTE" org.gnome.Characters \
     || { echo "UNCOVERED: Characters could not be installed"; echo "UNCOVERED: Characters could not be installed" >> "$OUTD/FAILURE"; }
@@ -383,7 +421,17 @@ cp /run/cin/compass.flatpak /tmp/compass.flatpak && chmod 644 /tmp/compass.flatp
 FPLOG="$OUTD/flatpak-install.log"
 sh /run/cin/flathub.sh "$U" "$uidn" /run/cin/flathub.flatpakrepo "$OUTD" @RTVER@ \
   || { grep -q 'runtime install failed' "$OUTD/FAILURE" 2>/dev/null || fail "could not add Flathub"; exit 1; }
-as_user flatpak install --user -y --noninteractive --bundle /tmp/compass.flatpak >>"$FPLOG" 2>&1 \
+# The bundle goes in the scope that got the runtime.
+install_bundle() {
+  scope=user
+  [ ! -s "$OUTD/flathub-remote" ] || read -r scope _ < "$OUTD/flathub-remote"
+  if [ "$scope" = system ]; then
+    flatpak install --system -y --noninteractive --bundle /tmp/compass.flatpak
+  else
+    as_user flatpak install --user -y --noninteractive --bundle /tmp/compass.flatpak
+  fi
+}
+install_bundle >>"$FPLOG" 2>&1 \
   || {
     {
       echo "### Flatpak bundle-install diagnostics (in-guest)"
@@ -391,6 +439,8 @@ as_user flatpak install --user -y --noninteractive --bundle /tmp/compass.flatpak
       echo '```'
       echo "## flatpak remotes --user --show-details"
       as_user flatpak remotes --user --show-details 2>&1 || true
+      echo "## flatpak remotes --system --show-details"
+      flatpak remotes --system --show-details 2>&1 || true
       echo "## flatpak info org.freedesktop.Platform//@RTVER@"
       as_user flatpak info "org.freedesktop.Platform//@RTVER@" 2>&1 || true
       echo "## df -h"
@@ -406,6 +456,9 @@ as_user flatpak install --user -y --noninteractive --bundle /tmp/compass.flatpak
     fail "Flatpak install failed"
     exit 1
   }
+# The bus read its service files before Characters was installed.
+as_user busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig \
+  || echo "note: the session bus did not reload its configuration"
 
 i=0
 while [ "$i" -lt 60 ] && ! as_user busctl --user status org.gnome.Shell >/dev/null 2>&1; do i=$((i + 1)); sleep 5; done
@@ -427,6 +480,7 @@ sed 's/\x1b\[[0-9;]*m//g' /tmp/compass-engine.err > "$OUTD/engine.log" 2>&1
 cp /tmp/compass-ui.err "$OUTD/ui.log" 2>&1
 as_user flatpak run "$APP" query --json smile > "$OUTD/query-smile.json" 2>&1
 as_user flatpak list --columns=application,version,origin > "$OUTD/flatpak-list.txt" 2>&1
+as_user flatpak info org.gnome.Characters > "$OUTD/characters-info.txt" 2>&1
 as_user busctl --user list 2>&1 | grep -i gnome > "$OUTD/busctl-gnome.txt"
 journalctl _UID="$uidn" --no-pager > "$OUTD/journal-user.txt" 2>&1
 cp /etc/os-release "$OUTD/os-release.txt"
@@ -497,7 +551,7 @@ launch_qemu() {
   fi
   # shellcheck disable=SC2054 # commas are inside QEMU option values
   QEMU_CMD=(qemu-system-x86_64
-    -enable-kvm -cpu host -smp 4 -m 6144
+    -enable-kvm -cpu host -smp 4 -m 8192
     -machine q35
     -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE"
     -drive "if=pflash,format=raw,file=$WORK/vars.fd"
@@ -711,6 +765,8 @@ fi"; then
       echo '```'
       echo "## flatpak remotes --user --show-details"
       as_user flatpak remotes --user --show-details 2>&1 || true
+      echo "## flatpak remotes --system --show-details"
+      guest "flatpak remotes --system --show-details" 2>&1 || true
       echo "## flatpak info org.freedesktop.Platform//$RTVER"
       as_user flatpak info "org.freedesktop.Platform//$RTVER" 2>&1 || true
       echo "## df -h"
@@ -724,10 +780,22 @@ fi"; then
     tee -a "$OUT/driver.log" "$OUT/summary.md" >>"${GITHUB_STEP_SUMMARY:-/dev/null}" <"$WORK/bundle-diag.txt" || true
   }
   guest "chmod 644 /tmp/compass.flatpak"
-  as_user flatpak install --user -y --noninteractive --bundle /tmp/compass.flatpak \
-    >>"$OUT/flatpak-install.log" 2>&1 \
+  # The bundle goes in the scope that got the runtime.
+  install_bundle() {
+    local scope=user
+    [ ! -s "$OUT/flathub-remote" ] || read -r scope _ < "$OUT/flathub-remote"
+    if [ "$scope" = system ]; then
+      guest "flatpak install --system -y --noninteractive --bundle /tmp/compass.flatpak"
+    else
+      as_user flatpak install --user -y --noninteractive --bundle /tmp/compass.flatpak
+    fi
+  }
+  install_bundle >>"$OUT/flatpak-install.log" 2>&1 \
     || { bundle_diag; gh_error_tail "flatpak-install.log" "$OUT/flatpak-install.log" 40; die "Flatpak install failed"; }
   as_user flatpak list --columns=application,version,origin > "$OUT/flatpak-list.txt" 2>&1 || true
+  # The bus read its service files before Characters was installed.
+  as_user busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig \
+    || log "note: the session bus did not reload its configuration"
 
   # ---- (d) start Compass, type smile ----------------------------------------
   for _ in $(seq 1 60); do
@@ -762,8 +830,11 @@ fi"; then
   guest "cat /tmp/compass-engine.err" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' > "$OUT/engine.log" || true
   guest "cat /tmp/compass-ui.err" 2>/dev/null > "$OUT/ui.log" || true
   as_user flatpak run $APP query --json smile > "$OUT/query-smile.json" 2>&1 || true
+  as_user flatpak info org.gnome.Characters > "$OUT/characters-info.txt" 2>&1 || true
+  as_user busctl --user list 2>&1 | grep -i gnome > "$OUT/busctl-gnome.txt" || true
+  guest "journalctl _UID=$uidn --no-pager" > "$OUT/journal-user.txt" 2>&1 || true
   # TODO(#556): run `checks.sh search-providers` in the guest. It assumes the
-  # `compass` flatpak installation and a system-wide install, not this --user one.
+  # `compass` flatpak installation and a system-wide install, and this one may be --user.
 
 
 }
