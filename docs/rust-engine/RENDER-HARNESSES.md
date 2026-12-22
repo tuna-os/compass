@@ -245,19 +245,26 @@ guest (`fakevm.py`) and proves each of those paths, hangs and a late shell
 included, without a VM; `scripts/tier2/spike-selftest.py` does the same for the
 headless spike's readiness probes.
 
-**GNOME OS search providers (#556).** `scripts/vmtest/gnomeos-search-providers.sh`
-is a dispatch-only, report-only job (`gnomeos-search-providers` in
-`vm-tier.yaml`; Actions → VM tier → Run workflow with `jobs: gnomeos`). It boots
-a GNOME OS 51 disk image in plain QEMU (corral boots bootc images only),
-installs the Flatpak, types `smile` through QMP and uploads screenshots and the
-engine log as the `gnomeos-search-providers` artifact. It fails only when the VM
-does not boot or the Flatpak does not install. Whether Characters answered is a
-`VERDICT:` line (`ANSWERED`, `NOT ANSWERED` or `UNCOVERED: <reason>`), decided
-from the engine log alone. The verdict and the key evidence (the image digest,
-the provider log lines, a direct D-Bus probe from the Compass sandbox and the
-OCR text of the last screenshot) are published as notice annotations on the
-check run; the screenshots themselves stay in the artifact. The script refuses an unpinned image: pin `GNOMEOS_URL`
-and `GNOMEOS_SHA256`, or tick `gnomeos_allow_unpinned` for the one discovery run that prints the digest.
+**GNOME OS search providers (#556).**
+`scripts/vmtest/gnomeos-search-providers.sh` is a dispatch-only, report-only job
+(`gnomeos-search-providers` in `vm-tier.yaml`; Actions → VM tier → Run workflow
+with `jobs: gnomeos`). It boots the published stable GNOME OS 51 image in plain
+QEMU (corral boots bootc images only) and installs the Flatpak. It then clears
+the welcome window and the overview, waits for the launcher to log an open
+window, types `smile` through QMP and uploads the screenshots, the engine and
+launcher logs and `session.txt` (what was running in the session) as the
+`gnomeos-search-providers` artifact. The launcher runs with `WGPU_BACKEND=gl`
+because of #542. The job fails only when the VM does not boot or the Flatpak
+does not install. Whether Characters answered is a `VERDICT:` line (`ANSWERED`,
+`NOT ANSWERED` or `UNCOVERED: <reason>`), decided from the engine log alone; the
+launcher log only supplies two of the `UNCOVERED` reasons, that the window never
+opened or that it never received the query. The verdict and the key evidence
+(the image digest, the provider log lines, the launcher's last states, the
+session's programs, a direct D-Bus probe from the Compass sandbox and the OCR
+text of the last screenshot) are published as notice annotations on the check
+run; the screenshots themselves stay in the artifact. The script refuses an
+unpinned image: pin `GNOMEOS_URL` and `GNOMEOS_SHA256`, or tick
+`gnomeos_allow_unpinned` for the one discovery run that prints the digest.
 
 ## Playwright mechanics that will bite you
 

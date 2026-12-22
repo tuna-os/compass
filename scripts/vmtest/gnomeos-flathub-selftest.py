@@ -15,7 +15,11 @@ the scope recorded in flathub-remote. `mount` and `chown` are always stubs.
 
 The verdict is ANSWERED only when the engine itself logged a non-empty
 Characters answer: no probe result, OCR text or other provider can produce it,
-and evidence that cannot tell is UNCOVERED, never NOT ANSWERED.
+and evidence that cannot tell is UNCOVERED, never NOT ANSWERED. A launcher that
+never opened, or never received the query, is named as the reason.
+
+The published stable 51 image is preferred to the directory listing. The session
+preparation ends only welcome programs, and always exits 0.
 """
 import os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
@@ -25,6 +29,7 @@ SRC = (HERE / "gnomeos-search-providers.sh").read_text()
 FH = re.search(r"<<'FH'\n(.*?)\nFH\n", SRC, re.S).group(1)
 CP = re.search(r"<<'CP'\n(.*?)\nCP\n", SRC, re.S).group(1)
 RUN = re.search(r"<<'RUN'\n(.*?)\nRUN\n", SRC, re.S).group(1)
+PS = re.search(r"<<'PS'\n(.*?)\nPS\n", SRC, re.S).group(1)
 
 FLATPAK = r"""#!/bin/sh
 echo "flatpak $*" >> "$STUB_LOG"
@@ -332,6 +337,158 @@ def check_answered_only_when_the_engine_logged_a_characters_answer():
         assert verdict(engine_log=DISCOVERED + calc, **note) == unknown + "the engine never answered a ping"
 
 
+def state(query, window="open"):
+    return (f'{ENGINE}DEBUG compass_ui::state: query="{query}" results=0 selected=0 '
+            f"selected_title=none panel=closed window={window}\n")
+
+
+def check_verdict_names_a_launcher_that_never_opened_or_never_got_the_query():
+    unknown = "VERDICT: UNCOVERED: the launcher "
+    never_opened, no_query = unknown + "window never opened", unknown + "never received the query smile"
+    for ui in ("", "thread 'main' panicked at wgpu\n", state("", "hidden")):
+        assert verdict(engine_log=DISCOVERED, ui_log=ui) == never_opened, ui
+    typed = state("") + state("smil")
+    assert verdict(engine_log=DISCOVERED, ui_log=typed) == no_query
+    # Another provider answering `smil` says nothing about `smile`.
+    calc = answered("org.gnome.Calculator", 1)
+    assert verdict(engine_log=DISCOVERED + calc, ui_log=typed) == no_query
+    received = typed + state("smile")
+    assert verdict(engine_log=DISCOVERED, ui_log=received) == (
+        "VERDICT: UNCOVERED: engine.log shows no provider activity")
+    assert verdict(engine_log=DISCOVERED + calc, ui_log=received) == "VERDICT: NOT ANSWERED"
+    # ANSWERED stays the engine log's alone.
+    for ui in ("", typed, received, None):
+        assert verdict(engine_log=DISCOVERED + answered(CHARS, 5), ui_log=ui) == "VERDICT: ANSWERED"
+
+
+STABLE = "https://os.gnome.org/download/stable/51/gnome_os_x86_64.iso"
+
+
+def resolved(stable_ok):
+    """resolve_gnomeos_url with a curl that lists 51.rc and maybe has the stable link."""
+    curl = (
+        "curl() {\n"
+        '  local url="${!#}"\n'
+        '  case "$url" in\n'
+        f"    {STABLE}) return {0 if stable_ok else 22} ;;\n"
+        "    https://download.gnome.org/gnomeos/) echo '<a href=\"51.rc/\">' ;;\n"
+        "    https://download.gnome.org/gnomeos/51.rc/) echo '<a href=\"gnome_os_51.rc-x86_64.iso\">' ;;\n"
+        "    https://download.gnome.org/gnomeos/51.rc/*.iso) return 0 ;;\n"
+        "    *) return 22 ;;\n"
+        "  esac\n}\n")
+    script = ("set -euo pipefail\n" + curl + extract_function(SRC, name="resolve_gnomeos_url")
+              + "\nresolve_gnomeos_url\n")
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+def check_the_stable_51_image_is_preferred_to_the_release_candidate():
+    assert resolved(True) == STABLE
+    assert resolved(False) == "https://download.gnome.org/gnomeos/51.rc/gnome_os_51.rc-x86_64.iso"
+
+
+def prepare(temp, stage, stubs, user="compass"):
+    """prepare-session.sh with only `stubs` on PATH: (stdout, session.txt)."""
+    temp = Path(temp)
+    bindir = temp / "bin"
+    bindir.mkdir(exist_ok=True)
+    for name, body in stubs.items():
+        path = bindir / name
+        if body is None:
+            path.symlink_to(shutil.which(name))
+        else:
+            path.write_text("#!/bin/sh\n" + body)
+            path.chmod(0o755)
+    (temp / "proc").mkdir(exist_ok=True)
+    env = {"PATH": str(bindir), "STUB_LOG": str(temp / "log"), "STUB_STATE": str(temp),
+           "COMPASS_AUTOSTART_DIRS": str(temp / "autostart"), "COMPASS_USER_HOME": str(temp / "home"),
+           "COMPASS_PROC_DIR": str(temp / "proc")}
+    r = subprocess.run([shutil.which("sh"), "-c", PS, "sh", stage, user, str(temp / "out")],
+                       env=env, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, (stage, r.stdout, r.stderr)
+    report = temp / "out" / "session.txt"
+    return r.stdout, report.read_text() if report.exists() else ""
+
+
+def check_session_preparation_carries_on_when_every_tool_is_missing():
+    for with_out in (True, False):
+        with tempfile.TemporaryDirectory() as temp:
+            autostart = Path(temp) / "autostart"
+            autostart.mkdir()
+            (autostart / "org.gnome.Tour.desktop").write_text("[Desktop Entry]\nExec=gnome-tour\n")
+            if with_out:
+                (Path(temp) / "out").mkdir()
+            out, _ = prepare(temp, "autostart", {})
+            assert "note: could not mask org.gnome.Tour.desktop" in out, out
+            assert "note: could not turn off GNOME Shell's welcome dialog" in out, out
+            out, report = prepare(temp, "settle", {})
+            for tool in ("journalctl", "loginctl", "gdbus or busctl"):
+                assert f"note: no {tool}" in out, out
+            assert ("note: no loginctl" in report) == with_out, report
+
+
+def check_session_preparation_masks_only_welcome_autostart_entries():
+    with tempfile.TemporaryDirectory() as temp:
+        autostart = Path(temp) / "autostart"
+        autostart.mkdir()
+        entries = {"gnome-initial-setup-first-login.desktop": "/usr/libexec/gnome-initial-setup",
+                   "live.desktop": "gnomeos-installer --live", "keyring.desktop": "gnome-keyring-daemon"}
+        for name, command in entries.items():
+            (autostart / name).write_text(f"[Desktop Entry]\nExec={command}\n")
+        _, report = prepare(temp, "autostart", {
+            "mkdir": None, "id": "echo 4242\n", "chown": 'echo "chown $*" >> "$STUB_LOG"\n'})
+        masks = Path(temp) / "home/.config/autostart"
+        assert sorted(p.name for p in masks.iterdir()) == [
+            "gnome-initial-setup-first-login.desktop", "live.desktop"]
+        assert all("Hidden=true" in p.read_text() for p in masks.iterdir())
+        assert f"chown compass:compass {masks} {masks}/live.desktop" in (Path(temp) / "log").read_text()
+        assert "keyring.desktop: gnome-keyring-daemon" in report, report
+
+
+def check_session_preparation_ends_the_welcome_window_and_closes_the_overview():
+    """Two real processes stand in for the session's, behind a fake /proc."""
+    stubs = {
+        "id": "echo 4242\n", "sleep": "exit 0\n", "readlink": None, "mkdir": None, "env": None,
+        "runuser": RUNUSER.split("\n", 1)[1],
+        "journalctl": "echo 'gnome-shell[9]: GNOME Shell started at now'\n",
+        "loginctl": 'echo "loginctl $*" >> "$STUB_LOG"\n'
+                    'case "$*" in list-sessions*) echo "1 1000 live seat0 5 user tty1"; echo "2 4242 compass seat0 6 user tty2";;\n'
+                    '  activate*) echo > "$STUB_STATE/activated";;\n'
+                    '  show-seat*) if [ -e "$STUB_STATE/activated" ]; then echo 2; else echo 1; fi;;\n'
+                    '  "show-session 1 -p Name"*) echo live;; "show-session 1 -p User"*) echo 1000;;\n'
+                    '  "show-session 2 -p Name"*) echo compass;; "show-session 2 -p User"*) echo 4242;; esac\n',
+        "busctl": 'case "$*" in *set-property*"OverviewActive b false") echo > "$STUB_STATE/closed";;\n'
+                  '  *get-property*) if [ -e "$STUB_STATE/closed" ]; then echo "b false"; else echo "b true"; fi;; esac\n',
+    }
+    with tempfile.TemporaryDirectory() as temp:
+        sleeper = shutil.which("sleep")
+        children = {}
+        try:
+            for name, uid in (("gnome-tour", 1000), ("gnome-shell", 4242), ("gnome-installer", 0)):
+                child = children[name] = subprocess.Popen([sleeper, "300"])
+                entry = Path(temp) / "proc" / str(child.pid)
+                entry.mkdir(parents=True)
+                (entry / "comm").write_text(name[:15] + "\n")
+                (entry / "status").write_text(f"Name:\t{name}\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n")
+                (entry / "exe").symlink_to(f"/usr/bin/{name}")
+            _, report = prepare(temp, "settle", stubs)
+            assert children["gnome-tour"].wait(timeout=10) == -15
+            # Not a welcome program, and not a process of the graphical session.
+            assert children["gnome-shell"].poll() is None
+            assert children["gnome-installer"].poll() is None
+        finally:
+            for child in children.values():
+                child.kill()
+                child.wait()
+        assert "note: seat0's active session belongs to live, not compass" in report, report
+        assert "loginctl activate 2" in (Path(temp) / "log").read_text()
+        assert "seat0: active session 2, user compass" in report, report
+        assert "OverviewActive before: b true\n" in report, report
+        assert "OverviewActive after: b false\n" in report, report
+        assert "|gnome-shell|/usr/bin/gnome-shell" in report, report
+
+
 def probe(ini, gdbus=True, mode=()):
     """characters-probe.sh against a stub flatpak: (stdout, the gdbus argument list)."""
     with tempfile.TemporaryDirectory() as temp:
@@ -371,9 +528,10 @@ def check_probe_reads_the_ini_and_records_every_failure():
 
 def check_evidence_is_published_as_bounded_notices():
     """Missing files never abort, and each file's text stays on its annotation's line."""
-    names = ("gh_annotate", "not_reachable_counts", "provider_lines", "publish_evidence")
+    names = ("gh_annotate", "not_reachable_counts", "provider_lines", "launcher_query_line",
+             "launcher_lines", "session_lines", "publish_evidence")
     script = "\n".join(
-        ["set -euo pipefail", 'OUT="$1"', "VERDICT=V CHANNEL=ssh GNOMEOS_URL=U actual=S",
+        ["set -euo pipefail", 'OUT="$1"', "VERDICT=V CHANNEL=ssh GNOMEOS_URL=U GNOMEOS_FINAL_URL=F actual=S",
          re.search(r"(?m)^gh_notice\(\) .*$", SRC).group(0),
          *(extract_function(SRC, name=n) for n in names), "publish_evidence"])
     with tempfile.TemporaryDirectory() as temp:
@@ -385,16 +543,23 @@ def check_evidence_is_published_as_bounded_notices():
             assert all(l.startswith("::notice title=gnomeos::") for l in lines), lines
             return lines
 
-        assert len(publish()) == 6
+        assert len(publish()) == 7
         out = Path(temp)
         (out / "FAILURE").write_text("50%\n::error::x\n")
-        (out / "ui.log").write_text("x" * 9000)
+        (out / "ui.log").write_text(
+            "MESA: noise\nradv: noise\nthread 'main' panicked at x\n" + state("smile") * 9 + "x" * 9000)
+        (out / "session.txt").write_text(
+            "autostart: /etc/xdg/autostart/some-entry.desktop: some-entry --daemon\n" * 500 + "note: seat0 is odd\n" + "77|try-gnome|/usr/bin/gjs\n78|gnome-session-b|/usr/libexec/gnome-session-binary\n")
         (out / "engine.log").write_text(
             answered("org.gnome.Calculator", 1) * 60 + unreachable("org.gnome.Weather") + answered(CHARS, 5))
         lines = publish()
         assert lines[-1].endswith("FAILURE:%0A50%25%0A::error::x"), lines[-1]
         assert max(map(len, lines)) < 3300, [len(l) for l in lines]
         assert "1 org.gnome.Weather" in lines[2] and f"provider={CHARS} results=5" in lines[2], lines[2]
+        launcher, session = lines[5], lines[6]
+        assert 'query="smile": yes' in launcher and "panicked at x" in launcher, launcher
+        assert launcher.count("compass_ui::state") == 5 and "noise" not in launcher, launcher
+        assert "note: seat0 is odd" in session and "gnome-session-binary try-gnome(gjs)" in session, session
 
 
 def main():
@@ -448,6 +613,11 @@ def main():
     check_system_scope()
     check_bundle_scope()
     check_answered_only_when_the_engine_logged_a_characters_answer()
+    check_verdict_names_a_launcher_that_never_opened_or_never_got_the_query()
+    check_the_stable_51_image_is_preferred_to_the_release_candidate()
+    check_session_preparation_carries_on_when_every_tool_is_missing()
+    check_session_preparation_masks_only_welcome_autostart_entries()
+    check_session_preparation_ends_the_welcome_window_and_closes_the_overview()
     check_probe_reads_the_ini_and_records_every_failure()
     check_evidence_is_published_as_bounded_notices()
     print("ok")
