@@ -267,7 +267,9 @@ fn parse_time_to_seconds(text: &str) -> Result<u64, String> {
         unit => return Err(format!("Unknown time unit: {unit}")),
     };
 
-    Ok(value * multiplier)
+    value
+        .checked_mul(multiplier)
+        .ok_or_else(|| format!("Time value is too large: {text}"))
 }
 
 fn parse_argument(json: &str) -> Result<ScriptArgument, String> {
@@ -650,6 +652,15 @@ mod tests {
                 "{value} should be {seconds} seconds"
             );
         }
+    }
+
+    #[test]
+    fn a_refresh_time_too_large_to_count_in_seconds_is_refused() {
+        let source = "# @raycast.schemaVersion 1\n# @raycast.title T\n# @raycast.mode inline\n# @raycast.refreshTime 99999999999999999d\n";
+        assert_eq!(
+            ScriptCommand::parse(source).unwrap_err(),
+            "Failed to parse refreshTime: Time value is too large: 99999999999999999d"
+        );
     }
 
     #[test]

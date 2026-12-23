@@ -8,6 +8,7 @@ use std::path::Path;
 
 use compass_core::config::{self, ConfigError, default_document};
 use compass_core::favicon::Service;
+use compass_core::script_command::ScriptCommand;
 use compass_core::{AppIndex, Config, FrecencyRecord, JsonFrecencyStore};
 use proptest::prelude::*;
 use serde_json::{Map, Value};
@@ -594,5 +595,31 @@ proptest! {
             serde_json::to_value(config).unwrap()
         };
         prop_assert_eq!(read(&commented), read(&plain));
+    }
+}
+
+proptest! {
+    #![proptest_config(regressions(512, "tests/regressions/properties.txt"))]
+
+    /// Any digits-plus-unit refresh time parses without a panic: to the exact number of
+    /// seconds when that fits in a `u64`, and to an error when it does not.
+    #[test]
+    fn a_refresh_time_is_its_exact_product_or_an_error(
+        digits in "[0-9]{1,30}",
+        (unit, multiplier) in prop_oneof![
+            Just(("", 1_u128)),
+            Just(("s", 1)),
+            Just(("m", 60)),
+            Just(("h", 3600)),
+            Just(("d", 86400)),
+        ],
+    ) {
+        let source = format!(
+            "# @raycast.schemaVersion 1\n# @raycast.title T\n# @raycast.mode inline\n# @raycast.refreshTime {digits}{unit}\n"
+        );
+        // Thirty digits of days fit in a `u128`, so the expected product cannot overflow.
+        let exact = digits.parse::<u128>().unwrap() * multiplier;
+        let parsed = ScriptCommand::parse(&source).ok().map(|command| command.refresh_time);
+        prop_assert_eq!(parsed, u64::try_from(exact).ok().map(Some));
     }
 }
