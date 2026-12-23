@@ -657,7 +657,8 @@ and launches it with its arguments otherwise. Declared differences:
   `default`s, rather than the C++'s `settings.json` template.
 - `theme check` and `theme paths` are registered in the C++ but commented out; here they work.
 - `version`'s commit and provenance come from `COMPASS_GIT_COMMIT` and `COMPASS_PROVENANCE` at build
-  time, `unknown` and `local` without them.
+  time, `unknown` and `local` without them. The AppImage and Flatpak builds set both, and their
+  smoke test requires them.
 
 **`src/builtins/calculator`.** Calculator History is a builtin (`commands:calculator-history`),
 served by IPC v17 `CalculatorHistory`, `AddCalculatorRecord` and `EditCalculatorHistory`. The rows

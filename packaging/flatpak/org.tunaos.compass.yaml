@@ -184,8 +184,15 @@ modules:
     build-options:
       env:
         CARGO_NET_OFFLINE: 'true'
+        COMPASS_PROVENANCE: flatpak
     build-commands:
-      - cargo --offline build --release --locked -p compass -p compass-sandbox -p compass-browser-host --bins
+      # `compass version` names the commit. A source tree git cannot read (a tarball, a linked
+      # worktree) leaves the variable unset, not empty, so the build reports `unknown`.
+      - |
+        if commit="$(git -c safe.directory='*' rev-parse HEAD)"; then
+          export COMPASS_GIT_COMMIT="$commit"
+        fi
+        cargo --offline build --release --locked -p compass -p compass-sandbox -p compass-browser-host --bins
       # The same install the AppImage, Arch and Nix packages run, so every output ships the
       # same files in the same places (Suite 5, scripts/packaging/smoke.sh, checks them):
       #   bin/compass
