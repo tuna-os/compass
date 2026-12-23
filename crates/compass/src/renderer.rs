@@ -52,6 +52,14 @@ fn restart(exe: &Path, args: impl Iterator<Item = OsString>, fallback: Fallback)
 mod tests {
     use super::*;
 
+    /// Otherwise applications would inherit a renderer the person never chose.
+    #[test]
+    fn every_fallback_is_one_the_app_launcher_takes_back_out() {
+        for fallback in [Fallback::Gl, Fallback::TinySkia] {
+            assert!(compass_platform_linux::RENDERER_FALLBACKS.contains(&fallback.env()));
+        }
+    }
+
     #[test]
     fn the_restart_keeps_the_command_line_and_adds_the_renderer() {
         for (fallback, name, value) in [
