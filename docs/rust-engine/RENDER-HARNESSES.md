@@ -249,13 +249,21 @@ headless spike's readiness probes.
 `scripts/vmtest/gnomeos-search-providers.sh` is a dispatch-only, report-only job
 (`gnomeos-search-providers` in `vm-tier.yaml`; Actions → VM tier → Run workflow
 with `jobs: gnomeos`). It boots the published stable GNOME OS 51 image in plain
-QEMU (corral boots bootc images only) and installs the Flatpak. It then clears
+QEMU (corral boots bootc images only). When that image shows no sign of life
+within `BOOT_ALIVE_S` (360 seconds: no ssh, and nothing from our own units on the
+serial console), or QEMU exits, the job boots the 51.rc image instead, whose
+digest is pinned in the script and always checked. One warning annotation then
+says why the first image did not boot, and its `serial-`, `console-` and `qemu-`
+logs and `boot-failure-` screenshot are kept in the artifact under its version
+(`serial-51.2.log`). The verdict and `summary.md` name the image that ran and say
+when it was the fallback. A `GNOMEOS_URL` set by hand is the only image tried.
+Once a guest is up, the job installs the Flatpak. It then clears
 the welcome window and the overview, waits for the launcher to log an open
 window, types `smile` through QMP and uploads the screenshots, the engine and
 launcher logs and `session.txt` (what was running in the session) as the
 `gnomeos-search-providers` artifact. The launcher runs with `WGPU_BACKEND=gl`
-because of #542. The job fails only when the VM does not boot or the Flatpak
-does not install. Whether Characters answered is a `VERDICT:` line (`ANSWERED`,
+because of #542. The job fails only when no image boots, an image fails its
+digest check, or the Flatpak does not install. Whether Characters answered is a `VERDICT:` line (`ANSWERED`,
 `NOT ANSWERED` or `UNCOVERED: <reason>`), decided from the engine log alone; the
 launcher log only supplies two of the `UNCOVERED` reasons, that the window never
 opened or that it never received the query. The verdict and the key evidence
