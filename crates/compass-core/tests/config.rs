@@ -491,6 +491,40 @@ fn malformed_json_names_the_problem_and_where_it_is() {
 }
 
 #[test]
+fn comments_and_trailing_commas_are_accepted() {
+    let config = parse(
+        "// Written by hand\n{\n  \"launcher\": {\n    /* a few\n       results */\n    \"max_results\": 2, // two\n    \"hotkey\": \"Super+//,}\",\n  },\n}\n",
+    );
+    assert_eq!(config.launcher().max_results(), 2);
+    assert_eq!(config.launcher().hotkey(), "Super+//,}");
+}
+
+#[test]
+fn a_file_of_only_comments_is_an_empty_file() {
+    assert_all_defaults(&parse("// nothing set yet\n/* or here */\n"));
+}
+
+#[test]
+fn an_error_after_a_comment_is_reported_where_it_is() {
+    let path = Path::new("/test/compass.json");
+    for (json, at) in [
+        ("// é\n{\n  /* é */ \"launcher\": nope\n}", (3, 25)),
+        ("/* one\n   two */\n{\"a\": 1,,}", (3, 9)),
+        ("{,}", (1, 2)),
+        ("{\"a\": [,]}", (1, 8)),
+        ("{'a': 1}", (1, 2)),
+        ("{\"a\": 1 \"b\": 2}", (1, 9)),
+        ("{\"a\": 1, /* never closed", (1, 10)),
+    ] {
+        let err = Config::parse(json, path).unwrap_err();
+        let ConfigError::Parse { line, column, .. } = err else {
+            panic!("expected a parse error for {json}, got {err:?}");
+        };
+        assert_eq!((line, column), at, "{json}");
+    }
+}
+
+#[test]
 fn a_wrongly_typed_field_is_reported_and_the_rest_is_kept() {
     let (config, issues) = Config::parse_checked(
         r#"{"launcher": {"max_results": "lots", "hotkey": "alt+space"}}"#,

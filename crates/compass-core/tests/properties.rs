@@ -428,3 +428,30 @@ proptest! {
         prop_assert_eq!(parse_gvariant_strv(&printed), Some(items));
     }
 }
+
+proptest! {
+    #![proptest_config(regressions(256, "tests/regressions/properties.txt"))]
+
+    /// Comments between the tokens of a document and a comma after the last
+    /// member never change what it is read as, whatever its strings hold.
+    #[test]
+    fn comments_and_trailing_commas_do_not_change_the_configuration(
+        entries in proptest::collection::btree_map("[a-z]{1,6}", "[/*,\\]}\"\\\\ \na-c\u{e9}]{0,10}", 1..5),
+        line in "[^\r\n]{0,10}",
+        block in "[^*]{0,10}",
+    ) {
+        let plain = serde_json::to_string(&entries).unwrap();
+        let mut commented = format!("//{line}\n{{");
+        for (key, value) in &entries {
+            let (key, value) = (serde_json::to_string(key).unwrap(), serde_json::to_string(value).unwrap());
+            commented.push_str(&format!("{key}/*{block}*/:{value}//{line}\n,/*{block}*/"));
+        }
+        commented.push('}');
+        let path = Path::new("compass.json");
+        let read = |text: &str| {
+            let (config, _) = Config::parse_layered(text, path, None).unwrap();
+            serde_json::to_value(config).unwrap()
+        };
+        prop_assert_eq!(read(&commented), read(&plain));
+    }
+}
