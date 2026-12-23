@@ -94,6 +94,29 @@ fn a_match_at_the_start_of_the_text_is_a_token_start() {
 }
 
 #[test]
+fn an_inner_match_on_a_multi_byte_character_is_found_without_panicking() {
+    assert_eq!(substring_match("naïveté.txt", "é"), SubstringMatch::Inner);
+    assert_eq!(substring_match("NAÏVETÉ.TXT", "é"), SubstringMatch::Inner);
+    assert_eq!(
+        substring_match("v2отчёт.pdf", "отчёт"),
+        SubstringMatch::Inner
+    );
+    assert_eq!(substring_match_multiplier("/home/u/naïveté.txt", "é"), 1.05);
+}
+
+#[test]
+fn a_token_start_after_a_multi_byte_inner_match_still_wins() {
+    assert_eq!(
+        substring_match("café-été.txt", "é"),
+        SubstringMatch::TokenStart
+    );
+    assert_eq!(
+        substring_match("v2отчёт-отчёт.pdf", "отчёт"),
+        SubstringMatch::TokenStart
+    );
+}
+
+#[test]
 fn a_match_after_a_separator_is_a_token_start() {
     // This is what separates `report` in `report-2024.pdf` from `report` in
     // `finalreport.pdf`.
