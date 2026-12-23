@@ -60,12 +60,13 @@ pub enum Message {
         /// Stable application keys, in backend ranking order, or a failure.
         result: Result<Vec<String>, String>,
     },
-    /// External `SearchProvider2` results arrived for `generation`.
+    /// External `SearchProvider2` results arrived for `generation`: all those
+    /// so far, with more to ask for while providers are still answering.
     ProviderSearchCompleted {
         /// Generation captured when the debounced request started.
         generation: u64,
         /// Grouped results from enabled providers, or a failure.
-        result: Result<Vec<crate::backend::SearchProviderGroup>, String>,
+        result: Result<crate::backend::SearchProviderResults, String>,
     },
     /// Discovered `SearchProvider2` providers loaded for the settings view.
     SearchProvidersLoaded(Result<Vec<crate::backend::SearchProviderSummary>, String>),

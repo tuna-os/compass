@@ -13,9 +13,9 @@ use std::time::Duration;
 use compass_ipc::Request;
 use compass_ui::backend::{
     ApplicationBackend, BackendFuture, DmenuList, ExtensionDraft, ExtensionStart,
-    ExtensionViewState, FileResults, FileRow, ProgramList, ScriptOutputState, SearchProviderGroup,
-    SearchProviderHit, SearchProviderIcon, SearchProviderSummary, Shortcut, ShortcutDraft, Snippet,
-    SnippetDraft,
+    ExtensionViewState, FileResults, FileRow, ProgramList, ScriptOutputState, SearchProviderCursor,
+    SearchProviderGroup, SearchProviderHit, SearchProviderIcon, SearchProviderResults,
+    SearchProviderSummary, Shortcut, ShortcutDraft, Snippet, SnippetDraft,
 };
 
 use super::{
@@ -993,42 +993,19 @@ impl ApplicationBackend for DaemonBackend {
         })
     }
 
-    fn search_providers(&self, query: String) -> BackendFuture<'_, Vec<SearchProviderGroup>> {
-        Box::pin(async move {
-            match self
-                .ask_within(
-                    Request::SearchProviders { query },
-                    "Searching application providers",
-                    SEARCH_PROVIDERS_TIMEOUT,
-                )
-                .await?
-            {
-                compass_ipc::Response::SearchProviderResults { groups } => Ok(groups
-                    .into_iter()
-                    .map(|group| SearchProviderGroup {
-                        provider_id: group.provider_id,
-                        desktop_id: group.desktop_id,
-                        results: group
-                            .results
-                            .into_iter()
-                            .map(|hit| SearchProviderHit {
-                                id: hit.id,
-                                name: hit.name,
-                                description: hit.description,
-                                icon: hit.icon.map(|icon| match icon {
-                                    compass_ipc::SearchProviderIcon::Themed(name) => {
-                                        SearchProviderIcon::Themed(name)
-                                    }
-                                    compass_ipc::SearchProviderIcon::File(path) => {
-                                        SearchProviderIcon::File(path)
-                                    }
-                                }),
-                            })
-                            .collect(),
-                    })
-                    .collect()),
-                other => Err(format!("Unexpected answer from the engine: {other:?}")),
-            }
+    fn search_providers(&self, query: String) -> BackendFuture<'_, SearchProviderResults> {
+        self.search_provider_results(Request::SearchProviders { query })
+    }
+
+    fn more_search_provider_results(
+        &self,
+        cursor: SearchProviderCursor,
+    ) -> BackendFuture<'_, SearchProviderResults> {
+        self.search_provider_results(Request::MoreSearchProviderResults {
+            cursor: compass_ipc::SearchProviderCursor {
+                search: cursor.search,
+                answered: cursor.answered,
+            },
         })
     }
 
@@ -1075,6 +1052,58 @@ impl ApplicationBackend for DaemonBackend {
                 other => Err(format!("Unexpected answer from the engine: {other:?}")),
             }
         })
+    }
+}
+
+impl DaemonBackend {
+    /// Sends `request`, which is answered with search providers' results.
+    fn search_provider_results(
+        &self,
+        request: Request,
+    ) -> BackendFuture<'_, SearchProviderResults> {
+        Box::pin(async move {
+            match self
+                .ask_within(
+                    request,
+                    "Searching application providers",
+                    SEARCH_PROVIDERS_TIMEOUT,
+                )
+                .await?
+            {
+                compass_ipc::Response::SearchProviderResults { groups, more } => {
+                    Ok(SearchProviderResults {
+                        groups: groups.into_iter().map(search_provider_group).collect(),
+                        more: more.map(|cursor| SearchProviderCursor {
+                            search: cursor.search,
+                            answered: cursor.answered,
+                        }),
+                    })
+                }
+                other => Err(format!("Unexpected answer from the engine: {other:?}")),
+            }
+        })
+    }
+}
+
+fn search_provider_group(group: compass_ipc::SearchProviderGroup) -> SearchProviderGroup {
+    SearchProviderGroup {
+        provider_id: group.provider_id,
+        desktop_id: group.desktop_id,
+        results: group
+            .results
+            .into_iter()
+            .map(|hit| SearchProviderHit {
+                id: hit.id,
+                name: hit.name,
+                description: hit.description,
+                icon: hit.icon.map(|icon| match icon {
+                    compass_ipc::SearchProviderIcon::Themed(name) => {
+                        SearchProviderIcon::Themed(name)
+                    }
+                    compass_ipc::SearchProviderIcon::File(path) => SearchProviderIcon::File(path),
+                }),
+            })
+            .collect(),
     }
 }
 

@@ -166,7 +166,7 @@ async fn engine_queries_refines_activates_and_excludes_self() {
     )
     .await;
     match first {
-        Response::SearchProviderResults { groups } => {
+        Response::SearchProviderResults { groups, .. } => {
             assert_eq!(groups.len(), 1);
             assert_eq!(groups[0].results.len(), 2);
             assert_eq!(groups[0].results[0].name, "Letter doc-1");
@@ -182,7 +182,7 @@ async fn engine_queries_refines_activates_and_excludes_self() {
     )
     .await;
     match second {
-        Response::SearchProviderResults { groups } => {
+        Response::SearchProviderResults { groups, .. } => {
             assert_eq!(groups.len(), 1);
             assert_eq!(groups[0].results.len(), 1);
             assert_eq!(groups[0].results[0].id, "doc-1");
@@ -272,7 +272,9 @@ impl NamedProvider {
             .collect()
     }
 
-    fn activate_result(&self, _id: String, _terms: Vec<String>, _timestamp: u32) {}
+    async fn activate_result(&self, _id: String, _terms: Vec<String>, _timestamp: u32) {
+        tokio::time::sleep(self.delay).await;
+    }
 
     fn launch_search(&self, _terms: Vec<String>, _timestamp: u32) {}
 }
@@ -302,6 +304,23 @@ async fn serve_named(
         default_disabled: label.starts_with("Opt"),
     };
     (connection, info)
+}
+
+/// Asks for the rest of a search until every provider has answered or timed
+/// out, and returns the last answer's groups.
+async fn finished(
+    state: &Arc<RwLock<EngineState>>,
+    mut answer: Response,
+) -> Vec<compass_ipc::SearchProviderGroup> {
+    loop {
+        match answer {
+            Response::SearchProviderResults { groups, more: None } => return groups,
+            Response::SearchProviderResults {
+                more: Some(cursor), ..
+            } => answer = handle(state, Request::MoreSearchProviderResults { cursor }).await,
+            other => panic!("unexpected SearchProviders answer: {other:?}"),
+        }
+    }
 }
 
 /// GNOME's switches decide which providers answer and in what order, and a
@@ -384,19 +403,15 @@ async fn gnome_switches_order_and_a_slow_provider_shape_the_answer() {
         },
     )
     .await;
+    let groups = finished(&state, answer).await;
     let waited = started.elapsed();
-    match answer {
-        Response::SearchProviderResults { groups } => {
-            let order: Vec<_> = groups
-                .iter()
-                .map(|group| group.provider_id.as_str())
-                .collect();
-            // `sort-order` first (OptIn; Files is disabled), then the rest by
-            // desktop id; Slow timed out.
-            assert_eq!(order, ["org.mock.OptIn", "org.mock.Calculator"]);
-        }
-        other => panic!("unexpected SearchProviders answer: {other:?}"),
-    }
+    let order: Vec<_> = groups
+        .iter()
+        .map(|group| group.provider_id.as_str())
+        .collect();
+    // `sort-order` first (OptIn; Files is disabled), then the rest by desktop
+    // id; Slow timed out.
+    assert_eq!(order, ["org.mock.OptIn", "org.mock.Calculator"]);
     assert!(
         waited < Duration::from_secs(5),
         "the answer waited {waited:?} for the slow provider"
@@ -417,6 +432,96 @@ async fn gnome_switches_order_and_a_slow_provider_shape_the_answer() {
     );
 
     drop(servers);
+}
+
+/// A provider that has answered is shown before one that never answers has used
+/// up its time, and opening a result in an application slower than that time
+/// is acknowledged, not reported as a failure.
+#[tokio::test]
+async fn an_answer_is_shown_while_a_provider_that_never_answers_is_still_asked() {
+    let Some(bus) =
+        bus::start_or_skip("an_answer_is_shown_while_a_provider_that_never_answers_is_still_asked")
+    else {
+        return;
+    };
+    let (_files, files) = serve_named(bus.address(), "Files", Duration::ZERO).await;
+    let (_never, never) = serve_named(bus.address(), "Never", Duration::from_secs(3600)).await;
+    let client_conn = zbus::connection::Builder::address(bus.address())
+        .unwrap()
+        .build()
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let state = Arc::new(RwLock::new(EngineState::with_index(
+        AppIndex::builder().dir(dir.path()).build(),
+        Box::new(JsonFrecencyStore::in_memory(Arc::new(SystemClock))),
+        SocketPath::exact(dir.path().join("ipc.sock")),
+        50,
+    )));
+    state
+        .read()
+        .await
+        .set_search_providers(vec![never, files], Some(client_conn), None)
+        .await;
+
+    let started = Instant::now();
+    let first = handle(
+        &state,
+        Request::SearchProviders {
+            query: "anything".to_owned(),
+        },
+    )
+    .await;
+    let waited = started.elapsed();
+    let Response::SearchProviderResults { groups, more } = first else {
+        panic!("unexpected SearchProviders answer: {first:?}");
+    };
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].provider_id, "org.mock.Files");
+    assert!(
+        waited < compass_search_provider::DEFAULT_TIMEOUT,
+        "the answer waited {waited:?}, until the other provider timed out"
+    );
+    let cursor = more.expect("the other provider is still being asked");
+    let rest = handle(&state, Request::MoreSearchProviderResults { cursor }).await;
+    assert_eq!(
+        rest,
+        Response::SearchProviderResults { groups, more: None },
+        "a provider that timed out ends the search and keeps the other's results"
+    );
+
+    // Replacing a search ends it at once for whoever still waits on it.
+    let ask = |query: &str| {
+        handle(
+            &state,
+            Request::SearchProviders {
+                query: query.to_owned(),
+            },
+        )
+    };
+    let Response::SearchProviderResults {
+        more: Some(stale), ..
+    } = ask("something").await
+    else {
+        panic!("the provider that never answers is still being asked");
+    };
+    ask("else").await;
+    let refused = handle(&state, Request::MoreSearchProviderResults { cursor: stale }).await;
+    assert!(
+        matches!(refused, Response::Error(ref error) if error.kind == compass_ipc::ErrorKind::BadRequest),
+        "{refused:?}"
+    );
+
+    let opened = handle(
+        &state,
+        Request::ActivateSearchProviderResult {
+            provider_id: "org.mock.Never".to_owned(),
+            result_id: "Never-1".to_owned(),
+            terms: vec!["anything".to_owned()],
+        },
+    )
+    .await;
+    assert!(matches!(opened, Response::Ack), "{opened:?}");
 }
 
 /// A provider the bus does not know (a Flatpak without its `--talk-name`) is
@@ -470,12 +575,12 @@ async fn a_provider_the_bus_does_not_know_is_skipped_until_rescan() {
 
     assert_eq!(listed_bus_name().await, None);
     let first = search("budget").await;
-    assert!(matches!(&first, Response::SearchProviderResults { groups } if groups.is_empty()));
+    assert!(matches!(&first, Response::SearchProviderResults { groups, .. } if groups.is_empty()));
     assert_eq!(listed_bus_name().await.as_deref(), Some("org.mock.Late"));
 
     let (_late, _) = serve_named(bus.address(), "Late", Duration::ZERO).await;
     match search("budget plan").await {
-        Response::SearchProviderResults { groups } => {
+        Response::SearchProviderResults { groups, .. } => {
             assert!(
                 groups.is_empty(),
                 "the unreachable provider was queried again"
@@ -569,7 +674,7 @@ async fn an_answer_is_logged_as_a_count_without_the_query_or_the_results() {
     drop(guard);
 
     assert!(
-        matches!(&answer, Response::SearchProviderResults { groups } if groups[0].results.len() == 2),
+        matches!(&answer, Response::SearchProviderResults { groups, .. } if groups[0].results.len() == 2),
         "{answer:?}"
     );
     let log = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();

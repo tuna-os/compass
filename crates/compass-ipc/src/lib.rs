@@ -67,10 +67,11 @@ pub use protocol::{
     MediaPlayerAction, MediaPlayerEntry, OAuthTokenSetEntry, OpenerEntry, PROTOCOL_VERSION,
     PreferenceField, PreferenceFieldKind, ProtocolError, QueryHit, Request, RequestEnvelope,
     Response, ResponseEnvelope, RhaiScriptEntry, RootItemEdit, ScriptArgumentEntry, ScriptEntry,
-    ScriptGrantEntry, SearchProviderGroup, SearchProviderHit, SearchProviderIcon,
-    SearchProviderSummary, ShortcutEntry, SnippetEntry, StoreDetail, StoreEntry, StoreKind,
-    TrayItemInfo, TrayMenuEntry, UpdateOffer, WindowCommand, WindowInfo, WindowManagerCapabilities,
-    WindowOutcome, WindowToggle, WorkspaceApp, WorkspaceEntry, long_poll_deadline,
+    ScriptGrantEntry, SearchProviderCursor, SearchProviderGroup, SearchProviderHit,
+    SearchProviderIcon, SearchProviderSummary, ShortcutEntry, SnippetEntry, StoreDetail,
+    StoreEntry, StoreKind, TrayItemInfo, TrayMenuEntry, UpdateOffer, WindowCommand, WindowInfo,
+    WindowManagerCapabilities, WindowOutcome, WindowToggle, WorkspaceApp, WorkspaceEntry,
+    long_poll_deadline,
 };
 pub use transport::{
     Client, Listener, WindowClient, WindowLink, is_listening, serve_connection,

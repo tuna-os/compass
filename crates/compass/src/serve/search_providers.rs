@@ -6,11 +6,17 @@
 //! Which providers are on and in what order is `compass_core::search_providers`'
 //! policy. Compass's own overview provider and providers without a
 //! `DesktopId` (GNOME Shell skips those too) are never listed. A provider that
-//! does not answer within the client's timeout is left out of that answer;
-//! the launcher shows its own results meanwhile.
+//! does not answer within the client's timeout is left out.
+//!
+//! No provider waits for another. A search runs in its own task and gathers
+//! answers as they arrive; `SearchProviders` is answered with the first, and
+//! `MoreSearchProviderResults` with each later one, until every provider has
+//! answered or run out of time. Only the latest search runs: a new one stops
+//! the one before it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock as SyncRwLock};
 use std::time::{Duration, Instant};
 
@@ -20,15 +26,19 @@ use compass_core::search_providers::{
     is_provider_enabled, is_subsearch, sort_providers,
 };
 use compass_ipc::{
-    ErrorKind, ProtocolError, Request, Response, SearchProviderGroup, SearchProviderHit,
-    SearchProviderIcon, SearchProviderSummary,
+    ErrorKind, ProtocolError, Request, Response, SearchProviderCursor, SearchProviderGroup,
+    SearchProviderHit, SearchProviderIcon, SearchProviderSummary,
 };
-use compass_search_provider::{Icon, ProviderInfo, SearchProviders};
-use tokio::sync::{Mutex, RwLock};
+use compass_search_provider::{
+    Icon, ProviderAnswer, ProviderInfo, ProviderResults, SearchProviders,
+};
+use futures_util::StreamExt;
+use tokio::sync::{Mutex, RwLock, watch};
+use tokio::task::JoinHandle;
 
 use super::EngineState;
 
-/// How long cached `GetInitialResultSet` / `GetSubsearchResultSet` ids stay
+/// How long a search's `GetInitialResultSet` / `GetSubsearchResultSet` ids stay
 /// eligible for refinement before a fresh `GetInitialResultSet` is issued.
 const SUBSEARCH_TTL: Duration = Duration::from_secs(30);
 
@@ -56,11 +66,57 @@ struct ProviderState {
     unreachable: HashSet<String>,
 }
 
+/// The latest search: still running, or kept so that the next query can
+/// refine it.
 #[derive(Debug)]
-struct SubsearchCache {
+struct LatestSearch {
+    id: u64,
     terms: Vec<String>,
+    started_at: Instant,
+    progress: watch::Receiver<Progress>,
+    task: JoinHandle<()>,
+}
+
+impl Drop for LatestSearch {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// What a search's providers have answered so far.
+#[derive(Debug, Default)]
+struct Progress {
+    /// By the provider's position in the search order, which is not the order
+    /// of arrival.
+    groups: BTreeMap<usize, SearchProviderGroup>,
+    /// Every id each provider returned, for `GetSubsearchResultSet`.
     ids: HashMap<String, Vec<String>>,
-    updated_at: Instant,
+    /// Every provider has answered or run out of time.
+    finished: bool,
+}
+
+impl Progress {
+    fn answered(&self) -> u32 {
+        u32::try_from(self.groups.len()).unwrap_or(u32::MAX)
+    }
+}
+
+/// The groups so far, and how to ask for the rest while there may be more.
+type SearchAnswer = (Vec<SearchProviderGroup>, Option<SearchProviderCursor>);
+
+/// Waits until search `id` has more than `seen` answers or has finished.
+async fn next_answer(id: u64, seen: u32, mut progress: watch::Receiver<Progress>) -> SearchAnswer {
+    // An error means the search was replaced and nothing more is coming.
+    let running = progress
+        .wait_for(|progress| progress.finished || progress.answered() > seen)
+        .await
+        .is_ok();
+    let progress = progress.borrow();
+    let more = (running && !progress.finished).then(|| SearchProviderCursor {
+        search: id,
+        answered: progress.answered(),
+    });
+    (progress.groups.values().cloned().collect(), more)
 }
 
 /// Engine-side manager for external `SearchProvider2` providers.
@@ -68,7 +124,8 @@ pub struct SearchProviderService {
     data_roots: Vec<PathBuf>,
     state: SyncRwLock<ProviderState>,
     connection: Mutex<Option<zbus::Connection>>,
-    subsearch: Mutex<Option<SubsearchCache>>,
+    latest: Mutex<Option<LatestSearch>>,
+    next_search: AtomicU64,
     gnome: Mutex<GnomeCache>,
     timeout: Duration,
 }
@@ -104,7 +161,8 @@ impl SearchProviderService {
                 unreachable: HashSet::new(),
             }),
             connection: Mutex::new(None),
-            subsearch: Mutex::new(None),
+            latest: Mutex::new(None),
+            next_search: AtomicU64::new(0),
             gnome: Mutex::new(GnomeCache::default()),
             timeout: compass_search_provider::DEFAULT_TIMEOUT,
         }
@@ -121,7 +179,8 @@ impl SearchProviderService {
                 unreachable: HashSet::new(),
             }),
             connection: Mutex::new(None),
-            subsearch: Mutex::new(None),
+            latest: Mutex::new(None),
+            next_search: AtomicU64::new(0),
             gnome: Mutex::new(GnomeCache::default()),
             timeout: compass_search_provider::DEFAULT_TIMEOUT,
         }
@@ -168,7 +227,7 @@ impl SearchProviderService {
             guard.unreachable.clear();
         }
         *self.connection.lock().await = connection;
-        *self.subsearch.lock().await = None;
+        *self.latest.lock().await = None;
         *self.gnome.lock().await = GnomeCache {
             settings: gnome,
             read_at: None,
@@ -277,96 +336,118 @@ impl SearchProviderService {
         Ok(provider.clone())
     }
 
-    /// Queries every enabled provider concurrently, reusing `GetSubsearchResultSet`
-    /// when `query` refines the previous query.
-    pub async fn search(&self, query: &str) -> Vec<SearchProviderGroup> {
+    /// Starts asking every enabled provider at once, reusing
+    /// `GetSubsearchResultSet` when `query` refines the previous query, and
+    /// answers as soon as one has results. The rest come from
+    /// [`Self::more_results`].
+    async fn search(self: &Arc<Self>, query: &str) -> SearchAnswer {
         let terms = compass_search_provider::terms(query);
         if terms.is_empty() {
-            *self.subsearch.lock().await = None;
-            return Vec::new();
+            *self.latest.lock().await = None;
+            return SearchAnswer::default();
         }
         let gnome = self.gnome_settings().await;
         let active = self.enabled_providers(gnome.as_ref());
         if active.is_empty() {
-            *self.subsearch.lock().await = None;
-            return Vec::new();
+            *self.latest.lock().await = None;
+            return SearchAnswer::default();
         }
         let Some(connection) = self.session_connection().await else {
-            return Vec::new();
+            return SearchAnswer::default();
         };
-
-        let previous = {
-            let cache = self.subsearch.lock().await;
-            cache
-                .as_ref()
-                .filter(|c| {
-                    c.updated_at.elapsed() < SUBSEARCH_TTL && is_subsearch(&c.terms, &terms)
-                })
-                .map(|c| c.ids.clone())
-                .unwrap_or_default()
-        };
-
         let client = SearchProviders::new(connection).with_timeout(self.timeout);
-        let (answers, unknown) = client.search_reporting(&active, &terms, &previous).await;
-        self.remember_unreachable(&active, &unknown);
 
-        let mut next_ids = HashMap::with_capacity(answers.len());
-        let mut groups = Vec::with_capacity(answers.len());
-        for (answer, raw_ids) in answers {
+        let mut latest = self.latest.lock().await;
+        let previous = latest
+            .as_ref()
+            .filter(|search| {
+                search.started_at.elapsed() < SUBSEARCH_TTL && is_subsearch(&search.terms, &terms)
+            })
+            .map(|search| search.progress.borrow().ids.clone())
+            .unwrap_or_default();
+        let id = self.next_search.fetch_add(1, Ordering::Relaxed);
+        let (sender, progress) = watch::channel(Progress::default());
+        let task =
+            tokio::spawn(Arc::clone(self).gather(client, active, terms.clone(), previous, sender));
+        *latest = Some(LatestSearch {
+            id,
+            terms,
+            started_at: Instant::now(),
+            progress: progress.clone(),
+            task,
+        });
+        drop(latest);
+        next_answer(id, 0, progress).await
+    }
+
+    /// Waits for providers that had not answered when `cursor` was given out.
+    async fn more_results(
+        &self,
+        cursor: SearchProviderCursor,
+    ) -> Result<SearchAnswer, ProtocolError> {
+        let progress = self
+            .latest
+            .lock()
+            .await
+            .as_ref()
+            .filter(|search| search.id == cursor.search)
+            .map(|search| search.progress.clone())
+            .ok_or_else(|| {
+                ProtocolError::new(
+                    ErrorKind::BadRequest,
+                    "another search has replaced this one",
+                )
+            })?;
+        Ok(next_answer(cursor.search, cursor.answered, progress).await)
+    }
+
+    /// Runs one search, publishing each provider's answer as it arrives.
+    async fn gather(
+        self: Arc<Self>,
+        client: SearchProviders,
+        active: Vec<ProviderInfo>,
+        terms: Vec<String>,
+        previous: HashMap<String, Vec<String>>,
+        progress: watch::Sender<Progress>,
+    ) {
+        let answers = client.search_stream(&active, &terms, &previous);
+        let mut answers = std::pin::pin!(answers);
+        while let Some((position, answer)) = answers.next().await {
+            let (results, ids) = match answer {
+                ProviderAnswer::Results { results, ids } => (results, ids),
+                ProviderAnswer::Unknown => {
+                    self.remember_unreachable(&active[position]);
+                    continue;
+                }
+            };
             // Counts only: the query and the results are the user's.
             // scripts/vmtest/gnomeos-search-providers.sh reads this line.
             tracing::debug!(
-                provider = %answer.provider.id,
-                results = answer.results.len(),
+                provider = %results.provider.id,
+                results = results.results.len(),
                 "search provider answered"
             );
-            next_ids.insert(answer.provider.id.clone(), raw_ids);
-            groups.push(SearchProviderGroup {
-                provider_id: answer.provider.id,
-                desktop_id: answer.provider.desktop_id,
-                results: answer
-                    .results
-                    .into_iter()
-                    .map(|meta| SearchProviderHit {
-                        id: meta.id,
-                        name: meta.name,
-                        description: meta.description,
-                        icon: meta.icon.map(|icon| match icon {
-                            Icon::Themed(name) => SearchProviderIcon::Themed(name),
-                            Icon::File(path) => SearchProviderIcon::File(path),
-                        }),
-                    })
-                    .collect(),
+            progress.send_modify(|progress| {
+                progress.ids.insert(results.provider.id.clone(), ids);
+                progress.groups.insert(position, group(results));
             });
         }
-
-        *self.subsearch.lock().await = Some(SubsearchCache {
-            terms,
-            ids: next_ids,
-            updated_at: Instant::now(),
-        });
-
-        groups
+        progress.send_modify(|progress| progress.finished = true);
     }
 
-    fn remember_unreachable(&self, active: &[ProviderInfo], unknown: &[String]) {
-        if unknown.is_empty() {
-            return;
-        }
+    fn remember_unreachable(&self, provider: &ProviderInfo) {
         let mut guard = self
             .state
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for provider in active.iter().filter(|p| unknown.contains(&p.id)) {
-            if guard.unreachable.insert(provider.id.clone()) {
-                tracing::warn!(
-                    provider = %provider.id,
-                    bus_name = %provider.bus_name,
-                    "search provider is not reachable; in a Flatpak, grant it with \
-                     `flatpak override --talk-name={}`",
-                    provider.bus_name
-                );
-            }
+        if guard.unreachable.insert(provider.id.clone()) {
+            tracing::warn!(
+                provider = %provider.id,
+                bus_name = %provider.bus_name,
+                "search provider is not reachable; in a Flatpak, grant it with \
+                 `flatpak override --talk-name={}`",
+                provider.bus_name
+            );
         }
     }
 
@@ -425,6 +506,26 @@ impl SearchProviderService {
     }
 }
 
+fn group(answer: ProviderResults) -> SearchProviderGroup {
+    SearchProviderGroup {
+        provider_id: answer.provider.id,
+        desktop_id: answer.provider.desktop_id,
+        results: answer
+            .results
+            .into_iter()
+            .map(|meta| SearchProviderHit {
+                id: meta.id,
+                name: meta.name,
+                description: meta.description,
+                icon: meta.icon.map(|icon| match icon {
+                    Icon::Themed(name) => SearchProviderIcon::Themed(name),
+                    Icon::File(path) => SearchProviderIcon::File(path),
+                }),
+            })
+            .collect(),
+    }
+}
+
 fn discover_others(data_roots: &[PathBuf]) -> Vec<ProviderInfo> {
     compass_search_provider::discover(data_roots)
         .into_iter()
@@ -460,6 +561,24 @@ fn is_enabled(
     )
 }
 
+/// The answer without what root search already lists: software Compass knows
+/// to be installed.
+async fn results_response(
+    state: &Arc<RwLock<EngineState>>,
+    (mut groups, more): SearchAnswer,
+) -> Response {
+    let guard = state.read().await;
+    let index = guard.app_index();
+    for group in &mut groups {
+        let desktop_id = group.desktop_id.as_deref();
+        group
+            .results
+            .retain(|hit| !is_installed_store_hit(index, desktop_id, &hit.id));
+    }
+    groups.retain(|group| !group.results.is_empty());
+    Response::SearchProviderResults { groups, more }
+}
+
 /// Handles `SearchProvider2` discovery, search and activation requests.
 pub(super) async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -> Response {
     let service = Arc::clone(&state.read().await.search_providers);
@@ -468,18 +587,13 @@ pub(super) async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -
             providers: service.list().await,
         },
         Request::SearchProviders { query } => {
-            let mut groups = service.search(&query).await;
-            let guard = state.read().await;
-            let index = guard.app_index();
-            for group in &mut groups {
-                let desktop_id = group.desktop_id.as_deref();
-                group
-                    .results
-                    .retain(|hit| !is_installed_store_hit(index, desktop_id, &hit.id));
-            }
-            groups.retain(|group| !group.results.is_empty());
-            Response::SearchProviderResults { groups }
+            let answer = service.search(&query).await;
+            results_response(state, answer).await
         }
+        Request::MoreSearchProviderResults { cursor } => match service.more_results(cursor).await {
+            Ok(answer) => results_response(state, answer).await,
+            Err(err) => Response::Error(err),
+        },
         Request::ActivateSearchProviderResult {
             provider_id,
             result_id,
