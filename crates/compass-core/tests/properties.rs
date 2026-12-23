@@ -8,6 +8,7 @@ use std::path::Path;
 
 use compass_core::config::{self, ConfigError, default_document};
 use compass_core::favicon::Service;
+use compass_core::query_ranking::{SubstringMatch, substring_match};
 use compass_core::{AppIndex, Config, FrecencyRecord, JsonFrecencyStore};
 use proptest::prelude::*;
 use serde_json::{Map, Value};
@@ -594,5 +595,37 @@ proptest! {
             serde_json::to_value(config).unwrap()
         };
         prop_assert_eq!(read(&commented), read(&plain));
+    }
+}
+
+/// Text and a query: unrelated arbitrary strings, or strings over a few mixed-width
+/// characters, where matches (repeated and overlapping ones too) are common.
+fn text_and_query() -> impl Strategy<Value = (String, String)> {
+    prop_oneof![
+        (any::<String>(), any::<String>()),
+        ("[aAéÉдДİ漢🦀\\-]{0,12}", "[aAéÉдДİ漢🦀\\-]{0,3}"),
+    ]
+}
+
+proptest! {
+    #![proptest_config(regressions(512, "tests/regressions/properties.txt"))]
+
+    /// Whatever the text and query, `substring_match` does not panic, and it reports the
+    /// best of all the places the lowercased query occurs.
+    #[test]
+    fn substring_match_never_panics_and_finds_the_best_occurrence(
+        (text, query) in text_and_query(),
+    ) {
+        let (lower_text, lower_query) = (text.to_lowercase(), query.to_lowercase());
+        let expected = lower_text
+            .char_indices()
+            .filter(|(at, _)| !query.is_empty() && lower_text[*at..].starts_with(&lower_query))
+            .map(|(at, _)| match lower_text[..at].chars().next_back() {
+                Some(before) if before.is_ascii_alphanumeric() => SubstringMatch::Inner,
+                _ => SubstringMatch::TokenStart,
+            })
+            .max()
+            .unwrap_or(SubstringMatch::None);
+        prop_assert_eq!(substring_match(&text, &query), expected);
     }
 }
