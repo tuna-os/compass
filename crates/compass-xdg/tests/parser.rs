@@ -44,6 +44,18 @@ fn a_hash_is_only_a_comment_at_the_start_of_a_line() {
 }
 
 #[test]
+fn blanks_between_a_locale_suffix_and_the_separator_are_ignored() {
+    let data = "[Desktop Entry]\nName=Files\nName[de] = Dateien\nName[fr] \nExec=true\n";
+    let reader = Reader::parse(data, Locale::parse("de_DE.UTF-8"));
+    let group = reader.group("Desktop Entry").unwrap();
+
+    assert_eq!(group.raw("Name"), Some("Dateien"));
+    assert_eq!(group.raw_unlocalized("Name"), Some("Files"));
+    // A suffixed key with no separator still drops only its own line.
+    assert_eq!(group.raw("Exec"), Some("true"));
+}
+
+#[test]
 fn blanks_around_the_separator_are_not_part_of_the_value() {
     let reader = reader("[Desktop Entry]\nName   =  \tspaced out  \t\nOther=x\n");
     let group = reader.group("Desktop Entry").unwrap();
