@@ -43,7 +43,8 @@ pub enum Compositor {
 
 impl Compositor {
     /// Which one this session runs, from its environment: each compositor's
-    /// own socket variable first, then `XDG_CURRENT_DESKTOP`.
+    /// own socket variable first, then the desktop's name
+    /// ([`compass_xdg::current_desktops_with`]).
     pub fn detect(mut var: impl FnMut(&str) -> Option<String>) -> Option<Self> {
         let set = |value: Option<String>| value.is_some_and(|value| !value.is_empty());
         if set(var("SWAYSOCK")) {
@@ -55,13 +56,14 @@ impl Compositor {
         if set(var("NIRI_SOCKET")) {
             return Some(Self::Niri);
         }
-        let desktop = var("XDG_CURRENT_DESKTOP")?.to_ascii_lowercase();
-        desktop.split(':').find_map(|name| match name {
-            "sway" => Some(Self::Sway),
-            "hyprland" => Some(Self::Hyprland),
-            "niri" => Some(Self::Niri),
-            _ => None,
-        })
+        compass_xdg::current_desktops_with(var)
+            .iter()
+            .find_map(|name| match name.to_ascii_lowercase().as_str() {
+                "sway" => Some(Self::Sway),
+                "hyprland" => Some(Self::Hyprland),
+                "niri" => Some(Self::Niri),
+                _ => None,
+            })
     }
 
     /// [`Compositor::detect`] over this process's environment.
@@ -162,6 +164,11 @@ mod tests {
         assert_eq!(
             Compositor::detect(env(&[("XDG_CURRENT_DESKTOP", "GNOME")])),
             None
+        );
+        assert_eq!(
+            Compositor::detect(env(&[("XDG_SESSION_DESKTOP", "sway")])),
+            Some(Compositor::Sway),
+            "the session's name stands in for an unset desktop (#97)"
         );
     }
 

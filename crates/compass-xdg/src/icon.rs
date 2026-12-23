@@ -200,7 +200,7 @@ impl IconTheme {
 ///
 /// * `icon_name` - The icon name to search for (without extension).
 /// * `theme_name` - The icon theme to search in. If None, uses the default
-///   theme from `$XDG_CURRENT_DESKTOP` or falls back to "hicolor".
+///   theme for the session's desktop or falls back to "hicolor".
 /// * `size` - Desired icon size in pixels. If None, returns the scalable version
 ///   if available, otherwise the largest fixed size.
 /// * `scale` - Desired scale factor (e.g., 2.0 for @2x).
@@ -397,15 +397,13 @@ fn find_icon_in_theme_dir(
 
 /// Get the default icon theme name from the environment.
 pub fn default_theme() -> String {
-    // Check $XDG_CURRENT_DESKTOP for known desktop-specific themes
-    if let Ok(desktops) = std::env::var("XDG_CURRENT_DESKTOP") {
-        for desktop in desktops.split(':') {
-            match desktop.to_ascii_lowercase().as_str() {
-                "gnome" | "gnome-classic" => return "Adwaita".to_owned(),
-                "kde" => return "breeze".to_owned(),
-                "xfce" => return "elementary-xfce".to_owned(),
-                _ => {}
-            }
+    // The desktops with a theme of their own
+    for desktop in crate::xdg_dirs::current_desktops() {
+        match desktop.to_ascii_lowercase().as_str() {
+            "gnome" | "gnome-classic" => return "Adwaita".to_owned(),
+            "kde" => return "breeze".to_owned(),
+            "xfce" => return "elementary-xfce".to_owned(),
+            _ => {}
         }
     }
 
