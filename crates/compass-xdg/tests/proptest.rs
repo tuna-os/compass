@@ -138,6 +138,22 @@ proptest! {
 
 proptest! {
     #![proptest_config(regressions(256, "tests/regressions/proptest.txt"))]
+    /// Blanks on either side of the `=` never change what a localized key reads as.
+    #[test]
+    fn blanks_around_a_localized_separator_are_ignored(
+        before in "[ \t]{0,4}",
+        after in "[ \t]{0,4}",
+        value in "[a-zA-Z0-9=_.+/-]{1,40}",
+    ) {
+        let data = format!("[Desktop Entry]\nName=Files\nName[de]{before}={after}{value}\n");
+        let reader = Reader::parse(&data, Locale::parse("de_DE"));
+
+        prop_assert_eq!(reader.group("Desktop Entry").unwrap().raw("Name"), Some(value.as_str()));
+    }
+}
+
+proptest! {
+    #![proptest_config(regressions(256, "tests/regressions/proptest.txt"))]
     /// Escaping then unescaping a list is the identity.
     #[test]
     fn string_lists_round_trip(
