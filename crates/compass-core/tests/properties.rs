@@ -430,6 +430,35 @@ proptest! {
 }
 
 proptest! {
+    #![proptest_config(regressions(256, "tests/regressions/calculator_copy.txt"))]
+
+    /// Copying a number and its unit copies the number, whatever power the unit is raised to.
+    #[test]
+    fn copying_a_quantity_drops_its_unit_whatever_the_power(
+        number in "-?[0-9]{1,12}(\\.[0-9]{1,10})?",
+        unit in "[a-zA-Z°µ]{1,8}(\\^-?[1-9](\\.[1-9])?)?( / [a-z]{1,4}\\^[2-9])?",
+        approx in any::<bool>(),
+    ) {
+        let prefix = if approx { "approx. " } else { "" };
+        let answer = format!("{prefix}{number} {unit}");
+        prop_assert_eq!(compass_core::calculator::copied_value(&answer), number);
+    }
+
+    /// Copying an answer with a further number copies all of it, whatever that number's sign.
+    #[test]
+    fn copying_a_compound_answer_keeps_every_part(
+        first in "-?[0-9]{1,12}(\\.[0-9]{1,10})? [a-z]{1,8}(\\^[2-9])?",
+        further in "[-+\u{2212}]?([0-9]{1,12})?(\\.[0-9]{1,10}|[0-9]) [a-z]{1,8}(\\^[2-9])?",
+        approx in any::<bool>(),
+    ) {
+        let compound = format!("{first}, {further}");
+        let prefix = if approx { "approx. " } else { "" };
+        let answer = format!("{prefix}{compound}");
+        prop_assert_eq!(compass_core::calculator::copied_value(&answer), compound);
+    }
+}
+
+proptest! {
     #![proptest_config(regressions(256, "tests/regressions/properties.txt"))]
 
     /// Comments between the tokens of a document and a comma after the last
