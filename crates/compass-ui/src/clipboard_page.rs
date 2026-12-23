@@ -100,16 +100,11 @@ pub fn detail_content(content: &Result<ClipboardContent, String>) -> DetailConte
     let mime = content.mime_type.as_str();
     if mime == "text/uri-list" {
         let text = String::from_utf8_lossy(&content.data);
-        let paths: Vec<&str> = text.split("\r\n").filter(|line| !line.is_empty()).collect();
-        if let [single] = paths.as_slice()
-            && let Some(path) = single.strip_prefix("file://")
+        if let Some(path) = single_local_path(&text)
+            && path.is_file()
+            && let Some(preview) = crate::file_preview::load(&path, None, false)
         {
-            let path = std::path::Path::new(path);
-            if path.is_file()
-                && let Some(preview) = crate::file_preview::load(path, None, false)
-            {
-                return DetailContent::File(preview);
-            }
+            return DetailContent::File(preview);
         }
     }
     if mime.starts_with("image/") {
@@ -120,6 +115,20 @@ pub fn detail_content(content: &Result<ClipboardContent, String>) -> DetailConte
         return DetailContent::Text(String::from_utf8_lossy(&content.data[..end]).into_owned());
     }
     DetailContent::None
+}
+
+/// The decoded path of a URI list's only entry, when that is a local file.
+/// `None` for several entries. Whether the file exists is the caller's to ask.
+fn single_local_path(uri_list: &str) -> Option<std::path::PathBuf> {
+    let mut entries = uri_list
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
+    let single = entries.next()?;
+    if entries.next().is_some() {
+        return None;
+    }
+    url::Url::parse(single).ok()?.to_file_path().ok()
 }
 
 /// What clipboard history's Open and Open with… act on
@@ -135,15 +144,7 @@ pub fn open_target(kind: ClipboardRowKind, content: &ClipboardContent) -> Option
             (!url.is_empty()).then(|| OpenTarget::Url(url.to_owned()))
         }
         ClipboardRowKind::File => {
-            let urls: Vec<&str> = text
-                .split("\r\n")
-                .flat_map(|line| line.split('\n'))
-                .filter(|line| !line.trim().is_empty())
-                .collect();
-            let [single] = urls.as_slice() else {
-                return None;
-            };
-            let path = url::Url::parse(single.trim()).ok()?.to_file_path().ok()?;
+            let path = single_local_path(&text)?;
             path.exists()
                 .then(|| OpenTarget::File(path.to_string_lossy().into_owned()))
         }
@@ -784,6 +785,52 @@ mod tests {
         assert!(
             matches!(detail_content(&failed), DetailContent::Error(_, reason) if reason == "decryption failed")
         );
+    }
+
+    #[test]
+    fn an_existing_file_is_previewed_and_opened_whatever_its_uri_encodes() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        for (name, encoded) in [
+            ("my notes é.txt", "my%20notes%20%C3%A9.txt"),
+            ("plain.txt", "plain.txt"),
+            ("100% #1?.txt", "100%25%20%231%3F.txt"),
+            ("a%20b.txt", "a%2520b.txt"),
+        ] {
+            let file = dir.path().join(name);
+            std::fs::write(&file, "hello").expect("written");
+            for ending in ["", "\n", "\r\n"] {
+                let content = ClipboardContent {
+                    mime_type: "text/uri-list".into(),
+                    data: format!("file://{}/{encoded}{ending}", dir.path().display()).into_bytes(),
+                };
+                assert_eq!(
+                    open_target(ClipboardRowKind::File, &content),
+                    Some(OpenTarget::File(file.to_string_lossy().into_owned()))
+                );
+                let pane = detail_content(&Ok(content));
+                assert!(
+                    matches!(&pane, DetailContent::File(preview) if preview.name == name),
+                    "{encoded:?} ending {ending:?} gave {pane:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn several_copied_files_are_quoted_and_not_previewed() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let file = dir.path().join("notes.txt");
+        std::fs::write(&file, "hello").expect("written");
+        for separator in ["\n", "\r\n"] {
+            let uri = format!("file://{}", file.display());
+            let list = format!("{uri}{separator}{uri}{separator}");
+            let content = ClipboardContent {
+                mime_type: "text/uri-list".into(),
+                data: list.clone().into_bytes(),
+            };
+            assert_eq!(open_target(ClipboardRowKind::File, &content), None);
+            assert_eq!(detail_content(&Ok(content)), DetailContent::Text(list));
+        }
     }
 
     #[test]
