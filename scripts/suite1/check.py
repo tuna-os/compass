@@ -26,6 +26,12 @@ An entry that renders only when an external service answers sensibly may carry
 text (the service returned an HTML error page where JSON was expected), that
 is reported as a warning, not a regression. Any other failure still is one.
 
+An entry whose result legitimately varies between runs may list the other
+verdicts it can get, `"also": ["rendered-empty"]`, with a `why`: a departures
+board is empty before the first train. A listed verdict is reported as a
+warning. Any other is judged as usual. `--write-expected` leaves such an entry
+as it is when the run got one of its verdicts, and keeps `also` when it did not.
+
 The summary goes to stdout and, in GitHub Actions, to the job summary.
 """
 
@@ -47,6 +53,20 @@ def first_line(text):
     return (text or "").strip().splitlines()[0][:160] if text else ""
 
 
+def ledger_entry(outcome, previous):
+    """The entry `--write-expected` records for an outcome, given the old one."""
+    also = previous.get("also")
+    if also and outcome["verdict"] in (previous["verdict"], *also):
+        return previous
+    return {
+        "verdict": outcome["verdict"],
+        **({"also": also} if also else {}),
+        **({"why": first_line(outcome.get("detail"))} if not outcome["pass"] else {}),
+        # This run is one environment's; the other's overrides are kept.
+        **{env: previous[env] for env in ("flatpak",) if env in previous},
+    }
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("report", type=pathlib.Path)
@@ -60,14 +80,10 @@ def main():
     outcomes = {key(o): o for o in report["outcomes"]}
 
     if args.write_expected:
-        # This run is one environment's; the other's overrides are kept.
         previous = (json.loads(args.expected.read_text())
                     if args.expected.exists() else {})
         ledger = {
-            k: {"verdict": o["verdict"], **({"why": first_line(o.get("detail"))}
-                                            if not o["pass"] else {}),
-                **{env: previous[k][env] for env in ("flatpak",)
-                   if env in previous.get(k, {})}}
+            k: ledger_entry(o, previous.get(k, {}))
             for k, o in sorted(outcomes.items())
         }
         args.expected.write_text(json.dumps(ledger, indent=2, ensure_ascii=False) + "\n")
@@ -78,7 +94,7 @@ def main():
         k: want.get(args.environment, want)
         for k, want in json.loads(args.expected.read_text()).items()
     }
-    regressions, moved, improved, missing, flaky = [], [], [], [], []
+    regressions, moved, improved, missing, flaky, accepted = [], [], [], [], [], []
     for k, want in expected.items():
         got = outcomes.get(k)
         if got is None:
@@ -86,7 +102,9 @@ def main():
             continue
         want_pass = want["verdict"] in ("rendered", "ran")
         tolerated = want.get("network_dependent")
-        if (want_pass and not got["pass"] and tolerated
+        if got["verdict"] != want["verdict"] and got["verdict"] in want.get("also", []):
+            accepted.append((k, want["verdict"], got["verdict"], first_line(got.get("detail"))))
+        elif (want_pass and not got["pass"] and tolerated
                 and tolerated in (got.get("detail") or "")):
             flaky.append((k, want["verdict"], got["verdict"], first_line(got.get("detail"))))
         elif want_pass and not got["pass"]:
@@ -112,6 +130,7 @@ def main():
     for title, rows in (
         ("Regressions (expected to pass)", regressions),
         ("Network-dependent, upstream answered badly (not a regression)", flaky),
+        ("Accepted alternative verdict (not a regression)", accepted),
         ("Failing differently from the ledger", moved),
         ("Now passing: tighten the ledger", improved),
     ):
@@ -134,6 +153,8 @@ def main():
         print(f"::warning::Suite 1 ledger out of date: {row[0]} was {row[1]}, is {row[2]}: {row[3]}")
     for row in flaky:
         print(f"::warning::Suite 1 network-dependent: {row[0]} was {row[1]}, is {row[2]}: {row[3]}")
+    for row in accepted:
+        print(f"::warning::Suite 1 accepted alternative: {row[0]} was {row[1]}, is {row[2]}: {row[3]}")
     for k in missing:
         print(f"::warning::Suite 1: {k} is in the ledger and was not run")
     return 1 if failed else 0
