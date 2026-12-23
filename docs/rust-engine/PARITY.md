@@ -2837,7 +2837,7 @@ obvious move and turned out to be unnecessary.
 | 2 | The `checksum` column exists to detect a migration edited after it was applied. `insertMigration` writes it and `loadDatabaseMigrations` reads it back into a struct field — and nothing ever compares the two. It is a stored value with no reader, so the detection it exists for never happens. | Compare it, and refuse on a mismatch. The expected hashes are also pinned in `schema.rs`'s tests, so editing a migration fails at development time rather than on a user's machine. | `an_edited_migration_is_refused`, `the_embedded_content_hashes_to_what_the_cpp_engine_recorded` |
 | 3 | `updated_at` is whole seconds (`QDateTime::currentSecsSinceEpoch()`) and the list orders by it alone, so two copies within one second tie and SQLite picks their order: copy A, then B, and A can be listed on top. Re-copying an older entry in the same second as a new one can leave it below. | Compass owns its store (ADR-0017), so stamps are milliseconds, and every copy is stamped `max(now, newest + 1)`, strictly after everything before it; the list breaks any remaining tie by insertion order. A Vicinae importer multiplies its seconds by 1000. | `copies_made_in_quick_succession_list_newest_first`, `a_recopied_entry_goes_on_top_even_when_the_clock_is_behind` (both fail when the fix is reverted) |
 
-### `compass-xdg` — six C++ bugs deliberately **not** reproduced
+### `compass-xdg` — seven C++ bugs deliberately **not** reproduced
 
 | # | C++ behaviour | What we do | Pinned by |
 |---|---|---|---|
@@ -2847,6 +2847,7 @@ obvious move and turned out to be unnecessary.
 | 4 | `asStringList` unescapes each element at a separator but pushes the trailing residue raw, so `Keywords=a;b\sc` yields a literal `b\sc`. | Unescape consistently. | `escapes_apply_to_an_unterminated_last_element` |
 | 5 | An unknown `Type` silently becomes `Application` (the if/else chain has no `else`). | `EntryType::Other(String)`; `is_application()` is false for `Type=ServiceType`. A *missing* `Type` still defaults to Application, matching C++. | ported `Type` cases |
 | 6 | `genericName()`, `version()` and `unlocalizedName()` return `std::optional` built from a plain `std::string`, so they are never `nullopt` — an absent key reads as `Some("")`. | Return `None`. | `unlocalized_name_is_absent_when_only_a_localized_name_exists` |
+| 7 | `parseEntry` skips blanks before the `=` only after a plain key, so `Name[de] = X` is dropped and the untranslated name shows. The Desktop Entry spec says blanks around the `=` are ignored. | Skip them after a `[locale]` suffix too. | `blanks_between_a_locale_suffix_and_the_separator_are_ignored`, `blanks_around_a_localized_separator_are_ignored` |
 
 Matched deliberately, for the record: field codes are not expanded inside quotes; unknown and
 deprecated field codes expand to nothing; a redeclared group replaces rather than merges; localized

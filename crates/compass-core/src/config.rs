@@ -60,6 +60,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use jsonc_parser::tokens::Token;
+use jsonc_parser::{Scanner, ScannerOptions};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -1534,6 +1536,7 @@ impl Config {
     }
 
     /// Parses `data`. An empty or whitespace-only input yields the default configuration.
+    /// Comments and trailing commas are allowed.
     ///
     /// A value of the wrong type does not fail the parse: its default is used
     /// and the value is kept as written (see [`Config::parse_checked`], which
@@ -1585,6 +1588,7 @@ impl Config {
         path: &Path,
         system: Option<&Value>,
     ) -> Result<(Config, Vec<crate::config_issues::ConfigIssue>), ConfigError> {
+        let data = strip_jsonc(data);
         if data.trim().is_empty() {
             return match system {
                 Some(system) => Ok(crate::config_issues::parse_value(system.clone())),
@@ -1598,7 +1602,7 @@ impl Config {
             message: parse_message(&source),
             source,
         };
-        let mut document: Value = serde_json::from_str(data).map_err(parse_error)?;
+        let mut document: Value = serde_json::from_str(&data).map_err(parse_error)?;
         if !document.is_object() {
             // Not an object at all: the strict parse names what it is.
             return serde_json::from_value::<Config>(document)
@@ -1949,6 +1953,62 @@ impl Config {
             source,
         })
     }
+}
+
+/// `data` with its comments and trailing commas replaced by spaces.
+///
+/// The result is parsed by `serde_json` rather than `data` by `jsonc_parser`, so that anything
+/// else wrong with the file is still reported in serde's words. Every other byte stays where it
+/// was, so the line and column in the error are the file's own.
+fn strip_jsonc(data: &str) -> String {
+    let mut scanner = Scanner::new(data, &ScannerOptions::default());
+    let mut blanks = Vec::new();
+    let mut after_value = false;
+    // The last token, when it is a comma that follows a value.
+    let mut comma = None;
+    // Text the scanner rejects is left as it is, for serde to report.
+    while let Ok(Some(token)) = scanner.scan() {
+        let range = scanner.token_start()..scanner.token_end();
+        match token {
+            Token::CommentLine(_) | Token::CommentBlock(_) => blanks.push(range),
+            Token::Comma => {
+                comma = after_value.then_some(range);
+                after_value = false;
+            }
+            Token::CloseBrace | Token::CloseBracket => {
+                blanks.extend(comma.take());
+                after_value = true;
+            }
+            Token::OpenBrace | Token::OpenBracket | Token::Colon => {
+                comma = None;
+                after_value = false;
+            }
+            Token::String(_)
+            | Token::Word(_)
+            | Token::Boolean(_)
+            | Token::Number(_)
+            | Token::Null => {
+                comma = None;
+                after_value = true;
+            }
+        }
+    }
+    // A trailing comma is found after the comments that follow it.
+    blanks.sort_unstable_by_key(|range| range.start);
+
+    let mut out = String::with_capacity(data.len());
+    for range in blanks {
+        out.push_str(&data[out.len()..range.start]);
+        for c in data[range].chars() {
+            if matches!(c, '\n' | '\r') {
+                out.push(c);
+            } else {
+                out.extend(std::iter::repeat_n(' ', c.len_utf8()));
+            }
+        }
+    }
+    out.push_str(&data[out.len()..]);
+    out
 }
 
 /// Turns a [`serde_json::Error`] into a message that names the problem without repeating the
