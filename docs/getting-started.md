@@ -367,9 +367,11 @@ Compass sends no telemetry. On its own, it makes three kinds of request:
 - For the icon of a website, it asks a favicon service, `twenty-icons.com` unless you choose
   another. This happens when Clipboard History lists a web link you copied, and when root search
   shows a shortcut that uses its site's icon, which is the default for a web link. The request
-  carries the link's host name, such as `example.com`, and nothing else of the link; that
-  includes the names of sites on your own network. A fetched icon is kept in
-  `$XDG_CACHE_HOME/compass/images` and not asked for again. To stop it, set
+  carries the link's host name, such as `example.com`, and nothing else of the link. A host that
+  is not a public website is never sent, and its links show a generic icon: an IP address, a
+  one-word name such as `wiki` or `localhost`, and a name that ends in `.local`, `.internal`,
+  `.lan`, `.home`, `.corp`, `.home.arpa`, `.onion`, `.test` or `.invalid`. A fetched icon is
+  kept in `$XDG_CACHE_HOME/compass/images` and not asked for again. To stop it, set
   `"favicon_service": "none"` in `compass.json` and restart Compass; links then show a generic
   icon. `"google"` asks Google's favicon service instead.
 
