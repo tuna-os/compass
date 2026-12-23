@@ -16,6 +16,7 @@
 //! sandboxed. They have no application Exec to expand or fall back to.
 
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::fs::File;
 use std::path::Path;
 
@@ -26,6 +27,11 @@ use compass_portals::OpenOutcome;
 use compass_xdg::DesktopEntry;
 use tokio::process::Command as TokioCommand;
 use tracing::{debug, info, warn};
+
+/// Names the variable the launcher added to its own environment to select a
+/// renderer it can run. Applications it starts are not given either of them:
+/// the choice is the launcher's, not the person's.
+pub const RENDERER_FALLBACK_ENV: &str = "COMPASS_RENDERER_FALLBACK";
 
 /// Launches applications the way a Linux desktop expects.
 #[derive(Debug, Clone, Copy, Default)]
@@ -280,6 +286,7 @@ async fn launch_direct(exec: &[String]) -> Result<(), LaunchError> {
     cmd.stdin(std::process::Stdio::null());
     cmd.stdout(std::process::Stdio::null());
     cmd.stderr(std::process::Stdio::null());
+    remove_renderer_fallback(cmd.as_std_mut(), std::env::var_os(RENDERER_FALLBACK_ENV));
 
     debug!(?cmd, "Running direct");
 
@@ -288,9 +295,38 @@ async fn launch_direct(exec: &[String]) -> Result<(), LaunchError> {
         .map_err(|e| LaunchError::DirectFailed(e.to_string()))
 }
 
+/// Takes the launcher's own renderer choice, the variable `added` names, out of
+/// the environment `command` starts with.
+fn remove_renderer_fallback(command: &mut std::process::Command, added: Option<OsString>) {
+    if let Some(name) = added {
+        command.env_remove(name).env_remove(RENDERER_FALLBACK_ENV);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_application_is_not_given_the_launchers_renderer() {
+        let mut command = host_command("app");
+        remove_renderer_fallback(&mut command, Some("WGPU_BACKEND".into()));
+        let removed: Vec<_> = command.get_envs().collect();
+        assert_eq!(
+            removed,
+            [
+                (RENDERER_FALLBACK_ENV.as_ref(), None),
+                ("WGPU_BACKEND".as_ref(), None)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_renderer_the_person_chose_reaches_the_application() {
+        let mut command = host_command("app");
+        remove_renderer_fallback(&mut command, None);
+        assert_eq!(command.get_envs().count(), 0);
+    }
 
     #[test]
     fn a_host_program_that_looks_like_an_option_is_after_the_separator() {

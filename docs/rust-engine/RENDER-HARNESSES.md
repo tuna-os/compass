@@ -261,8 +261,9 @@ Once a guest is up, the job installs the Flatpak. It then clears
 the welcome window and the overview, waits for the launcher to log an open
 window, types `smile` through QMP and uploads the screenshots, the engine and
 launcher logs and `session.txt` (what was running in the session) as the
-`gnomeos-search-providers` artifact. The launcher runs with `WGPU_BACKEND=gl`
-because of #542. The job fails only when no image boots, an image fails its
+`gnomeos-search-providers` artifact. The launcher runs without `WGPU_BACKEND`,
+so the job also shows whether it finds a renderer it can run under llvmpipe (#542): the launcher log
+names the one it switched to. The job fails only when no image boots, an image fails its
 digest check, or the Flatpak does not install. Whether Characters answered is a `VERDICT:` line (`ANSWERED`,
 `NOT ANSWERED` or `UNCOVERED: <reason>`), decided from the engine log alone; the
 launcher log only supplies two of the `UNCOVERED` reasons, that the window never

@@ -57,6 +57,7 @@ pub mod notification_icon;
 pub(crate) mod paste;
 pub mod permissions;
 pub mod programs;
+mod renderer;
 pub mod rhai_host;
 pub mod rhai_scripts;
 pub mod scripts;
@@ -184,6 +185,11 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
                 "no graphical session: neither WAYLAND_DISPLAY nor DISPLAY is set, so there is \
                  nothing to open a window on. Run `compass doctor` for the full picture"
             );
+        }
+        // Before the lease and the engine link, which a restart would drop.
+        // `start` draws nothing: its child asks for itself.
+        if !matches!(cli.command, Command::Start { .. }) {
+            renderer::ensure_usable()?;
         }
         // A child of `start` runs under its parent's lease and engine.
         let child = matches!(cli.command, Command::LauncherChild { .. });

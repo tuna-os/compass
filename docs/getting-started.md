@@ -390,6 +390,12 @@ compass doctor --check-only
 [report a bug](https://github.com/tuna-os/compass/issues/new), include the full `compass doctor`
 output, your distribution and desktop, and how you installed Compass.
 
+### The launcher's renderer
+
+Compass draws with Vulkan where the driver can run it, and otherwise switches to OpenGL or to
+software rendering and says so in its output. To choose yourself, set `WGPU_BACKEND` (`vulkan` or
+`gl`) or `ICED_BACKEND` (`wgpu` or `tiny-skia`); Compass then keeps your choice.
+
 ### Live file-index settings
 
 Changes to `providers.files.preferences.autoIndexing`, `indexingPaths`, and

@@ -777,11 +777,11 @@ while [ "$i" -lt 60 ] && ! as_user flatpak run "$APP" ping >/dev/null 2>&1; do i
 as_user flatpak run "$APP" ping >/dev/null 2>&1 || echo "note: the engine never answered a ping"
 sh /run/cin/prepare-session.sh settle "$U" "$OUTD"
 ui_log() { sed 's/\x1b\[[0-9;]*m//g' /tmp/compass-ui.err 2>/dev/null; }
-# On GNOME OS VMs with llvmpipe the launcher can panic on Vulkan and never open
-# (#542). Drop WGPU_BACKEND here and in the ssh flow once that is fixed.
+# No WGPU_BACKEND: under llvmpipe the launcher has to find a renderer it can run
+# by itself (#542).
 as_user env WAYLAND_DISPLAY="${wl:-wayland-0}" XDG_SESSION_TYPE=wayland \
   RUST_LOG=info,compass_ui::state=debug \
-  setsid flatpak run --env=COMPASS_NO_ONBOARDING=1 --env=WGPU_BACKEND=gl "$APP" ui >/tmp/compass-ui.err 2>&1 </dev/null &
+  setsid flatpak run --env=COMPASS_NO_ONBOARDING=1 "$APP" ui >/tmp/compass-ui.err 2>&1 </dev/null &
 i=0
 while [ "$i" -lt 60 ] && ! ui_log | grep -q 'compass_ui::state: .*window=open'; do i=$((i + 1)); sleep 2; done
 [ "$i" -lt 60 ] || echo "note: the launcher never logged an open window"
@@ -1270,11 +1270,10 @@ fi"; then
     done
   }
   settle_session
-  # On GNOME OS VMs with llvmpipe the launcher can panic on Vulkan and never
-  # open (#542). Drop WGPU_BACKEND here and in run.sh once that is fixed.
+  # No WGPU_BACKEND, as in run.sh (#542).
   as_user "WAYLAND_DISPLAY=${wl:-wayland-0} XDG_SESSION_TYPE=wayland \
   RUST_LOG=info,compass_ui::state=debug \
-  setsid flatpak run --env=COMPASS_NO_ONBOARDING=1 --env=WGPU_BACKEND=gl $APP ui >/tmp/compass-ui.err 2>&1 < /dev/null &" || true
+  setsid flatpak run --env=COMPASS_NO_ONBOARDING=1 $APP ui >/tmp/compass-ui.err 2>&1 < /dev/null &" || true
   wait_ui_state 120 '.*window=open' || log "note: the launcher never logged an open window"
   sleep 5
   shot before-typing
