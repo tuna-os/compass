@@ -77,7 +77,7 @@ impl LauncherApp {
         )
     }
 
-    /// Enter: ask a new question, else open the selected source.
+    /// Enter: ask a new or failed question, else open the selected source.
     fn ai_search_enter(&mut self) -> Task<Message> {
         let Page::AiSearch(page) = &self.page else {
             return Task::none();
@@ -434,6 +434,39 @@ mod tests {
             panic!("left AI Search");
         };
         assert_eq!(page.empty_notice(), Some("AI is turned off."));
+    }
+
+    #[test]
+    fn enter_asks_a_failed_question_again_and_the_panel_offers_it() {
+        let offers_ask = |app: &mut LauncherApp| {
+            let _ = app.open_ai_search_panel();
+            let panel = app.panel.take().expect("the panel opened");
+            panel
+                .sections
+                .iter()
+                .flat_map(|section| &section.actions)
+                .any(|action| action.id.as_deref() == Some(ASK))
+        };
+        let (mut app, backend) = ai_search_app(Err("AI is turned off.".into()));
+        let _ = app.update(Message::AiSearchQueryChanged("tomatoes".into()));
+        let task = app.update(pressed(Named::Enter));
+        settle(&mut app, task);
+        assert!(offers_ask(&mut app), "Ask is offered after a failure");
+
+        *backend.ai_search.lock().unwrap() = Some(Ok(answered()));
+        let task = app.update(pressed(Named::Enter));
+        settle(&mut app, task);
+        let ask = ("tomatoes".to_owned(), false);
+        assert_eq!(
+            *backend.ai_search_asks.lock().unwrap(),
+            [ask.clone(), ask],
+            "Enter asks again, without rebuilding the index"
+        );
+        let Page::AiSearch(page) = &app.page else {
+            panic!("left AI Search");
+        };
+        assert_eq!(page.sources().len(), 1, "the second answer is shown");
+        assert!(!offers_ask(&mut app), "Enter now opens the source");
     }
 
     #[test]
