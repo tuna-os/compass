@@ -75,10 +75,10 @@ mod tests {
     #[test]
     fn a_frame_round_trips_through_a_byte_stream() {
         let mut bytes = Vec::new();
-        write_frame(&mut bytes, br#"{"type":"getTabs"}"#).unwrap();
+        write_frame(&mut bytes, br#"{"type":"connect"}"#).unwrap();
         assert_eq!(bytes[..4], 18_u32.to_le_bytes());
         let mut cursor = std::io::Cursor::new(bytes);
-        assert_eq!(read_frame(&mut cursor).unwrap(), br#"{"type":"getTabs"}"#);
+        assert_eq!(read_frame(&mut cursor).unwrap(), br#"{"type":"connect"}"#);
         assert!(matches!(
             read_frame(&mut cursor),
             Err(FramingError::UnexpectedEof)

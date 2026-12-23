@@ -1143,7 +1143,7 @@ pub enum Request {
     /// A browser's native messaging host reports the tabs it can see. An
     /// empty list means the browser disconnected. Answered with [`Response::Ack`]. (v28.)
     BrowserTabs {
-        /// Stable id of the browser, e.g. `org.mozilla.firefox`.
+        /// The id the browser's host gave it, unique to that host process.
         browser_id: String,
         /// Its open tabs, in the browser's own order.
         tabs: Vec<BrowserTab>,

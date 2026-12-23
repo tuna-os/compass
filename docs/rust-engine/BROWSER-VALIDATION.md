@@ -6,7 +6,7 @@
 
 The bridge and the tab commands are already landed in PRs #405, #413 and #412. This change does not reimplement them. It supplies the release evidence that issue #318 asks for.
 
-The transport proof in `BROWSER-HOST-PROTOTYPE.md` drives `connect`, `getTabs` and `focusTab` against a real `compass-browser-host` process with an empty tab source. That proves framing. It does not prove that a browser installs the manifest, connects on first launch, lists real tabs, focuses a tab, or survives a restart.
+The transport proof in `BROWSER-HOST-PROTOTYPE.md` drives `connect`, `tabsChanged` and `focus` through a real `compass-browser-host` process with a fake engine behind it. That proves the framing, the relay and that each browser keeps its own id. It does not prove that a browser installs the manifest, connects on first launch, lists real tabs, focuses a tab, or survives a restart.
 
 This document records the supported combinations, the distribution decisions and the manual pass that supplies the missing evidence. No CI job pretends to run a browser.
 
