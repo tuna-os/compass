@@ -428,3 +428,19 @@ proptest! {
         prop_assert_eq!(parse_gvariant_strv(&printed), Some(items));
     }
 }
+
+proptest! {
+    #![proptest_config(regressions(256, "tests/regressions/calculator_copy.txt"))]
+
+    /// Copying a number and its unit copies the number, whatever power the unit is raised to.
+    #[test]
+    fn copying_a_quantity_drops_its_unit_whatever_the_power(
+        number in "-?[0-9]{1,12}(\\.[0-9]{1,10})?",
+        unit in "[a-zA-Z°µ]{1,8}(\\^-?[1-9](\\.[1-9])?)?( / [a-z]{1,4}\\^[2-9])?",
+        approx in any::<bool>(),
+    ) {
+        let prefix = if approx { "approx. " } else { "" };
+        let answer = format!("{prefix}{number} {unit}");
+        prop_assert_eq!(compass_core::calculator::copied_value(&answer), number);
+    }
+}

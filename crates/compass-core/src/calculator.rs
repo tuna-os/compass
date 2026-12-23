@@ -233,16 +233,20 @@ pub fn is_conversion(question: &str) -> bool {
 /// The C++ copies `answer.text`, and Numen keeps the unit apart from it
 /// (`answer.unit`), so `100 usd to eur` copies `88.07` rather than the row's
 /// `88.07 EUR`. fend prints one string, so the value is read back out of it:
-/// its `approx. ` is dropped, and a unit after a lone number goes. An answer
-/// that is not a number and a unit (`2 days, 3 hours`, a date, `true`) is
-/// copied as shown.
+/// its `approx. ` is dropped, and a unit after a lone number goes, with any
+/// power it has (`m^2`). An answer that is not a number and a unit (`true`, a
+/// date), or that has a further word starting with a digit (`2 days, 3 hours`,
+/// `1 + 2i`), is copied as shown.
 #[must_use]
 pub fn copied_value(answer: &str) -> String {
     let shown = answer.trim();
     let value = shown.strip_prefix("approx. ").unwrap_or(shown);
     match value.split_once(' ') {
         Some((number, unit))
-            if number.parse::<f64>().is_ok() && !unit.chars().any(|c| c.is_ascii_digit()) =>
+            if number.parse::<f64>().is_ok()
+                && !unit
+                    .split_whitespace()
+                    .any(|word| word.starts_with(|c: char| c.is_ascii_digit())) =>
         {
             number.to_owned()
         }
@@ -263,6 +267,23 @@ mod tests {
         assert_eq!(copied_value("4"), "4");
         assert_eq!(copied_value("2 days, 3 hours"), "2 days, 3 hours");
         assert_eq!(copied_value("true"), "true");
+    }
+
+    #[test]
+    fn copying_an_answer_drops_a_unit_with_a_power() {
+        assert_eq!(copied_value("0.4645152 m^2"), "0.4645152");
+        assert_eq!(copied_value("6 m^3"), "6");
+        assert_eq!(copied_value("approx. 53.8195520835 ft^2"), "53.8195520835");
+        assert_eq!(copied_value("5 s^-2"), "5");
+        assert_eq!(copied_value("5 m / s^2"), "5");
+        assert_eq!(copied_value("approx. 1.4142135624 m^0.5"), "1.4142135624");
+    }
+
+    #[test]
+    fn copying_an_answer_with_a_further_number_copies_it_whole() {
+        for answer in ["2 days, 3 hours", "1 + 2i", "1 + 2.5i", "1 1/2"] {
+            assert_eq!(copied_value(answer), answer);
+        }
     }
 
     #[test]
