@@ -18,8 +18,10 @@ Characters answer: no probe result, OCR text or other provider can produce it,
 and evidence that cannot tell is UNCOVERED, never NOT ANSWERED. A launcher that
 never opened, or never received the query, is named as the reason.
 
-The published stable 51 image is preferred to the directory listing. The session
-preparation ends only welcome programs, and always exits 0.
+The published stable 51 image is preferred to the directory listing, and falls
+through to the pinned 51.rc only when it shows no sign of life. An explicit image
+never falls back, and an unverified one never boots where a digest is pinned. The
+session preparation ends only welcome programs, and always exits 0.
 """
 import os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
@@ -388,6 +390,172 @@ def check_the_stable_51_image_is_preferred_to_the_release_candidate():
     assert resolved(False) == "https://download.gnome.org/gnomeos/51.rc/gnome_os_51.rc-x86_64.iso"
 
 
+RC = "https://download.gnome.org/gnomeos/51.rc/gnome_os_51.rc-x86_64.iso"
+RC_SHA256 = "05e90f7655c7235e9d4ae4ebc0fe83197d3afec696aa5342fe020a783a926883"
+FINAL = "https://cdn.example/tag/51.2/gnome_os_51.2-x86_64.iso"
+OTHER = "https://example.org/other.iso"
+# The ISO's content is its URL. An image named in $LIVE prints the probe's marker,
+# one in $EXITS quits at once, and any other only shows firmware noise or nothing.
+QEMU = r"""#!/bin/bash
+printf '%s\n' "$@" "--end--" >> "$STUB/qemu.args"
+serials=(); iso=
+for a in "$@"; do case "$a" in
+  file:*) serials+=("${a#file:}") ;;
+  *media=cdrom*) a="${a#file=}"; iso="$(cat "${a%%,*}")" ;;
+esac; done
+for f in scratch.img out.img vars.fd; do
+  [ -e "$WORK/$f" ] || echo "$f is missing" >> "$STUB/dirty"
+  if grep -q USED "$WORK/$f"; then echo "$f is stale" >> "$STUB/dirty"; fi
+  echo USED > "$WORK/$f"
+done
+ls "$WORK"/*.iso | wc -l >> "$STUB/isos"
+case " $EXITS " in *" $iso "*) exit 1 ;; esac
+[ "${#serials[@]}" -lt 2 ] || printf 'kernel line\r\n\033[31mpanic: 100%%\033[0m\r\n' > "${serials[1]}"
+case " $LIVE " in *" $iso "*) echo COMPASS-PROBE-BEGIN >> "${serials[0]}" ;; esac
+python3 -I -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$QMP"
+exec sleep 300
+"""
+BOOT_FUNCTIONS = (
+    "gh_annotate", "gh_error_tail", "log_tail", "die", "copy_probe",
+    "resolve_gnomeos_url", "image_candidates", "image_label", "check_digest", "fetch_image",
+    "fresh_disks", "launch_qemu", "stop_qemu", "boot_qemu",
+    "ssh_answers", "wait_for_guest", "report_boot_failure", "try_image", "boot_first_live_image")
+
+
+def one_line_function(name):
+    return re.search(rf"(?m)^{name}\(\) \{{ .*\}}$", SRC).group(0)
+
+
+def boot(live=(), exits=(), url="", sha256="", unpinned="1", rc_sha256=RC_SHA256):
+    """boot_first_live_image with a stub QEMU and downloads: (exit code, stdout, files, facts)."""
+    with tempfile.TemporaryDirectory() as temp:
+        temp = Path(temp)
+        for name in ("bin", "out", "work"):
+            (temp / name).mkdir()
+        stub = temp / "bin" / "qemu-system-x86_64"
+        stub.write_text(QEMU)
+        stub.chmod(0o755)
+        (temp / "vars").write_text("fresh")
+        script = "\n".join([
+            "set -euo pipefail",
+            re.search(r"(?m)^GNOMEOS_RC_URL=.*$", SRC).group(0),
+            re.search(r"(?m)^GNOMEOS_RC_SHA256=.*$", SRC).group(0),
+            *(extract_function(SRC, name=n) for n in BOOT_FUNCTIONS),
+            *(one_line_function(n) for n in ("log", "gh_error", "serial_alive")),
+            # Everything that would leave this process.
+            'curl() {\n  local out="" want=no a\n  for a in "$@"; do\n'
+            '    if [ "$want" = yes ]; then out="$a"; want=no; fi\n'
+            '    [ "$a" != -o ] || want=yes\n  done\n  a="${!#}"\n'
+            '  [ -n "$out" ] || return 0\n  echo "$a" >> "$STUB/downloads"; printf %s "$a" > "$out"\n'
+            f'  if [ "$a" = {STABLE} ]; then printf %s {FINAL}; else printf %s "$a"; fi\n}}',
+            'sha256sum() { if [ "$(cat "$1")" = "$GNOMEOS_RC_URL" ]; then echo "$RC_ACTUAL  x"; else echo "aaaa  x"; fi; }',
+            'mke2fs() { :; }\nguest() { return 1; }\nuse_tcp() { :; }\nuse_vsock() { :; }',
+            'shot() { echo png > "$OUT/$1.png"; }',
+            'ocr_screenshots() { echo "Oh no! 50%" > "$OUT/$1.txt"; }',
+            # The stub binds its QMP socket last, so a loaded machine cannot outrun it.
+            'sleep() {\n  while [ ! -S "$QMP" ] && kill -0 "$QEMU_PID" 2>/dev/null; do command sleep 0.05; done\n'
+            "  command sleep 0.05\n}",
+            "boot_first_live_image",
+            'echo "BOOTED label=$IMAGE_LABEL sha=$actual channel=$CHANNEL note=$FALLBACK_NOTE"',
+            'kill "$QEMU_PID"',
+        ])
+        env = dict(os.environ, STUB=str(temp), OUT=str(temp / "out"), WORK=str(temp / "work"),
+                   PATH=f"{temp / 'bin'}:{os.environ['PATH']}", LIVE=" ".join(live), EXITS=" ".join(exits),
+                   GNOMEOS_URL=url, GNOMEOS_SHA256=sha256, GNOMEOS_ALLOW_UNPINNED=unpinned,
+                   RC_ACTUAL=rc_sha256, QMP=str(temp / "work/qmp.sock"), QEMU_PID="", CHANNEL="",
+                   VSOCK_DEVICE="0", VSOCK="0", PUBKEY="k", PUBKEY_B64="k", PROBE_B64="k", DRIVER_B64="k",
+                   DROPIN_B64="k", OVMF_CODE="code", OVMF_VARS_TEMPLATE=str(temp / "vars"), SSH_PORT="2222",
+                   SSH_TRY_S="0", BOOT_ALIVE_S="1", FALLBACK_NOTE="", GITHUB_STEP_SUMMARY="")
+        r = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=120)
+
+        def read(name):
+            return (temp / name).read_text() if (temp / name).exists() else ""
+
+        facts = {"downloads": read("downloads").split(), "dirty": read("dirty"),
+                 "isos": read("isos").split(),
+                 "qemu": [a.splitlines() for a in read("qemu.args").split("--end--\n") if a]}
+        files = {p.name: p.read_text() for p in (temp / "out").iterdir()}
+        return r.returncode, r.stdout + r.stderr, files, facts
+
+
+def check_an_image_with_no_sign_of_life_falls_through_to_the_release_candidate():
+    for how in ({}, {"exits": (STABLE,)}):
+        rc, out, files, facts = boot(live=(RC,), **how)
+        assert rc == 0, out
+        assert facts["downloads"] == [STABLE, RC], facts
+        assert f"BOOTED label=51.rc sha={RC_SHA256} channel=in-guest note=GNOME OS 51.2 did not boot" in out, out
+        assert "This evidence is from the fallback image, GNOME OS 51.rc." in out, out
+        # Clean disks, one ISO at a time, and the first attempt's files kept.
+        assert set(facts["isos"]) == {"1"}, facts
+        if how:
+            assert out.count("exited at startup; its log is empty") == 2 * 3, out
+        else:
+            assert facts["dirty"] == "", facts
+            assert {"serial-51.2.log", "console-51.2.log", "qemu-51.2.log",
+                    "boot-failure-51.2.png"} <= set(files), sorted(files)
+            assert "COMPASS-PROBE-BEGIN" in files["serial.log"] and "console.log" not in files, sorted(files)
+
+    rc, out, _, facts = boot()
+    assert rc == 1 and facts["downloads"] == [STABLE, RC], (rc, out)
+    failure = [l for l in out.splitlines() if l.startswith("::error")][-1]
+    assert FINAL in failure and RC in failure, failure
+
+
+def check_a_live_first_image_does_not_fall_back():
+    rc, out, files, facts = boot(live=(STABLE, RC))
+    assert rc == 0 and facts["downloads"] == [STABLE], out
+    assert out.rstrip().endswith("BOOTED label=51.2 sha=aaaa channel=in-guest note="), out
+    assert "::warning" not in out and "console.log" in files, out
+
+
+def check_an_explicit_image_never_falls_back():
+    rc, out, _, facts = boot(live=(RC,), url=OTHER, sha256="aaaa", unpinned="0")
+    assert rc == 1 and facts["downloads"] == [OTHER], out
+    assert "tried: " + OTHER in out, out
+
+
+def check_an_image_that_fails_its_digest_never_boots():
+    rc, out, _, facts = boot(live=(RC,), rc_sha256="bbbb", unpinned="1")
+    assert rc == 1 and facts["downloads"] == [STABLE, RC], out
+    assert f"expected {RC_SHA256}, got bbbb" in out, out
+    assert not any(RC in " ".join(q) for q in facts["qemu"]) and len(facts["qemu"]) == 1, facts
+    # An unpinned stable image is refused outright, not passed over.
+    rc, out, _, facts = boot(live=(STABLE, RC), unpinned="0")
+    assert rc == 1 and facts["downloads"] == [STABLE] and facts["qemu"] == [], out
+    assert "GNOMEOS_SHA256 is not pinned" in out, out
+
+
+def check_a_boot_failure_reports_its_logs_and_says_when_one_is_empty():
+    _, out, _, _ = boot(live=(RC,))
+    warnings = [l for l in out.splitlines() if l.startswith("::warning")]
+    assert len(warnings) == 1 and "::notice" not in out, out
+    for text in (FINAL, "sha256 aaaa", "serial.log: empty", "kernel line%0Apanic: 100%25", "Oh no! 50%25"):
+        assert text in warnings[0], (text, warnings[0])
+    assert len(warnings[0]) < 3300 and "\x1b" not in warnings[0], warnings[0]
+
+
+def check_only_the_stable_image_gets_a_kernel_console():
+    _, _, _, facts = boot(live=(RC,))
+    stable, rc = facts["qemu"]
+    # QEMU ends an option value at a single comma.
+    extra = ("type=11,value=io.systemd.stub.kernel-cmdline-extra="
+             "console=ttyS1,,115200 console=tty0 loglevel=6")
+    assert extra in stable, stable
+    assert [a.rsplit("/", 1)[1] for a in stable if a.startswith("file:")] == ["serial.log", "console.log"]
+    assert not any("kernel-cmdline-extra" in a for a in rc), rc
+    assert [a.rsplit("/", 1)[1] for a in rc if a.startswith("file:")] == ["serial.log"], rc
+
+
+def check_the_in_guest_driver_says_it_is_alive_before_it_waits():
+    assert RUN.index("echo COMPASS-DRIVER-BEGIN") < RUN.index("while "), "no marker before the ssh wait"
+    script = one_line_function("serial_alive") + "\nserial_alive\n"
+    for text, alive in (("", 1), ("BdsDxe: starting Boot0001\n", 1), ("COMPASS-DRIVER-BEGIN\r\n", 0)):
+        with tempfile.TemporaryDirectory() as temp:
+            (Path(temp) / "serial.log").write_text(text)
+            r = subprocess.run(["bash", "-c", script], env=dict(os.environ, OUT=temp))
+            assert r.returncode == alive, text
+
+
 def prepare(temp, stage, stubs, user="compass"):
     """prepare-session.sh with only `stubs` on PATH: (stdout, session.txt)."""
     temp = Path(temp)
@@ -528,10 +696,11 @@ def check_probe_reads_the_ini_and_records_every_failure():
 
 def check_evidence_is_published_as_bounded_notices():
     """Missing files never abort, and each file's text stays on its annotation's line."""
-    names = ("gh_annotate", "not_reachable_counts", "provider_lines", "launcher_query_line",
+    names = ("gh_annotate", "image_lines", "not_reachable_counts", "provider_lines", "launcher_query_line",
              "launcher_lines", "session_lines", "publish_evidence")
     script = "\n".join(
         ["set -euo pipefail", 'OUT="$1"', "VERDICT=V CHANNEL=ssh GNOMEOS_URL=U GNOMEOS_FINAL_URL=F actual=S",
+         "FALLBACK_NOTE='GNOME OS 51.2 did not boot.'",
          re.search(r"(?m)^gh_notice\(\) .*$", SRC).group(0),
          *(extract_function(SRC, name=n) for n in names), "publish_evidence"])
     with tempfile.TemporaryDirectory() as temp:
@@ -545,6 +714,7 @@ def check_evidence_is_published_as_bounded_notices():
 
         assert len(publish()) == 7
         out = Path(temp)
+        (out / "os-release.txt").write_text('VERSION_ID="51"\nIMAGE_VERSION="51.rc"\n')
         (out / "FAILURE").write_text("50%\n::error::x\n")
         (out / "ui.log").write_text(
             "MESA: noise\nradv: noise\nthread 'main' panicked at x\n" + state("smile") * 9 + "x" * 9000)
@@ -554,6 +724,8 @@ def check_evidence_is_published_as_bounded_notices():
             answered("org.gnome.Calculator", 1) * 60 + unreachable("org.gnome.Weather") + answered(CHARS, 5))
         lines = publish()
         assert lines[-1].endswith("FAILURE:%0A50%25%0A::error::x"), lines[-1]
+        for text in ("title=gnomeos::V%0A", "U, redirected to F", "sha256 S", "IMAGE_VERSION: 51.rc", "51.2 did not boot"):
+            assert text in lines[0], (text, lines[0])
         assert max(map(len, lines)) < 3300, [len(l) for l in lines]
         assert "1 org.gnome.Weather" in lines[2] and f"provider={CHARS} results=5" in lines[2], lines[2]
         launcher, session = lines[5], lines[6]
@@ -615,6 +787,13 @@ def main():
     check_answered_only_when_the_engine_logged_a_characters_answer()
     check_verdict_names_a_launcher_that_never_opened_or_never_got_the_query()
     check_the_stable_51_image_is_preferred_to_the_release_candidate()
+    check_an_image_with_no_sign_of_life_falls_through_to_the_release_candidate()
+    check_a_live_first_image_does_not_fall_back()
+    check_an_explicit_image_never_falls_back()
+    check_an_image_that_fails_its_digest_never_boots()
+    check_a_boot_failure_reports_its_logs_and_says_when_one_is_empty()
+    check_only_the_stable_image_gets_a_kernel_console()
+    check_the_in_guest_driver_says_it_is_alive_before_it_waits()
     check_session_preparation_carries_on_when_every_tool_is_missing()
     check_session_preparation_masks_only_welcome_autostart_entries()
     check_session_preparation_ends_the_welcome_window_and_closes_the_overview()

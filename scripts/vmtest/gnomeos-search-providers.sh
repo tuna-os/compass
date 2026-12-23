@@ -12,13 +12,18 @@
 set -euo pipefail
 
 # GNOME OS publishes .iso images. With GNOMEOS_URL unset the stable 51 x86_64
-# ISO is resolved below. Pin the URL and the digest from `sha256sum` once known.
-# With the digest empty the script refuses to boot, after printing the digest.
+# ISO is resolved below, and 51.rc is booted instead when that one shows no sign
+# of life. A GNOMEOS_URL set here is the only image tried. Pin the URL and the
+# digest from `sha256sum` once known. With the digest empty the script refuses to
+# boot, after printing the digest.
 GNOMEOS_URL="${GNOMEOS_URL:-}"
 GNOMEOS_SHA256="${GNOMEOS_SHA256:-}"
 # Fail closed: an empty digest is refused unless this is set for the one
 # discovery run that yields the digest to pin.
 GNOMEOS_ALLOW_UNPINNED="${GNOMEOS_ALLOW_UNPINNED:-0}"
+# The fallback, known to boot (run 51162256213). Its digest is always checked.
+GNOMEOS_RC_URL=https://download.gnome.org/gnomeos/51.rc/gnome_os_51.rc-x86_64.iso
+GNOMEOS_RC_SHA256=05e90f7655c7235e9d4ae4ebc0fe83197d3afec696aa5342fe020a783a926883
 
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RTVER="$(sed -n "s/^runtime-version: *'\\{0,1\\}\\([^']*\\)'\\{0,1\\} *$/\\1/p" "$SELF_DIR/../../packaging/flatpak/org.tunaos.compass.yaml" 2>/dev/null | head -n1)"
@@ -30,7 +35,9 @@ SESSION_USER=compass
 SSH_PORT="${SSH_PORT:-2222}"
 OVMF_CODE="${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}"
 OVMF_VARS_TEMPLATE="${OVMF_VARS_TEMPLATE:-/usr/share/OVMF/OVMF_VARS_4M.fd}"
+# For a guest that is alive to log READY, and for any guest to show it is alive.
 BOOT_BUDGET_S="${BOOT_BUDGET_S:-1200}"
+BOOT_ALIVE_S="${BOOT_ALIVE_S:-360}"
 
 # QEMU needs /dev/kvm; the runner user cannot open it, so rerun privileged as corral does.
 if [ "$(id -u)" -ne 0 ] && [ -e /dev/kvm ] && { [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; }; then
@@ -70,11 +77,21 @@ gh_annotate() {
 gh_error() { gh_annotate error "$1"; }
 # Cut before escaping, so an escape sequence is never split.
 gh_notice() { gh_annotate notice "${1:0:3000}"; }
-# gh_error_tail <label> <file> <lines>, only when the file is non-empty.
+# gh_error_tail <label> <file> <lines>. An empty file is said to be empty.
 gh_error_tail() {
-  [ -s "$2" ] || return 0
+  [ -e "$2" ] || return 0
+  if [ ! -s "$2" ]; then log "$1 is empty"; gh_error "$1 is empty"; return 0; fi
   gh_error "$1 (last $3 lines):
 $(tail -n "$3" "$2" 2>/dev/null || true)"
+}
+
+# log_tail <label> <file> <lines> <bytes>: printable text, cut to share one annotation.
+log_tail() {
+  if [ ! -e "$2" ]; then echo "$1: not captured"; return 0; fi
+  if [ ! -s "$2" ]; then echo "$1: empty"; return 0; fi
+  echo "$1 (last $3 lines):"
+  tail -n "$3" "$2" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | LC_ALL=C tr -cd '\11\12\40-\176' \
+    | cut -c1-200 | tail -c "$4"
 }
 
 # The reason is printed last, so it is what the tail of the job log shows.
@@ -144,55 +161,93 @@ resolve_gnomeos_url() {
 }
 
 # ---- (a) the image -------------------------------------------------------
-if [ -z "$GNOMEOS_URL" ]; then
-  GNOMEOS_URL="$(resolve_gnomeos_url)"
-  [ -n "$GNOMEOS_URL" ] || die "could not resolve a GNOME OS 51.x ISO URL"
-fi
-case "$GNOMEOS_URL" in
-  *.xz) IMG_XZ="$WORK/gnomeos.img.xz" ;;
-  *) IMG_XZ="$WORK/gnomeos.iso" ;;
-esac
-log "GNOMEOS_URL=$GNOMEOS_URL"
-log "downloading $GNOMEOS_URL"
-GNOMEOS_FINAL_URL="$(curl -fL --retry 3 -o "$IMG_XZ" -w '%{url_effective}' "$GNOMEOS_URL")" \
-  || die "image download failed"
-log "redirected to $GNOMEOS_FINAL_URL"
-actual="$(sha256sum "$IMG_XZ" | cut -d' ' -f1)"
-if [ -z "$GNOMEOS_SHA256" ]; then
-  log "downloaded file has sha256 $actual"
-  [ "$GNOMEOS_ALLOW_UNPINNED" = 1 ] || die "GNOMEOS_SHA256 is not pinned; pin the digest above or set GNOMEOS_ALLOW_UNPINNED=1 for a discovery run"
-  log "WARNING: booting an unverified image (GNOMEOS_ALLOW_UNPINNED=1)"
-elif [ "$actual" != "$GNOMEOS_SHA256" ]; then
-  die "sha256 mismatch: expected $GNOMEOS_SHA256, got $actual"
-fi
-case "$GNOMEOS_URL" in
-  *.xz) xz -d "$IMG_XZ"; DISK="${IMG_XZ%.xz}" ;;
-  *) DISK="$IMG_XZ" ;;
-esac
-log "image sha256: $actual"
-case "$DISK" in
-  *.iso) BOOT_DRIVE=(-drive "file=$DISK,media=cdrom,readonly=on") ;;
-  *) BOOT_DRIVE=(-drive "file=$DISK,format=raw,if=virtio,snapshot=on") ;;
-esac
-# The live ISO's own writable storage is too small to install a Flatpak
-# runtime; flathub.sh mounts this disk by label and keeps Flatpak's storage on it.
-truncate -s 16G "$WORK/scratch.img"
-mke2fs -q -t ext4 -L COMPASSSCR "$WORK/scratch.img"
+# The images to try in order, as "<kind> <url> <sha256>" lines.
+image_candidates() {
+  if [ -n "$GNOMEOS_URL" ]; then
+    printf 'explicit %s %s\n' "$GNOMEOS_URL" "$GNOMEOS_SHA256"
+    return 0
+  fi
+  local url
+  url="$(resolve_gnomeos_url)"
+  if [ -n "$url" ] && [ "$url" != "$GNOMEOS_RC_URL" ]; then
+    printf 'stable %s %s\n' "$url" "$GNOMEOS_SHA256"
+  fi
+  printf 'rc %s %s\n' "$GNOMEOS_RC_URL" "$GNOMEOS_RC_SHA256"
+}
+
+# image_label <kind> <url>: the version in the file name, or the kind.
+image_label() {
+  local version
+  version="$(sed -nE 's/.*gnome_os_([0-9][0-9A-Za-z.]*)-x86_64.*/\1/p' <<< "$2")"
+  echo "${version:-$1}"
+}
+
+# check_digest <expected> <actual>. GNOMEOS_ALLOW_UNPINNED excuses a missing
+# digest, never a wrong one.
+check_digest() {
+  if [ -z "$1" ]; then
+    log "downloaded file has sha256 $2"
+    [ "$GNOMEOS_ALLOW_UNPINNED" = 1 ] || die "GNOMEOS_SHA256 is not pinned; pin the digest above or set GNOMEOS_ALLOW_UNPINNED=1 for a discovery run"
+    log "WARNING: booting an unverified image (GNOMEOS_ALLOW_UNPINNED=1)"
+  elif [ "$1" != "$2" ]; then
+    die "sha256 mismatch for $GNOMEOS_URL: expected $1, got $2"
+  fi
+}
+
+# fetch_image <kind> <url> <sha256>: sets DISK and what describes the image.
+# Fails only when the download does; an image that fails its digest is fatal.
+fetch_image() {
+  local final
+  GNOMEOS_URL="$2"
+  GNOMEOS_FINAL_URL="$2"
+  actual=unknown
+  IMAGE_LABEL="$(image_label "$1" "$2")"
+  case "$2" in
+    *.xz) DISK="$WORK/gnomeos.img.xz" ;;
+    *) DISK="$WORK/gnomeos.iso" ;;
+  esac
+  log "GNOMEOS_URL=$GNOMEOS_URL"
+  log "downloading $GNOMEOS_URL"
+  final="$(curl -fL --retry 3 -o "$DISK" -w '%{url_effective}' "$2")" || return 1
+  GNOMEOS_FINAL_URL="$final"
+  IMAGE_LABEL="$(image_label "$1" "$final")"
+  log "redirected to $GNOMEOS_FINAL_URL"
+  actual="$(sha256sum "$DISK" | cut -d' ' -f1)"
+  check_digest "$3" "$actual"
+  case "$DISK" in
+    *.xz) xz -d "$DISK" || die "could not unpack $GNOMEOS_URL"; DISK="${DISK%.xz}" ;;
+  esac
+  log "image sha256: $actual"
+  case "$DISK" in
+    *.iso) BOOT_DRIVE=(-drive "file=$DISK,media=cdrom,readonly=on") ;;
+    *) BOOT_DRIVE=(-drive "file=$DISK,format=raw,if=virtio,snapshot=on") ;;
+  esac
+}
+
+# The disks a guest writes to, new for each image.
+fresh_disks() {
+  rm -f "$WORK/vars.fd" "$WORK/scratch.img" "$WORK/out.img"
+  cp "$OVMF_VARS_TEMPLATE" "$WORK/vars.fd" || return 1
+  # The live ISO's own writable storage is too small to install a Flatpak
+  # runtime; flathub.sh mounts this disk by label and keeps Flatpak's storage on it.
+  truncate -s 16G "$WORK/scratch.img" || return 1
+  mke2fs -q -t ext4 -L COMPASSSCR "$WORK/scratch.img" || return 1
+  truncate -s 512M "$WORK/out.img" || return 1
+  mke2fs -q -t ext4 -L COMPASSOUT "$WORK/out.img" || return 1
+}
 
 # ---- (b) boot with credentials ------------------------------------------
 ssh-keygen -q -t ed25519 -N '' -f "$WORK/key"
 PUBKEY="$(cat "$WORK/key.pub")"
-cp "$OVMF_VARS_TEMPLATE" "$WORK/vars.fd"
 PUBKEY_B64="$(printf '%s\n' "$PUBKEY" | base64 -w0)"
 
 modprobe vhost_vsock 2>/dev/null || true
 VSOCK_ARGS=()
-VSOCK=0
+VSOCK_DEVICE=0
 if [ -r /dev/vhost-vsock ] && [ -w /dev/vhost-vsock ]; then
   VSOCK_ARGS=(-device 'vhost-vsock-pci,guest-cid=42')
-  VSOCK=1
+  VSOCK_DEVICE=1
 fi
-log "VSOCK=$VSOCK"
 
 # systemd 256+ extra-unit credential: starts sshd, installs the root key when
 # the image has not, and prints diagnostics on the serial console.
@@ -627,6 +682,8 @@ finish() {
   echo DONE
 }
 trap finish EXIT
+# The host takes this as a sign of life, so it comes before any wait.
+echo COMPASS-DRIVER-BEGIN
 fail() { echo "stage failed: $*"; echo "$*" >> "$OUTD/FAILURE"; }
 
 # The host may have reached the guest over ssh instead; then it drives alone.
@@ -751,8 +808,6 @@ curl -fsSL --retry 3 -o "$WORK/in/flathub.flatpakrepo" https://dl.flathub.org/re
 chmod -R a+rX "$WORK/in"
 truncate -s 2G "$WORK/in.img"
 mke2fs -q -t ext4 -L COMPASSIN -d "$WORK/in" "$WORK/in.img"
-truncate -s 512M "$WORK/out.img"
-mke2fs -q -t ext4 -L COMPASSOUT "$WORK/out.img"
 
 cat > "$WORK/driver.service" <<'UNIT'
 [Unit]
@@ -796,8 +851,9 @@ PY
 # Commas inside a value would need doubling; an ed25519 key has none.
 # Profiles: full (as designed), novsock (no vhost-vsock device), minimal (also
 # only the two ssh key credentials), tried in turn when QEMU exits at startup.
+# launch_qemu <profile> <kind>
 launch_qemu() {
-  local profile="$1" vsock_args=() cred_args=()
+  local profile="$1" vsock_args=() cred_args=() console_args=()
   if [ "$profile" = full ]; then vsock_args=("${VSOCK_ARGS[@]}"); fi
   cred_args=(
     -smbios "type=11,value=io.systemd.credential:ssh.authorized_keys.root=$PUBKEY"
@@ -807,6 +863,15 @@ launch_qemu() {
       -smbios "type=11,value=io.systemd.credential.binary:systemd.extra-unit.compass-probe.service=$PROBE_B64"
       -smbios "type=11,value=io.systemd.credential.binary:systemd.extra-unit.compass-driver.service=$DRIVER_B64"
       -smbios "type=11,value=io.systemd.credential.binary:systemd.unit-dropin.multi-user.target=$DROPIN_B64")
+  fi
+  # The stable image gets a kernel console, to explain a boot that fails. It is
+  # on ttyS1 because READY and DONE are whole lines on ttyS0. 51.rc is known to
+  # boot as it is, so its command line is left alone. QEMU reads `,,` as a comma.
+  if [ "$2" = stable ]; then
+    cred_args+=(
+      -smbios "type=11,value=io.systemd.stub.kernel-cmdline-extra=console=ttyS1,,115200 console=tty0 loglevel=6")
+    console_args=(-serial "file:$OUT/console.log")
+    : > "$OUT/console.log"
   fi
   # shellcheck disable=SC2054 # commas are inside QEMU option values
   QEMU_CMD=(qemu-system-x86_64
@@ -824,33 +889,51 @@ launch_qemu() {
     -device virtio-net-pci,netdev=n0
     "${cred_args[@]}"
     -qmp "unix:$QMP,server=on,wait=off"
-    -display none -serial "file:$OUT/serial.log")
+    -display none -serial "file:$OUT/serial.log" "${console_args[@]}")
   : > "$OUT/serial.log"
   rm -f "$QMP"
   "${QEMU_CMD[@]}" 2>"$OUT/qemu.log" &
   QEMU_PID=$!
+  LAUNCHED_AT=$SECONDS
 }
 
-QEMU_PROFILE=""
-for profile in full novsock minimal; do
-  launch_qemu "$profile"
-  # The command line, with long base64 credential values cut short.
-  log "QEMU profile $profile: $(printf '%s\n' "${QEMU_CMD[*]}" \
-    | sed -E 's/(binary:[^=]*=)([A-Za-z0-9+\/=]{16})[A-Za-z0-9+\/=]*/\1\2.../g')"
-  sleep 15
-  if kill -0 "$QEMU_PID" 2>/dev/null; then
-    QEMU_PROFILE="$profile"
-    break
+stop_qemu() {
+  local i
+  if [ -n "$QEMU_PID" ]; then
+    kill "$QEMU_PID" 2>/dev/null || true
+    for ((i = 0; i < 20; i++)); do
+      kill -0 "$QEMU_PID" 2>/dev/null || break
+      sleep 1
+    done
+    kill -KILL "$QEMU_PID" 2>/dev/null || true
+    wait "$QEMU_PID" 2>/dev/null || true
   fi
-  log "QEMU exited at startup under profile $profile; qemu.log tail:"
-  tail -n 40 "$OUT/qemu.log" | tee -a "$OUT/driver.log" || true
-  gh_error_tail "QEMU profile $profile exited at startup" "$OUT/qemu.log" 40
-  mv -f "$OUT/qemu.log" "$OUT/qemu-$profile.log"
   QEMU_PID=""
-  if [ "$profile" = full ]; then VSOCK=0; fi
-done
-[ -n "$QEMU_PROFILE" ] || die "QEMU exited at startup under every profile"
-log "QEMU booted with profile $QEMU_PROFILE (VSOCK=$VSOCK)"
+}
+
+# boot_qemu <kind>: fails when QEMU exits at startup under every profile.
+boot_qemu() {
+  local profile
+  VSOCK="$VSOCK_DEVICE"
+  for profile in full novsock minimal; do
+    launch_qemu "$profile" "$1"
+    # The command line, with long base64 credential values cut short.
+    log "QEMU profile $profile: $(printf '%s\n' "${QEMU_CMD[*]}" \
+      | sed -E 's/(binary:[^=]*=)([A-Za-z0-9+\/=]{16})[A-Za-z0-9+\/=]*/\1\2.../g')"
+    sleep 15
+    if kill -0 "$QEMU_PID" 2>/dev/null; then
+      log "QEMU booted with profile $profile (VSOCK=$VSOCK)"
+      return 0
+    fi
+    log "QEMU exited at startup under profile $profile; qemu.log tail:"
+    tail -n 40 "$OUT/qemu.log" | tee -a "$OUT/driver.log" || true
+    gh_error_tail "QEMU profile $profile exited at startup; its log" "$OUT/qemu.log" 40
+    mv -f "$OUT/qemu.log" "$OUT/qemu-$IMAGE_LABEL-$profile.log"
+    QEMU_PID=""
+    if [ "$profile" = full ]; then VSOCK=0; fi
+  done
+  return 1
+}
 
 common_opts=(-i "$WORK/key" -o StrictHostKeyChecking=no
   -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5)
@@ -877,6 +960,7 @@ qmp() {
   python3 -I - "$QMP" "$@" <<'PY'
 import json, socket, sys, time
 sock = socket.socket(socket.AF_UNIX)
+sock.settimeout(60)
 sock.connect(sys.argv[1])
 f = sock.makefile("rw")
 f.readline()
@@ -901,43 +985,133 @@ shot() {
   convert "$WORK/$1.ppm" "$OUT/$1.png" || cp "$WORK/$1.ppm" "$OUT/$1.ppm"
 }
 
+# Best effort: OCR never fails the job. ocr_screenshots <name>...
+ocr_screenshots() {
+  local name as_root=()
+  if ! command -v tesseract >/dev/null 2>&1; then
+    [ "$(id -u)" -eq 0 ] || as_root=(sudo -n)
+    timeout 300 "${as_root[@]}" apt-get install -y -qq tesseract-ocr >/dev/null 2>&1 || true
+  fi
+  for name in "$@"; do
+    timeout 120 tesseract "$OUT/$name.png" stdout > "$OUT/$name.txt" 2>/dev/null \
+      || echo "OCR unavailable" > "$OUT/$name.txt"
+  done
+}
+
 # ---- guest channel ---------------------------------------------------------
 # ssh is an optional first try: if the guest answers within SSH_TRY_S the host
 # drives over ssh, otherwise the in-guest driver (compass-driver.service) does.
 SSH_TRY_S="${SSH_TRY_S:-120}"
-CHANNEL=in-guest
+CHANNEL=""
 READY_SEEN=no
 DONE_SEEN=no
 serial_has() { tr -d '\r' < "$OUT/serial.log" 2>/dev/null | grep -qx "$1"; }
 
-deadline=$((SECONDS + SSH_TRY_S))
-next_log=$SECONDS
-until guest true 2>/dev/null || {
-  if [ "$VSOCK" = 1 ]; then
-    use_vsock
-    guest true 2>/dev/null || { use_tcp; false; }
-  else
-    false
+# Something of ours ran in the guest. Firmware and boot loader text does not count.
+serial_alive() { grep -qE 'COMPASS-(PROBE|DRIVER)-BEGIN' "$OUT/serial.log" 2>/dev/null; }
+
+ssh_answers() {
+  use_tcp
+  if guest true 2>/dev/null; then return 0; fi
+  [ "$VSOCK" = 1 ] || return 1
+  use_vsock
+  if guest true 2>/dev/null; then return 0; fi
+  use_tcp
+  return 1
+}
+
+# Sets CHANNEL once the guest shows a sign of life. Fails, with BOOT_FAILURE set,
+# when there is none within BOOT_ALIVE_S of the launch or when QEMU exits.
+wait_for_guest() {
+  local alive=no started=$SECONDS next_log=$SECONDS
+  while :; do
+    if ssh_answers; then CHANNEL=ssh; break; fi
+    if ! kill -0 "$QEMU_PID" 2>/dev/null; then
+      BOOT_FAILURE="QEMU exited before the guest was reachable"
+      return 1
+    fi
+    if [ "$alive" = no ] && serial_alive; then
+      alive=yes
+      log "the guest is alive on the serial console"
+    fi
+    if [ "$alive" = yes ]; then
+      if sed -n '/COMPASS-PROBE-BEGIN/,/COMPASS-PROBE-END/p' "$OUT/serial.log" | grep '^sshd: none' >/dev/null; then
+        log "the image ships no sshd; using the in-guest driver"
+        CHANNEL=in-guest
+        break
+      fi
+      if [ $((SECONDS - started)) -ge "$SSH_TRY_S" ]; then
+        log "no ssh within ${SSH_TRY_S}s; using the in-guest driver"
+        CHANNEL=in-guest
+        break
+      fi
+    elif [ $((SECONDS - LAUNCHED_AT)) -ge "$BOOT_ALIVE_S" ]; then
+      BOOT_FAILURE="no sign of life within ${BOOT_ALIVE_S}s"
+      return 1
+    fi
+    if [ "$SECONDS" -ge "$next_log" ]; then
+      log "still no ssh after $((SECONDS - started))s"
+      next_log=$((SECONDS + 30))
+    fi
+    sleep 5
+  done
+  log "guest channel: $CHANNEL"
+}
+
+# Says why the image did not boot, in one annotation, and clears the way for the
+# next one: QEMU stopped, the ISO deleted, the logs renamed after the image.
+# A warning, because the notices are counted out in publish_evidence.
+report_boot_failure() {
+  local name picture="boot-failure-$IMAGE_LABEL" text="no screenshot"
+  if [ -S "$QMP" ]; then shot "$picture" >/dev/null 2>&1 || true; fi
+  stop_qemu
+  rm -f "$QMP" "$DISK"
+  if [ -s "$OUT/$picture.png" ]; then
+    ocr_screenshots "$picture"
+    text="$(log_tail "Text on the screen, by OCR" "$OUT/$picture.txt" 15 500)"
   fi
-}; do
-  kill -0 "$QEMU_PID" 2>/dev/null || die "QEMU exited before the guest was reachable"
-  if [ "$SECONDS" -ge "$next_log" ]; then
-    log "still no ssh after $((SECONDS - deadline + SSH_TRY_S))s"
-    next_log=$((SECONDS + 30))
-  fi
-  if grep -q COMPASS-PROBE-END "$OUT/serial.log" 2>/dev/null \
-    && sed -n '/COMPASS-PROBE-BEGIN/,/COMPASS-PROBE-END/p' "$OUT/serial.log" | grep -q '^sshd: none'; then
-    log "the image ships no sshd; using the in-guest driver"
-    break
-  fi
-  if [ "$SECONDS" -ge "$deadline" ]; then
-    log "no ssh within ${SSH_TRY_S}s; using the in-guest driver"
-    break
-  fi
-  sleep 5
-done
-if guest true 2>/dev/null; then CHANNEL=ssh; fi
-log "guest channel: $CHANNEL"
+  text="GNOME OS $IMAGE_LABEL did not boot: $BOOT_FAILURE
+Image: $GNOMEOS_URL, redirected to $GNOMEOS_FINAL_URL (sha256 $actual)
+$(log_tail serial.log "$OUT/serial.log" 3 300)
+$text
+$(log_tail console.log "$OUT/console.log" 30 1600)"
+  log "$text"
+  gh_annotate warning "$text"
+  for name in serial console qemu; do
+    if [ -e "$OUT/$name.log" ]; then mv -f "$OUT/$name.log" "$OUT/$name-$IMAGE_LABEL.log"; fi
+  done
+}
+
+# try_image <kind> <url> <sha256>. It runs as a condition, where `set -e` is off,
+# so each step has to say what its failure means.
+try_image() {
+  CHANNEL=""
+  BOOT_FAILURE="the download failed"
+  fetch_image "$@" || return 1
+  fresh_disks || die "could not create the VM's disks"
+  BOOT_FAILURE="QEMU exited at startup under every profile"
+  boot_qemu "$1" || return 1
+  wait_for_guest
+}
+
+boot_first_live_image() {
+  local candidates candidate kind url pin tried="" failed=""
+  mapfile -t candidates < <(image_candidates)
+  for candidate in "${candidates[@]}"; do
+    read -r kind url pin <<< "$candidate"
+    if try_image "$kind" "$url" "$pin"; then
+      [ -z "$failed" ] || FALLBACK_NOTE="$failed This evidence is from the fallback image, GNOME OS $IMAGE_LABEL."
+      return 0
+    fi
+    report_boot_failure
+    failed="GNOME OS $IMAGE_LABEL did not boot ($BOOT_FAILURE)."
+    tried="${tried:+$tried; }$GNOMEOS_FINAL_URL ($BOOT_FAILURE)"
+  done
+  die "no GNOME OS image booted; tried: $tried"
+}
+
+FALLBACK_NOTE=""
+boot_first_live_image
 
 ssh_flow() {
   guest true
@@ -1233,19 +1407,6 @@ characters_verdict() {
   fi
 }
 
-# Best effort: OCR never fails the job.
-ocr_screenshots() {
-  local name as_root=()
-  if ! command -v tesseract >/dev/null 2>&1; then
-    [ "$(id -u)" -eq 0 ] || as_root=(sudo -n)
-    timeout 300 "${as_root[@]}" apt-get install -y -qq tesseract-ocr >/dev/null 2>&1 || true
-  fi
-  for name in before-typing after-typing; do
-    timeout 120 tesseract "$OUT/$name.png" stdout > "$OUT/$name.txt" 2>/dev/null \
-      || echo "OCR unavailable" > "$OUT/$name.txt"
-  done
-}
-
 # Not-reachable warnings as "<count> <bus name>" lines.
 not_reachable_counts() {
   grep 'search provider is not reachable' "$OUT/engine.log" 2>/dev/null \
@@ -1292,12 +1453,22 @@ session_lines() {
   grep '^autostart' "$OUT/session.txt" | cut -c1-160 || true
 }
 
+# Which image gave the evidence. VERSION_ID is 51 on the release candidate too.
+image_lines() {
+  local key value
+  echo "Image: $GNOMEOS_URL, redirected to $GNOMEOS_FINAL_URL (sha256 $actual)"
+  for key in VERSION_ID IMAGE_VERSION; do
+    value="$(sed -n "s/^$key=//p" "$OUT/os-release.txt" 2>/dev/null | tr -d '"' || true)"
+    echo "Guest $key: ${value:-unknown}"
+  done
+  [ -z "$FALLBACK_NOTE" ] || echo "$FALLBACK_NOTE"
+}
+
 # At most 8 notices: GitHub shows 10 per step.
 publish_evidence() {
-  local version
-  version="$(sed -n 's/^VERSION_ID=//p' "$OUT/os-release.txt" 2>/dev/null | tr -d '"' || true)"
   gh_notice "$VERDICT
-Guest channel: $CHANNEL; guest VERSION_ID: ${version:-unknown}"
+Guest channel: $CHANNEL
+$(image_lines)"
   gh_notice "GNOMEOS_URL=$GNOMEOS_URL
 Redirected to: $GNOMEOS_FINAL_URL
 GNOMEOS_SHA256=$actual"
@@ -1322,7 +1493,7 @@ $(cat "$OUT/FAILURE")"
 
 if [ "$CHANNEL" = ssh ]; then ssh_flow; else in_guest_flow; fi
 
-ocr_screenshots
+ocr_screenshots before-typing after-typing
 VERDICT="$(characters_verdict "$OUT")"
 log "$VERDICT"
 
@@ -1334,7 +1505,7 @@ FENCE='```'
   echo
   launcher_query_line
   echo
-  echo "Image: \`$GNOMEOS_URL\`, redirected to \`$GNOMEOS_FINAL_URL\` (sha256 \`$actual\`)"
+  image_lines | sed 's/^/- /'
   echo
   echo "- Guest channel: **$CHANNEL**"
   if [ "$CHANNEL" = in-guest ]; then
