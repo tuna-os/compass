@@ -164,9 +164,10 @@ jobs:
           # starts and never finishes with no real display, and it gates the
           # target. 'Started .*gdm\.service' does fire — as GDM takes the DRM
           # device and blanks it, several seconds before the greeter draws — so
-          # corral, which captures its final frame at readiness and does not
-          # retry, sampled a blank screen and --require-paint failed at
-          # deviation exactly 0.0000. See packaging/vmtest/wait-graphical.sh.
+          # corral, which then captured its final frame once at readiness,
+          # sampled a blank screen and --require-paint failed at deviation
+          # exactly 0.0000. The pinned corral retries a blank frame until
+          # --timeout. See packaging/vmtest/wait-graphical.sh.
           sudo -E "$(which corral)" vmtest bluefin \
             --bootc localhost/bluefin-testable:ci \
             --ready-marker 'COMPASS-VMTEST: graphical session up' \
