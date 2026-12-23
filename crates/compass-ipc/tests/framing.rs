@@ -523,6 +523,12 @@ fn all_requests() -> Vec<Request> {
         Request::SearchProviders {
             query: "quarterly report".into(),
         },
+        Request::MoreSearchProviderResults {
+            cursor: compass_ipc::SearchProviderCursor {
+                search: u64::MAX,
+                answered: 1,
+            },
+        },
         Request::ActivateSearchProviderResult {
             provider_id: "org.tunaos.letters".into(),
             result_id: "doc-1".into(),
@@ -1196,6 +1202,14 @@ fn all_responses() -> Vec<Response> {
                     )),
                 }],
             }],
+            more: Some(compass_ipc::SearchProviderCursor {
+                search: 3,
+                answered: 1,
+            }),
+        },
+        Response::SearchProviderResults {
+            groups: vec![],
+            more: None,
         },
     ]
 }
@@ -1338,6 +1352,7 @@ fn request_variants_are_exhaustive() {
             | Request::RunAgent { .. }
             | Request::ListSearchProviders
             | Request::SearchProviders { .. }
+            | Request::MoreSearchProviderResults { .. }
             | Request::ActivateSearchProviderResult { .. }
             | Request::LaunchSearchProvider { .. }
             | Request::WindowOutcome(_) => {}

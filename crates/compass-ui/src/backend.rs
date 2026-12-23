@@ -9,7 +9,8 @@ pub use crate::ai_search_page::{AiSearchAnswer, AiSearchSource};
 pub use agent::{AgentConsent, AgentRun};
 pub use media::{MediaAction, MediaPlayerRow};
 pub use search_providers::{
-    SearchProviderGroup, SearchProviderHit, SearchProviderIcon, SearchProviderSummary,
+    SearchProviderCursor, SearchProviderGroup, SearchProviderHit, SearchProviderIcon,
+    SearchProviderResults, SearchProviderSummary,
 };
 pub use windows::{
     AppRuntimeInfo, WORKSPACES_NEED_ENGINE, WindowBackend, WindowRow, WindowToggle, WorkspaceRow,
@@ -354,10 +355,20 @@ pub trait ApplicationBackend: std::fmt::Debug + Send + Sync {
         Box::pin(async { Ok(Vec::new()) })
     }
 
-    /// Queries enabled `SearchProvider2` providers for `query`.
-    fn search_providers(&self, query: String) -> BackendFuture<'_, Vec<SearchProviderGroup>> {
+    /// Queries enabled `SearchProvider2` providers for `query`, answering as
+    /// soon as one has results.
+    fn search_providers(&self, query: String) -> BackendFuture<'_, SearchProviderResults> {
         let _ = query;
-        Box::pin(async { Ok(Vec::new()) })
+        Box::pin(async { Ok(SearchProviderResults::default()) })
+    }
+
+    /// Waits for providers that had not answered when `cursor` was given out.
+    fn more_search_provider_results(
+        &self,
+        cursor: SearchProviderCursor,
+    ) -> BackendFuture<'_, SearchProviderResults> {
+        let _ = cursor;
+        Box::pin(async { Ok(SearchProviderResults::default()) })
     }
 
     /// Asks a `SearchProvider2` provider to open one of its results.

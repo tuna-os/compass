@@ -187,6 +187,8 @@ pub(crate) struct TestBackend {
     pub(crate) search_provider_list: Vec<crate::backend::SearchProviderSummary>,
     /// External `SearchProvider2` groups returned by `search_providers`.
     pub(crate) search_provider_groups: Vec<crate::backend::SearchProviderGroup>,
+    /// All the groups there are once `more_search_provider_results` is asked.
+    pub(crate) late_search_provider_groups: Vec<crate::backend::SearchProviderGroup>,
     /// Activated `SearchProvider2` results: `(provider_id, result_id, terms)`.
     pub(crate) activated_provider_results: std::sync::Mutex<Vec<(String, String, Vec<String>)>>,
     /// Launched `SearchProvider2` searches: `(provider_id, terms)`.
@@ -1320,9 +1322,17 @@ impl crate::backend::ApplicationBackend for TestBackend {
     fn search_providers(
         &self,
         _query: String,
-    ) -> crate::backend::BackendFuture<'_, Vec<crate::backend::SearchProviderGroup>> {
+    ) -> crate::backend::BackendFuture<'_, crate::backend::SearchProviderResults> {
         let groups = self.search_provider_groups.clone();
-        Box::pin(async move { Ok(groups) })
+        Box::pin(async move { Ok(crate::backend::SearchProviderResults { groups, more: None }) })
+    }
+
+    fn more_search_provider_results(
+        &self,
+        _cursor: crate::backend::SearchProviderCursor,
+    ) -> crate::backend::BackendFuture<'_, crate::backend::SearchProviderResults> {
+        let groups = self.late_search_provider_groups.clone();
+        Box::pin(async move { Ok(crate::backend::SearchProviderResults { groups, more: None }) })
     }
 
     fn activate_search_provider_result(

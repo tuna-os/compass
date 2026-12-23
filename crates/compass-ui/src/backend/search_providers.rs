@@ -35,6 +35,24 @@ pub struct SearchProviderHit {
     pub icon: Option<SearchProviderIcon>,
 }
 
+/// What `SearchProvider2` providers have answered so far.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SearchProviderResults {
+    /// Every group so far, in the order to show them.
+    pub groups: Vec<SearchProviderGroup>,
+    /// How to ask for the rest, while providers are still being waited for.
+    pub more: Option<SearchProviderCursor>,
+}
+
+/// Where to go on reading a search that is still running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchProviderCursor {
+    /// Which search.
+    pub search: u64,
+    /// How many providers' answers have been read.
+    pub answered: u32,
+}
+
 /// One `SearchProvider2` provider's results for a query.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchProviderGroup {

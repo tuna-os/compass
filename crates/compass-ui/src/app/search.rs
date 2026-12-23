@@ -139,20 +139,33 @@ impl LauncherApp {
                     return Task::none();
                 }
                 self.provider_search_task = None;
-                match result {
-                    Ok(groups) => {
-                        self.provider_results = groups;
-                        self.apply_provider_results();
+                let more = match result {
+                    Ok(results) => {
+                        self.show_provider_results(results.groups);
                         self.warm_icons();
+                        results.more
                     }
                     Err(error) => {
                         tracing::warn!(%error, "external search provider query failed");
+                        None
                     }
-                }
+                };
                 if self.query.is_empty() {
                     return crate::scroll::reveal_root_selection();
                 }
-                self.settle_results_task(generation)
+                let settle = self.settle_results_task(generation);
+                match (more, self.backend.clone()) {
+                    (Some(cursor), Some(backend)) => {
+                        let (task, handle) = Task::perform(
+                            async move { backend.more_search_provider_results(cursor).await },
+                            move |result| Message::ProviderSearchCompleted { generation, result },
+                        )
+                        .abortable();
+                        self.provider_search_task = Some(handle.abort_on_drop());
+                        Task::batch([settle, task])
+                    }
+                    _ => settle,
+                }
             }
             Message::ResultsSettled(generation) => {
                 if generation == self.search_generation {
@@ -455,6 +468,41 @@ impl LauncherApp {
             fallbacks.push(RootRow::Fallback(Fallback::Command(ask)));
         }
         self.results.extend(fallbacks);
+    }
+
+    /// Replaces the `SearchProvider2` groups with `groups`. Providers answer
+    /// one by one and a late group may belong above one already shown, so the
+    /// selection stays on its row rather than on its position. At the top
+    /// only a provider's own row is followed: a fallback selected there for
+    /// want of results gives way to them.
+    fn show_provider_results(&mut self, groups: Vec<crate::backend::SearchProviderGroup>) {
+        let selected = self.results.get(self.selected).copied();
+        let hit = match selected {
+            Some(RootRow::SearchProvider(group_idx, hit_idx)) => self
+                .search_provider_hit(group_idx, hit_idx)
+                .map(|(group, hit)| (group.provider_id.clone(), hit.id.clone())),
+            _ => None,
+        };
+        self.provider_results = groups;
+        self.apply_provider_results();
+        let row = match hit {
+            Some((provider_id, hit_id)) => {
+                self.provider_results
+                    .iter()
+                    .enumerate()
+                    .find_map(|(group_idx, group)| {
+                        let hit_idx = (group.provider_id == provider_id)
+                            .then(|| group.results.iter().position(|hit| hit.id == hit_id))??;
+                        Some(RootRow::SearchProvider(group_idx, hit_idx))
+                    })
+            }
+            None => selected.filter(|_| self.selected > 0),
+        };
+        if let Some(position) =
+            row.and_then(|row| self.results.iter().position(|known| *known == row))
+        {
+            self.selected = position;
+        }
     }
 
     /// Places enabled `SearchProvider2` groups after local results and before
@@ -1289,7 +1337,7 @@ mod tests {
         let stale = app.search_generation.wrapping_sub(1);
         let _ = app.update(Message::ProviderSearchCompleted {
             generation: stale,
-            result: Ok(Vec::new()),
+            result: Ok(crate::backend::SearchProviderResults::default()),
         });
         assert_eq!(app.results[1], RootRow::SearchProvider(0, 0));
 
@@ -1338,5 +1386,59 @@ mod tests {
             backend.launched_search_providers.lock().unwrap().as_slice(),
             [("org.tunaos.letters".to_owned(), vec!["alpha".to_owned()])]
         );
+    }
+
+    /// Each provider's results show as they arrive, and a late group landing
+    /// above the selected result does not change what Enter opens.
+    #[test]
+    fn late_provider_results_join_the_list_without_moving_the_selection() {
+        let group = |provider_id: &str| crate::backend::SearchProviderGroup {
+            provider_id: provider_id.into(),
+            desktop_id: None,
+            results: vec![crate::backend::SearchProviderHit {
+                id: format!("{provider_id}-1"),
+                name: format!("From {provider_id}"),
+                description: None,
+                icon: None,
+            }],
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let backend = Arc::new(TestBackend {
+            keys: vec!["applications:alpha".into()],
+            late_search_provider_groups: vec![group("late"), group("early")],
+            ..TestBackend::default()
+        });
+        let mut app = backend_app(dir.path(), backend);
+        app.fallbacks = vec!["files:search".into()];
+        let task = app.update(Message::QueryChanged("alpha".into()));
+        settle(&mut app, task);
+
+        let waiting = app.update(Message::ProviderSearchCompleted {
+            generation: app.search_generation,
+            result: Ok(crate::backend::SearchProviderResults {
+                groups: vec![group("early")],
+                more: Some(crate::backend::SearchProviderCursor {
+                    search: 1,
+                    answered: 1,
+                }),
+            }),
+        });
+        assert_eq!(app.results.len(), 3);
+        assert_eq!(app.results[1], RootRow::SearchProvider(0, 0));
+        let _ = app.update(Message::MoveSelection(Direction::Down));
+        assert_eq!(app.selected, 1);
+
+        settle(&mut app, waiting);
+        assert_eq!(app.results.len(), 4);
+        assert_eq!(app.provider_results[0].provider_id, "late");
+        assert_eq!(app.selected, 2);
+        assert!(app.state_line().contains("selected_title=\"From early\""));
+
+        // A selected fallback is followed too.
+        app.show_provider_results(Vec::new());
+        app.selected = 1;
+        assert!(matches!(app.results[1], RootRow::Fallback(_)));
+        app.show_provider_results(vec![group("early")]);
+        assert!(matches!(app.results[app.selected], RootRow::Fallback(_)));
     }
 }

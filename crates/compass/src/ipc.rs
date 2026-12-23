@@ -229,6 +229,7 @@ fn describe(request: &Request) -> &'static str {
         Request::RunAgent { .. } => "RunAgent",
         Request::ListSearchProviders => "ListSearchProviders",
         Request::SearchProviders { .. } => "SearchProviders",
+        Request::MoreSearchProviderResults { .. } => "MoreSearchProviderResults",
         Request::ActivateSearchProviderResult { .. } => "ActivateSearchProviderResult",
         Request::LaunchSearchProvider { .. } => "LaunchSearchProvider",
     }

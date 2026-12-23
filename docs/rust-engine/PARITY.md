@@ -3941,7 +3941,8 @@ Ollama, Lemonade, LM Studio).
 Vicinae does not read GNOME Shell's `org.gnome.Shell.SearchProvider2` providers. Compass asks the
 ones installed under `$XDG_DATA_DIRS/gnome-shell/search-providers/`, as the overview does
 (`remoteSearch.js`), and lists their results in root search. IPC v30 carries them
-(`ListSearchProviders`, `SearchProviders`, `ActivateSearchProviderResult`, `LaunchSearchProvider`).
+(`ListSearchProviders`, `SearchProviders`, `ActivateSearchProviderResult`, `LaunchSearchProvider`),
+and v32 delivers them as each provider answers (`MoreSearchProviderResults`).
 
 | # | Rule | How it holds | Pinned by |
 |---|---|---|---|
@@ -3949,8 +3950,8 @@ ones installed under `$XDG_DATA_DIRS/gnome-shell/search-providers/`, as the over
 | 2 | GNOME's order. | Providers in `sort-order` first, in that order. **Divergence:** the rest are ordered by desktop id, where the Shell collates application names. | `search_provider_order_is_sort_order_first_and_input_independent`, `gnome_switches_order_and_a_slow_provider_shape_the_answer` |
 | 3 | A switch flipped in Compass wins for Compass alone. | Each provider is listed under Settings, Extensions; its switch is `providers.<id>.enabled` in `compass.json`, and `providers.search-providers.enabled: false` turns them all off. GNOME's keys are never written. | `a_compass_switch_wins_over_gnome`, `search_providers_appear_in_settings_and_toggle_persists` |
 | 4 | Compass never searches itself. | A provider whose bus name is `org.tunaos.compass` or under it, or whose desktop id is `org.tunaos.compass.desktop`, is dropped at discovery, and asking for it is a bad request. Providers without a `DesktopId` are dropped too, as the Shell drops them. | `compass_never_counts_as_another_provider`, `engine_queries_refines_activates_and_excludes_self` |
-| 5 | A slow provider never holds up the launcher. | The launcher asks 150 ms after the last keystroke, on its own connection, and shows its own results meanwhile; the engine asks every provider at once and gives each 1.5 s for its whole search, then answers without the late ones. | `a_slow_or_absent_provider_does_not_hold_back_the_others`, `gnome_switches_order_and_a_slow_provider_shape_the_answer` |
-| 6 | Results never move the top of the list. | Provider groups go after Compass's own results and before the fallbacks, each under its application's name, in the provider's own order. Enter calls `ActivateResult`; the action panel has "Show all in <application>" (`LaunchSearch`). | `search_provider_results_group_after_local_results_and_activate` |
+| 5 | A slow provider never holds up the launcher. | The launcher asks 150 ms after the last keystroke, on its own connection, and shows its own results meanwhile; the engine asks every provider at once, passes each answer on as it arrives and gives each provider 1.5 s for its whole search. An application that takes longer than that to open a result is not an error. | `an_answer_arrives_while_a_provider_that_never_answers_is_still_asked`, `an_answer_is_shown_while_a_provider_that_never_answers_is_still_asked`, `opening_an_app_slower_than_the_search_timeout_is_not_a_failure`, `a_slow_or_absent_provider_does_not_hold_back_the_others`, `gnome_switches_order_and_a_slow_provider_shape_the_answer` |
+| 6 | Results never move the top of the list. | Provider groups go after Compass's own results and before the fallbacks, each under its application's name, in the provider's own order. Enter calls `ActivateResult`; the action panel has "Show all in <application>" (`LaunchSearch`). A group that arrives late does not move the selection off its row. | `search_provider_results_group_after_local_results_and_activate`, `late_provider_results_join_the_list_without_moving_the_selection` |
 | 7 | Every installed description is read. | Any `.ini` in the directory, as the Shell reads them: Calculator and Software name theirs `<id>-search-provider.ini`. | `provider_ids_drop_every_suffix_gnome_ships`, `discovery_prefers_earlier_dirs_and_skips_other_versions` |
 
 ### Rhai scripts — a Compass addition, with no C++ counterpart

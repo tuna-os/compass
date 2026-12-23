@@ -533,6 +533,7 @@ pub async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -> Respo
         | Request::CatalogGeneration) => search::handle(state, request).await,
         request @ (Request::ListSearchProviders
         | Request::SearchProviders { .. }
+        | Request::MoreSearchProviderResults { .. }
         | Request::ActivateSearchProviderResult { .. }
         | Request::LaunchSearchProvider { .. }) => search_providers::handle(state, request).await,
         request @ (Request::ClipboardHistory { .. }

@@ -120,8 +120,11 @@ use serde::{Deserialize, Serialize};
 /// [`Request::LaunchSearchProvider`], [`Response::SearchProviders`],
 /// [`Response::SearchProviderResults`]); version 31, why the desktop's own
 /// clipboard history is not shown, and asking for it again
-/// ([`Response::ClipboardMonitoring`]'s `notice`, [`Request::ClipboardAskAgain`]).
-pub const PROTOCOL_VERSION: u16 = 31;
+/// ([`Response::ClipboardMonitoring`]'s `notice`, [`Request::ClipboardAskAgain`]);
+/// version 32, search providers' results as each provider answers
+/// ([`Response::SearchProviderResults`]'s `more`,
+/// [`Request::MoreSearchProviderResults`]).
+pub const PROTOCOL_VERSION: u16 = 32;
 
 /// How long the engine holds an [`Request::ExtensionView`] open waiting for a
 /// change before it answers with the version it has.
@@ -1169,10 +1172,19 @@ pub enum Request {
     /// whether it is enabled. Answered with [`Response::SearchProviders`]. (v30.)
     ListSearchProviders,
     /// Queries enabled `org.gnome.Shell.SearchProvider2` providers for
-    /// `query`. Answered with [`Response::SearchProviderResults`]. (v30.)
+    /// `query`, replacing any search still running. Answered with
+    /// [`Response::SearchProviderResults`] as soon as one provider has
+    /// results, or once none will. (v30.)
     SearchProviders {
         /// Raw search text.
         query: String,
+    },
+    /// Waits for further providers to answer a [`Request::SearchProviders`].
+    /// Answered with [`Response::SearchProviderResults`], or
+    /// [`ErrorKind::BadRequest`] once another search has replaced it. (v32.)
+    MoreSearchProviderResults {
+        /// The `more` of the previous answer.
+        cursor: SearchProviderCursor,
     },
     /// Asks a `SearchProvider2` provider to open one of its results
     /// (`ActivateResult`). Answered with [`Response::Ack`]. (v30.)
@@ -1784,10 +1796,16 @@ pub enum Response {
         /// Discovered providers, sorted by id.
         providers: Vec<SearchProviderSummary>,
     },
-    /// Answer to [`Request::SearchProviders`]. (v30.)
+    /// Answer to [`Request::SearchProviders`] and
+    /// [`Request::MoreSearchProviderResults`]. (v30.)
     SearchProviderResults {
-        /// Non-empty provider groups, in deterministic order.
+        /// Every non-empty provider group so far, in deterministic order: a
+        /// later answer replaces an earlier one, and a group may arrive above
+        /// one already shown.
         groups: Vec<SearchProviderGroup>,
+        /// How to ask for the rest, while providers are still being waited
+        /// for. (v32.)
+        more: Option<SearchProviderCursor>,
     },
     /// Answer to [`Request::DefaultAgent`]: `None` when no agent is chosen,
     /// or its CLI is not installed. (v29.)
@@ -1841,6 +1859,16 @@ pub struct SearchProviderHit {
     pub description: Option<String>,
     /// Optional icon from `GetResultMetas`.
     pub icon: Option<SearchProviderIcon>,
+}
+
+/// How far a client has read a search that is still running, for
+/// [`Request::MoreSearchProviderResults`]. (v32.)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchProviderCursor {
+    /// Which search.
+    pub search: u64,
+    /// How many providers' answers the client has been given.
+    pub answered: u32,
 }
 
 /// One provider's results for [`Response::SearchProviderResults`]. (v30.)
