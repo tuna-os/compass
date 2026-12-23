@@ -234,6 +234,12 @@ const SITES: &[Site] = &[
         why: "the engine starts its own binary by absolute path",
     },
     Site {
+        path: "crates/compass/src/renderer.rs",
+        call: "Command::new(exe);",
+        builder: Some("restart"),
+        why: "the launcher restarts itself with the command line it was given",
+    },
+    Site {
         path: "crates/compass/src/serve/app_runtime.rs",
         call: "Command::new(\"sleep\")",
         builder: None,

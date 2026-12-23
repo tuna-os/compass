@@ -38,6 +38,9 @@ OVMF_VARS_TEMPLATE="${OVMF_VARS_TEMPLATE:-/usr/share/OVMF/OVMF_VARS_4M.fd}"
 # For a guest that is alive to log READY, and for any guest to show it is alive.
 BOOT_BUDGET_S="${BOOT_BUDGET_S:-1200}"
 BOOT_ALIVE_S="${BOOT_ALIVE_S:-360}"
+# Hiding F16C reproduces #542 on any host: without it llvmpipe's Vulkan cannot
+# run Iced's shaders, so the launcher has to switch renderer.
+GNOMEOS_CPU="${GNOMEOS_CPU:-host,f16c=off}"
 
 # QEMU needs /dev/kvm; the runner user cannot open it, so rerun privileged as corral does.
 if [ "$(id -u)" -ne 0 ] && [ -e /dev/kvm ] && { [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; }; then
@@ -777,11 +780,11 @@ while [ "$i" -lt 60 ] && ! as_user flatpak run "$APP" ping >/dev/null 2>&1; do i
 as_user flatpak run "$APP" ping >/dev/null 2>&1 || echo "note: the engine never answered a ping"
 sh /run/cin/prepare-session.sh settle "$U" "$OUTD"
 ui_log() { sed 's/\x1b\[[0-9;]*m//g' /tmp/compass-ui.err 2>/dev/null; }
-# On GNOME OS VMs with llvmpipe the launcher can panic on Vulkan and never open
-# (#542). Drop WGPU_BACKEND here and in the ssh flow once that is fixed.
+# No WGPU_BACKEND: under llvmpipe the launcher has to find a renderer it can run
+# by itself (#542).
 as_user env WAYLAND_DISPLAY="${wl:-wayland-0}" XDG_SESSION_TYPE=wayland \
   RUST_LOG=info,compass_ui::state=debug \
-  setsid flatpak run --env=COMPASS_NO_ONBOARDING=1 --env=WGPU_BACKEND=gl "$APP" ui >/tmp/compass-ui.err 2>&1 </dev/null &
+  setsid flatpak run --env=COMPASS_NO_ONBOARDING=1 "$APP" ui >/tmp/compass-ui.err 2>&1 </dev/null &
 i=0
 while [ "$i" -lt 60 ] && ! ui_log | grep -q 'compass_ui::state: .*window=open'; do i=$((i + 1)); sleep 2; done
 [ "$i" -lt 60 ] || echo "note: the launcher never logged an open window"
@@ -875,7 +878,7 @@ launch_qemu() {
   fi
   # shellcheck disable=SC2054 # commas are inside QEMU option values
   QEMU_CMD=(qemu-system-x86_64
-    -enable-kvm -cpu host -smp 4 -m 8192
+    -enable-kvm -cpu "$GNOMEOS_CPU" -smp 4 -m 8192
     -machine q35
     -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE"
     -drive "if=pflash,format=raw,file=$WORK/vars.fd"
@@ -1270,11 +1273,10 @@ fi"; then
     done
   }
   settle_session
-  # On GNOME OS VMs with llvmpipe the launcher can panic on Vulkan and never
-  # open (#542). Drop WGPU_BACKEND here and in run.sh once that is fixed.
+  # No WGPU_BACKEND, as in run.sh (#542).
   as_user "WAYLAND_DISPLAY=${wl:-wayland-0} XDG_SESSION_TYPE=wayland \
   RUST_LOG=info,compass_ui::state=debug \
-  setsid flatpak run --env=COMPASS_NO_ONBOARDING=1 --env=WGPU_BACKEND=gl $APP ui >/tmp/compass-ui.err 2>&1 < /dev/null &" || true
+  setsid flatpak run --env=COMPASS_NO_ONBOARDING=1 $APP ui >/tmp/compass-ui.err 2>&1 < /dev/null &" || true
   wait_ui_state 120 '.*window=open' || log "note: the launcher never logged an open window"
   sleep 5
   shot before-typing
@@ -1431,8 +1433,28 @@ launcher_query_line() {
   fi
 }
 
+# Whether the launcher found a renderer it can run (#542). Report-only: it decides
+# neither the exit status nor the verdict.
+renderer_fallback_line() {
+  local ui="$OUT/ui.log" result renderer
+  if [ ! -e "$ui" ]; then
+    result="unknown (no ui.log)"
+  elif grep -qE 'panicked|Shader requires' "$ui"; then
+    result="FAILED: the launcher panicked"
+  elif ! grep -q 'compass_ui::state: .*window=open' "$ui"; then
+    result="FAILED: the window never opened"
+  elif grep -q 'switching renderer' "$ui"; then
+    renderer="$(sed -nE '/switching renderer/{s/.* renderer="?([A-Za-z0-9_-]+).*/\1/p;q}' "$ui")"
+    result="switched to ${renderer:-an unnamed renderer}, window opened"
+  else
+    result="window opened without a switch"
+  fi
+  echo "Renderer fallback (#542): $result"
+}
+
 # What the launcher said, most useful first so the notice's cut keeps it.
 launcher_lines() {
+  renderer_fallback_line
   launcher_query_line
   echo "Panics and shader errors:"
   grep -E 'panicked|Shader requires' "$OUT/ui.log" 2>/dev/null | head -n 5 | cut -c1-300 || true
@@ -1502,6 +1524,8 @@ FENCE='```'
   echo "### GNOME OS search-provider check (#556)"
   echo
   echo "$VERDICT"
+  echo
+  renderer_fallback_line
   echo
   launcher_query_line
   echo

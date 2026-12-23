@@ -18,6 +18,9 @@ Characters answer: no probe result, OCR text or other provider can produce it,
 and evidence that cannot tell is UNCOVERED, never NOT ANSWERED. A launcher that
 never opened, or never received the query, is named as the reason.
 
+The renderer line (#542) says whether the launcher switched renderer, from ui.log
+alone, and the guest's CPU hides F16C by default so that it has to.
+
 The published stable 51 image is preferred to the directory listing, and falls
 through to the pinned 51.rc only when it shows no sign of life. An explicit image
 never falls back, and an unverified one never boots where a digest is pinned. The
@@ -426,7 +429,7 @@ def one_line_function(name):
     return re.search(rf"(?m)^{name}\(\) \{{ .*\}}$", SRC).group(0)
 
 
-def boot(live=(), exits=(), url="", sha256="", unpinned="1", rc_sha256=RC_SHA256):
+def boot(live=(), exits=(), url="", sha256="", unpinned="1", rc_sha256=RC_SHA256, cpu=""):
     """boot_first_live_image with a stub QEMU and downloads: (exit code, stdout, files, facts)."""
     with tempfile.TemporaryDirectory() as temp:
         temp = Path(temp)
@@ -440,6 +443,7 @@ def boot(live=(), exits=(), url="", sha256="", unpinned="1", rc_sha256=RC_SHA256
             "set -euo pipefail",
             re.search(r"(?m)^GNOMEOS_RC_URL=.*$", SRC).group(0),
             re.search(r"(?m)^GNOMEOS_RC_SHA256=.*$", SRC).group(0),
+            re.search(r"(?m)^GNOMEOS_CPU=.*$", SRC).group(0),
             *(extract_function(SRC, name=n) for n in BOOT_FUNCTIONS),
             *(one_line_function(n) for n in ("log", "gh_error", "serial_alive")),
             # Everything that would leave this process.
@@ -462,6 +466,7 @@ def boot(live=(), exits=(), url="", sha256="", unpinned="1", rc_sha256=RC_SHA256
         env = dict(os.environ, STUB=str(temp), OUT=str(temp / "out"), WORK=str(temp / "work"),
                    PATH=f"{temp / 'bin'}:{os.environ['PATH']}", LIVE=" ".join(live), EXITS=" ".join(exits),
                    GNOMEOS_URL=url, GNOMEOS_SHA256=sha256, GNOMEOS_ALLOW_UNPINNED=unpinned,
+                   GNOMEOS_CPU=cpu,
                    RC_ACTUAL=rc_sha256, QMP=str(temp / "work/qmp.sock"), QEMU_PID="", CHANNEL="",
                    VSOCK_DEVICE="0", VSOCK="0", PUBKEY="k", PUBKEY_B64="k", PROBE_B64="k", DRIVER_B64="k",
                    DROPIN_B64="k", OVMF_CODE="code", OVMF_VARS_TEMPLATE=str(temp / "vars"), SSH_PORT="2222",
@@ -544,6 +549,53 @@ def check_only_the_stable_image_gets_a_kernel_console():
     assert [a.rsplit("/", 1)[1] for a in stable if a.startswith("file:")] == ["serial.log", "console.log"]
     assert not any("kernel-cmdline-extra" in a for a in rc), rc
     assert [a.rsplit("/", 1)[1] for a in rc if a.startswith("file:")] == ["serial.log"], rc
+
+
+def check_the_guest_cpu_hides_f16c_under_every_profile():
+    # A stable image that exits at once goes through all three profiles.
+    _, out, _, facts = boot(live=(RC,), exits=(STABLE,))
+    cpus = [q[q.index("-cpu") + 1] for q in facts["qemu"]]
+    assert cpus == ["host,f16c=off"] * 4, (cpus, out)
+    _, out, _, facts = boot(live=(STABLE,), cpu="max")
+    assert [q[q.index("-cpu") + 1] for q in facts["qemu"]] == ["max"], out
+
+
+def renderer_fallback(ui_log):
+    """The renderer line for a ui.log, or for a missing one when it is None."""
+    script = "\n".join(["set -euo pipefail", 'OUT="$1"',
+                        extract_function(SRC, name="renderer_fallback_line"), "renderer_fallback_line"])
+    with tempfile.TemporaryDirectory() as temp:
+        if ui_log is not None:
+            (Path(temp) / "ui.log").write_text(ui_log)
+        r = subprocess.run(["bash", "-c", script, "sh", temp], capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        prefix = "Renderer fallback (#542): "
+        assert r.stdout.startswith(prefix) and r.stdout.count("\n") == 1, r.stdout
+        return r.stdout[len(prefix):-1]
+
+
+def switched(value):
+    """The warning crates/compass/src/renderer.rs logs, with its field as `value`."""
+    return (f"{ENGINE}WARN compass::renderer: the graphics driver cannot run the launcher's shaders; "
+            f"switching renderer. Set WGPU_BACKEND to choose one yourself renderer={value}\n")
+
+
+def check_the_renderer_line_names_each_outcome_of_the_launcher_start():
+    never_opened = "FAILED: the window never opened"
+    panicked = "FAILED: the launcher panicked"
+    assert renderer_fallback(None) == "unknown (no ui.log)"
+    for ui in ("thread 'main' panicked at wgpu\n", "Shader requires capability SHADER_FLOAT16_IN_FLOAT32\n"):
+        # A panic outranks a switch and a window that opened before it.
+        for log in (ui, switched('"gl"') + state("") + ui):
+            assert renderer_fallback(log) == panicked, log
+    for ui in ("", state("", "hidden"), switched('"gl"')):
+        assert renderer_fallback(ui) == never_opened, ui
+    for renderer in ("gl", "tiny-skia"):
+        for value in (renderer, f'"{renderer}"'):
+            # More state lines than a pipe holds, which must not trip pipefail.
+            assert renderer_fallback(switched(value) + state("") * 2000) == (
+                f"switched to {renderer}, window opened"), value
+    assert renderer_fallback(state("")) == "window opened without a switch"
 
 
 def check_the_in_guest_driver_says_it_is_alive_before_it_waits():
@@ -697,6 +749,7 @@ def check_probe_reads_the_ini_and_records_every_failure():
 def check_evidence_is_published_as_bounded_notices():
     """Missing files never abort, and each file's text stays on its annotation's line."""
     names = ("gh_annotate", "image_lines", "not_reachable_counts", "provider_lines", "launcher_query_line",
+             "renderer_fallback_line",
              "launcher_lines", "session_lines", "publish_evidence")
     script = "\n".join(
         ["set -euo pipefail", 'OUT="$1"', "VERDICT=V CHANNEL=ssh GNOMEOS_URL=U GNOMEOS_FINAL_URL=F actual=S",
@@ -729,6 +782,8 @@ def check_evidence_is_published_as_bounded_notices():
         assert max(map(len, lines)) < 3300, [len(l) for l in lines]
         assert "1 org.gnome.Weather" in lines[2] and f"provider={CHARS} results=5" in lines[2], lines[2]
         launcher, session = lines[5], lines[6]
+        first = "::notice title=gnomeos::Renderer fallback (#542): FAILED: the launcher panicked%0A"
+        assert launcher.startswith(first), launcher
         assert 'query="smile": yes' in launcher and "panicked at x" in launcher, launcher
         assert launcher.count("compass_ui::state") == 5 and "noise" not in launcher, launcher
         assert "note: seat0 is odd" in session and "gnome-session-binary try-gnome(gjs)" in session, session
@@ -793,6 +848,8 @@ def main():
     check_an_image_that_fails_its_digest_never_boots()
     check_a_boot_failure_reports_its_logs_and_says_when_one_is_empty()
     check_only_the_stable_image_gets_a_kernel_console()
+    check_the_guest_cpu_hides_f16c_under_every_profile()
+    check_the_renderer_line_names_each_outcome_of_the_launcher_start()
     check_the_in_guest_driver_says_it_is_alive_before_it_waits()
     check_session_preparation_carries_on_when_every_tool_is_missing()
     check_session_preparation_masks_only_welcome_autostart_entries()
