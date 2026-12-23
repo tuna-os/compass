@@ -13,7 +13,7 @@ set -uo pipefail
 out="${1:?usage: report.sh <artifact-dir>}"
 
 # corral ran under sudo, so everything it wrote is root-owned and
-# upload-artifact cannot even scandir it (EACCES on <out>/ssh).
+# upload-artifact cannot read all of it (result.json is 0600).
 sudo chown -R "$(id -un)" "$out" 2>/dev/null || true
 
 if [ ! -f "$out/result.json" ]; then

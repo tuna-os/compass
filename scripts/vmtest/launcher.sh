@@ -98,6 +98,9 @@ for part in ['ssh',
     print(part)
 PY
 )
+# corral keeps the run's private key out of the artifacts, in a 0700 directory
+# root owns, so the chown above does not reach it and ssh runs as this user.
+sudo chown "$(id -un)" "$(dirname "${ssh_argv[2]}")" "${ssh_argv[2]}" 2>/dev/null || true
 
 # The bounded call in flight, so a cancellation can stop it rather than leave
 # it running after this script is gone.
