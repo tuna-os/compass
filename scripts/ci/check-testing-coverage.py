@@ -43,7 +43,6 @@ DEPENDENCY_SECTIONS = frozenset(
 LEGACY_EXCEPTIONS = frozenset(
     {
         "compass",
-        "compass-browser-host",
         "compass-extension-api",
         "compass-input-server",
         "compass-local-storage",

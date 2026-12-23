@@ -5,12 +5,13 @@
 //! `$XDG_RUNTIME_DIR/compass/ipc.sock`, which is how tests and nested sessions
 //! address a non-default engine.
 
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use compass_ipc::{BrowserTab, Client, Request, Response, SocketPath};
 
+use crate::identity::BrowserId;
 use crate::protocol::Tab;
 
 /// A host's connections to the engine, driven by a small current-thread runtime.
@@ -26,9 +27,9 @@ pub struct IpcBridge {
     tabs_client: Mutex<Option<Client>>,
     focus_client: Mutex<Option<Client>>,
     path: PathBuf,
-    browser_id: String,
-    /// Browsers that have reported tabs through this host.
-    reported: Mutex<HashSet<String>>,
+    browser_id: BrowserId,
+    /// Whether the browser has reported any tabs through this host.
+    reported: AtomicBool,
 }
 
 impl IpcBridge {
@@ -37,7 +38,7 @@ impl IpcBridge {
     /// # Errors
     ///
     /// A sentence when no async runtime can be made.
-    pub fn new(browser_id: String) -> Result<Self, String> {
+    pub fn new(browser_id: BrowserId) -> Result<Self, String> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -51,8 +52,14 @@ impl IpcBridge {
             focus_client: Mutex::new(None),
             path,
             browser_id,
-            reported: Mutex::new(HashSet::new()),
+            reported: AtomicBool::new(false),
         })
+    }
+
+    /// The browser this host serves.
+    #[must_use]
+    pub const fn browser_id(&self) -> &BrowserId {
+        &self.browser_id
     }
 
     fn connect_one(&self) -> Result<Client, String> {
@@ -108,8 +115,10 @@ impl IpcBridge {
     /// # Errors
     ///
     /// A sentence from the engine or the transport after one reconnect retry.
-    pub fn push_tabs(&self, browser_id: &str, tabs: Vec<Tab>) -> Result<(), String> {
-        let empty = tabs.is_empty();
+    pub fn push_tabs(&self, tabs: Vec<Tab>) -> Result<(), String> {
+        if !tabs.is_empty() {
+            self.reported.store(true, Ordering::Relaxed);
+        }
         let payload: Vec<BrowserTab> = tabs
             .into_iter()
             .map(|tab| BrowserTab {
@@ -119,19 +128,8 @@ impl IpcBridge {
                 active: tab.active,
             })
             .collect();
-        let id = if browser_id.trim().is_empty() {
-            self.browser_id.clone()
-        } else {
-            browser_id.to_owned()
-        };
-        if !empty {
-            self.reported
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(id.clone());
-        }
         let request = Request::BrowserTabs {
-            browser_id: id,
+            browser_id: self.browser_id.to_string(),
             tabs: payload,
         };
         for attempt in 0..2 {
@@ -157,27 +155,26 @@ impl IpcBridge {
         unreachable!("the loop returns on the second attempt")
     }
 
-    /// Reports a disconnect for every browser that used this host, without
-    /// clearing another browser's tabs.
-    pub fn disconnect_all(&self) {
-        let ids = self.reported_ids();
-        for id in ids {
-            let _ = self.push_tabs(&id, Vec::new());
+    /// Reports that the browser has gone, if it ever reported tabs.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::push_tabs`].
+    pub fn disconnect(&self) -> Result<(), String> {
+        if self.has_reported() {
+            self.push_tabs(Vec::new())
+        } else {
+            Ok(())
         }
     }
 
-    /// The browser ids that have reported tabs, for polling focus requests.
+    /// Whether the browser has reported tabs, so a focus request can exist.
     #[must_use]
-    pub fn reported_ids(&self) -> Vec<String> {
-        self.reported
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .iter()
-            .cloned()
-            .collect()
+    pub fn has_reported(&self) -> bool {
+        self.reported.load(Ordering::Relaxed)
     }
 
-    /// Waits briefly for one focus request aimed at `browser_id`.
+    /// Waits briefly for one focus request aimed at this host's browser.
     ///
     /// A transport error is returned rather than reported as "nothing yet":
     /// the caller must back off or stop, or it will spin at full CPU when
@@ -186,9 +183,9 @@ impl IpcBridge {
     /// # Errors
     ///
     /// A sentence when the engine does not answer or answers unexpectedly.
-    pub fn focus_wait(&self, browser_id: &str) -> Result<Option<i64>, String> {
+    pub fn focus_wait(&self) -> Result<Option<i64>, String> {
         let request = Request::BrowserFocusWait {
-            browser_id: browser_id.to_owned(),
+            browser_id: self.browser_id.to_string(),
         };
         for attempt in 0..2 {
             self.ensure_focus()?;

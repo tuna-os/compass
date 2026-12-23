@@ -27,7 +27,9 @@ const BROWSER_NAMES: Record<string, string> = {
 export function browserLabel(tab: BrowserTab): string {
 	const id = (tab.browserId ?? "").trim();
 	if (!id) return "Browser";
-	if (BROWSER_NAMES[id]) return BROWSER_NAMES[id];
+	// The host's ids read `family:caller:random`; only the family is for people.
+	const known = BROWSER_NAMES[id] ?? BROWSER_NAMES[id.split(":")[0]];
+	if (known) return known;
 	const parts = id.split(/[./]/).filter(Boolean);
 	const base = parts[parts.length - 1] ?? id;
 	return base.charAt(0).toUpperCase() + base.slice(1);

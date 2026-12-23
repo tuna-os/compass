@@ -1082,11 +1082,13 @@ name = "compass-browser-host"
 version = "0.31.0"
 dependencies = [
  "compass-ipc",
+ "proptest",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.20",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
