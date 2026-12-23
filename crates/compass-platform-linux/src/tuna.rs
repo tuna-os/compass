@@ -175,8 +175,8 @@ async fn read_tuna_through_portal() -> Option<String> {
         },
         Err(_) => false,
     };
-    let desktop = std::env::var("XDG_CURRENT_DESKTOP").ok();
-    if !is_tuna(desktop.as_deref(), has_owner) {
+    let desktop = compass_xdg::xdg_dirs::current_desktops().join(":");
+    if !is_tuna(Some(&desktop), has_owner) {
         return None;
     }
     read_through_portal(&connection).await

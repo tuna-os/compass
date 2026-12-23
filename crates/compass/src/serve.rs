@@ -842,7 +842,7 @@ pub async fn run(socket: &SocketPath, hotkey: bool) -> Result<()> {
                 // wlroots compositors and KWin list them without the bus.
                 Err(err)
                     if compass_wayland::compositor::desktop_is_gnome(
-                        std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref(),
+                        compass_wayland::compositor::current_desktop().as_deref(),
                     ) =>
                 {
                     tracing::warn!(error = %err,

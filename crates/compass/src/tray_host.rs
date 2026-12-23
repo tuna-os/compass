@@ -262,8 +262,8 @@ async fn watcher_is_owned() -> bool {
 
 /// Whether GNOME's AppIndicator extension is enabled.
 async fn gnome_extension_provides_watcher() -> bool {
-    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
-    if !desktop.split(':').any(|d| d.eq_ignore_ascii_case("gnome")) {
+    let desktops = compass_xdg::xdg_dirs::current_desktops();
+    if !desktops.iter().any(|d| d.eq_ignore_ascii_case("gnome")) {
         return false;
     }
     let out = tokio::process::Command::new("gsettings")

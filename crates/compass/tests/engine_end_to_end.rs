@@ -287,6 +287,8 @@ impl Daemon {
             .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
             .env_remove("NIRI_SOCKET")
             .env_remove("XDG_CURRENT_DESKTOP")
+            .env_remove("XDG_SESSION_DESKTOP")
+            .env_remove("DESKTOP_SESSION")
             .env_remove("GDMSESSION")
             // Nor the network: a test's HTTP goes to its own local fake,
             // never through a proxy the invoking shell set.
@@ -6336,6 +6338,8 @@ fn server_refuses_a_running_engine_and_replace_kills_it_and_serves_in_its_place(
         .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
         .env_remove("NIRI_SOCKET")
         .env_remove("XDG_CURRENT_DESKTOP")
+        .env_remove("XDG_SESSION_DESKTOP")
+        .env_remove("DESKTOP_SESSION")
         .env("COMPASS_INPUT_SERVER_BIN", "/bin/true")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
