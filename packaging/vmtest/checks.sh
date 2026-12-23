@@ -239,6 +239,9 @@ case "${1:?usage: checks.sh <subcommand>}" in
   #                              our contract, AS SEEN FROM INSIDE THE SANDBOX:
   #                              the Flatpak's talk-name grant is what this proves,
   #                              and a wrong one looks exactly like "not installed"
+  #      keyring               — the Secret portal answers from inside the sandbox,
+  #                              which is where the Flatpak's key comes from. It does
+  #                              not show that the keyring behind it is unlocked
   #    Everything else is printed and gated on nothing. In particular
   #    portal.global-shortcuts is evidence only: it is Spike A's subject and not
   #    yet expected to work.
@@ -255,7 +258,7 @@ status = {c['name']: c['status'] for c in checks}
 for c in checks:
     print(f"  {c['status']:5} {c['name']}: {c.get('detail', '')}")
 
-required = ['session.type', 'dbus.session', 'portal.desktop', 'gnome.shell-extension']
+required = ['session.type', 'dbus.session', 'portal.desktop', 'gnome.shell-extension', 'keyring']
 bad = [f"{n}={status.get(n, 'MISSING')}" for n in required if status.get(n) != 'ok']
 if bad:
     sys.exit('not ok in a real GNOME session: ' + ', '.join(bad))
@@ -266,6 +269,12 @@ if bad:
 detail = next(c.get('detail', '') for c in checks if c['name'] == 'gnome.shell-extension')
 if not detail.startswith('extension present'):
     sys.exit('gnome.shell-extension is ok without finding the extension: ' + detail)
+
+# Likewise for the keyring: only this detail proves the sandboxed doctor asked
+# the Secret portal, not org.freedesktop.secrets, which the engine never uses there.
+detail = next(c.get('detail', '') for c in checks if c['name'] == 'keyring')
+if not detail.startswith('the Secret portal answers'):
+    sys.exit('keyring is ok without asking the Secret portal: ' + detail)
 print('\nall gated checks ok:', ', '.join(required))
 PY
     ;;
