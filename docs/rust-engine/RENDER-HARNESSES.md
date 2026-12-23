@@ -262,8 +262,12 @@ the welcome window and the overview, waits for the launcher to log an open
 window, types `smile` through QMP and uploads the screenshots, the engine and
 launcher logs and `session.txt` (what was running in the session) as the
 `gnomeos-search-providers` artifact. The launcher runs without `WGPU_BACKEND`,
-so the job also shows whether it finds a renderer it can run under llvmpipe (#542): the launcher log
-names the one it switched to. The job fails only when no image boots, an image fails its
+and the guest's CPU hides F16C (`GNOMEOS_CPU`, by default `host,f16c=off`), so
+llvmpipe's Vulkan cannot run Iced's shaders and the renderer fallback is
+exercised on any host (#542). The `Renderer fallback (#542):` line in
+`summary.md` and the launcher's notice says which renderer it switched to, or
+that it panicked, never opened a window or did not switch. It is report-only.
+The job fails only when no image boots, an image fails its
 digest check, or the Flatpak does not install. Whether Characters answered is a `VERDICT:` line (`ANSWERED`,
 `NOT ANSWERED` or `UNCOVERED: <reason>`), decided from the engine log alone; the
 launcher log only supplies two of the `UNCOVERED` reasons, that the window never
