@@ -208,6 +208,16 @@ jobs:
       - name: The release decision still counts what ships
         run: python3 scripts/ci/release-due.py --selftest
 
+      # What cargo-deny.yaml's node-pin job counts as behind: checked on every
+      # PR rather than first on the nightly schedule.
+      - name: The Node pin check still tells a security release from a plain one
+        run: python3 scripts/ci/node-pin.py --selftest
+
+      # The rules above are worth nothing if no workflow runs the check, which
+      # is how the pin went stale (#461).
+      - name: The Node pin check is still wired into CI
+        run: python3 scripts/ci/node-pin-wiring-selftest.py
+
       # The weekly unreleased-fix check must include the private advisory route.
       - name: Harden-titled security fixes are counted
         run: python3 scripts/ci/unreleased-security-fixes-selftest.py
