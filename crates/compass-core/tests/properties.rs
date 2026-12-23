@@ -443,4 +443,17 @@ proptest! {
         let answer = format!("{prefix}{number} {unit}");
         prop_assert_eq!(compass_core::calculator::copied_value(&answer), number);
     }
+
+    /// Copying an answer with a further number copies all of it, whatever that number's sign.
+    #[test]
+    fn copying_a_compound_answer_keeps_every_part(
+        first in "-?[0-9]{1,12}(\\.[0-9]{1,10})? [a-z]{1,8}(\\^[2-9])?",
+        further in "[-+\u{2212}]?([0-9]{1,12})?(\\.[0-9]{1,10}|[0-9]) [a-z]{1,8}(\\^[2-9])?",
+        approx in any::<bool>(),
+    ) {
+        let compound = format!("{first}, {further}");
+        let prefix = if approx { "approx. " } else { "" };
+        let answer = format!("{prefix}{compound}");
+        prop_assert_eq!(compass_core::calculator::copied_value(&answer), compound);
+    }
 }

@@ -235,8 +235,8 @@ pub fn is_conversion(question: &str) -> bool {
 /// `88.07 EUR`. fend prints one string, so the value is read back out of it:
 /// its `approx. ` is dropped, and a unit after a lone number goes, with any
 /// power it has (`m^2`). An answer that is not a number and a unit (`true`, a
-/// date), or that has a further word starting with a digit (`2 days, 3 hours`,
-/// `1 + 2i`), is copied as shown.
+/// date), or that has a further number, signed or not (`2 days, 3 hours`,
+/// `1 + i`), is copied as shown.
 #[must_use]
 pub fn copied_value(answer: &str) -> String {
     let shown = answer.trim();
@@ -244,14 +244,21 @@ pub fn copied_value(answer: &str) -> String {
     match value.split_once(' ') {
         Some((number, unit))
             if number.parse::<f64>().is_ok()
-                && !unit
-                    .split_whitespace()
-                    .any(|word| word.starts_with(|c: char| c.is_ascii_digit())) =>
+                && !unit.split_whitespace().any(continues_the_value) =>
         {
             number.to_owned()
         }
         _ => value.to_owned(),
     }
+}
+
+/// Whether `word`, found after an answer's first number, is more of its value
+/// rather than its unit: a number (`3`, `-3`, `.5`, `2i`), or a sign standing
+/// alone, which joins on a part that may have no digit (`1 + i`).
+fn continues_the_value(word: &str) -> bool {
+    let unsigned = word.strip_prefix(['+', '-', '\u{2212}']).unwrap_or(word);
+    let digits = unsigned.strip_prefix('.').unwrap_or(unsigned);
+    unsigned.is_empty() || digits.starts_with(|c: char| c.is_ascii_digit())
 }
 
 #[cfg(test)]
@@ -281,8 +288,27 @@ mod tests {
 
     #[test]
     fn copying_an_answer_with_a_further_number_copies_it_whole() {
-        for answer in ["2 days, 3 hours", "1 + 2i", "1 + 2.5i", "1 1/2"] {
+        for answer in [
+            "2 days, 3 hours",
+            "2 days, -3 hours",
+            "2 days, +3 hours",
+            "2 days, \u{2212}3 hours",
+            "2 days, .5 hours",
+            "2 days, -.5 hours",
+            "1 + 2i",
+            "1 + 2.5i",
+            "1 1/2",
+        ] {
             assert_eq!(copied_value(answer), answer);
+        }
+    }
+
+    #[test]
+    fn copying_a_complex_answer_keeps_a_lone_imaginary_unit() {
+        for (question, shown) in [("1+i*1", "1 + i"), ("1-i", "1 - i")] {
+            let answer = compute(question).expect("fend answers it").answer;
+            assert_eq!(answer, shown);
+            assert_eq!(copied_value(&answer), shown);
         }
     }
 
