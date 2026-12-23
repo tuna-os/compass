@@ -193,6 +193,11 @@ jobs:
       - name: The GNOME OS guest retries and records failed installs
         run: python3 scripts/vmtest/gnomeos-flathub-selftest.py
 
+      # Suite 5's smoke, against a stub `compass`: a package that reports
+      # `commit unknown` or another package's provenance must fail it (#543).
+      - name: The packaging smoke refuses a build that cannot name its commit
+        run: python3 scripts/packaging/smoke-selftest.py
+
       # The same, for Tier 2's readiness waits: the real spike against stub
       # compositor, client and bus.
       - name: The headless spike bounds its probes and notices a dead compositor

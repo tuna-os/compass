@@ -6,7 +6,8 @@
 #   1. layout  -- with --prefix, every file the Flatpak ships is where the
 #                 engine looks for it (scripts/packaging/install-rust-engine.sh
 #                 is the list);
-#   2. version -- `compass --version` runs;
+#   2. version -- `compass --version` runs, and with EXPECT_PROVENANCE=NAME
+#                 `compass version` names a commit and that provenance;
 #   3. schema  -- `compass config schema` is the published schema;
 #   4. doctor  -- `doctor --json` produces a report, and `doctor --check-only`
 #                 FAILS here, because a CI container has no display, bus or
@@ -23,7 +24,8 @@
 #   ./Compass-x86_64.AppImage (set APPIMAGE_EXTRACT_AND_RUN=1 where there is no
 #   FUSE), or `flatpak run org.tunaos.compass`. --libexecdir defaults to
 #   PREFIX/libexec. REQUIRE_RUNTIME=1 also requires the extension runtime
-#   bundle.
+#   bundle. EXPECT_PROVENANCE is for outputs whose build sets
+#   COMPASS_GIT_COMMIT and COMPASS_PROVENANCE (the AppImage and the Flatpak).
 #
 #   --keep-env skips the private home and runtime directory, for a COMMAND
 #   that needs the real ones (flatpak run does); --socket then names a socket
@@ -124,6 +126,19 @@ if version="$("${compass[@]}" --version)" && [[ "$version" == compass\ * ]]; the
   pass "--version: $version"
 else
   fail "--version did not print a version: ${version:-<nothing>}"
+fi
+if [ -n "${EXPECT_PROVENANCE:-}" ]; then
+  details="$("${compass[@]}" version)" || details=""
+  if [[ "$details" =~ \(commit\ ([0-9a-f]{7,40})\) ]]; then
+    pass "version names commit ${BASH_REMATCH[1]}"
+  else
+    fail "version does not name a commit; was COMPASS_GIT_COMMIT set for the build? Got: ${details:-<nothing>}"
+  fi
+  if grep -qxF "Provenance: $EXPECT_PROVENANCE" <<< "$details"; then
+    pass "version names provenance $EXPECT_PROVENANCE"
+  else
+    fail "version: expected 'Provenance: $EXPECT_PROVENANCE'; was COMPASS_PROVENANCE set for the build? Got: ${details:-<nothing>}"
+  fi
 fi
 
 # --- 3. schema ---------------------------------------------------------------

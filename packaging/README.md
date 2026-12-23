@@ -35,6 +35,8 @@ the distribution's.
 `packaging.yaml` runs nightly and on changes to packaging; the Flatpak workflow runs on every PR
 that touches the engine. Both end in the same `smoke.sh`: installed layout, `--version`,
 `config schema`, `doctor` detecting the missing session, and a started engine answering `ping`.
+The AppImage and Flatpak builds set `COMPASS_GIT_COMMIT` and `COMPASS_PROVENANCE`, and
+`EXPECT_PROVENANCE` makes the smoke require both in `compass version`.
 
 The flake also exports two modules. `homeManagerModules.default` (`nix/home-manager-module.nix`)
 is `programs.compass`: the package, `compass.json` settings, themes, extensions and a
