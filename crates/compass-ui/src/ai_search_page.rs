@@ -91,11 +91,12 @@ impl Default for AiSearchPage {
 
 impl AiSearchPage {
     /// Whether Enter asks the typed question, rather than opening a source:
-    /// the question is new, or nothing is shown for it.
+    /// the question is new, or asking it failed.
     #[must_use]
     pub fn enter_asks(&self) -> bool {
         let typed = self.query.trim();
-        !typed.is_empty() && self.asked.as_deref() != Some(typed)
+        !typed.is_empty()
+            && (self.asked.as_deref() != Some(typed) || matches!(self.status, Status::Failed(_)))
     }
 
     /// Starts asking the typed question; the generation the answer has to
@@ -251,6 +252,10 @@ mod tests {
         let (generation, _) = page.ask().unwrap();
         page.apply(generation, Ok(AiSearchAnswer::default()));
         assert!(!page.enter_asks(), "the same question is answered");
+        let (generation, _) = page.ask().unwrap();
+        assert!(!page.enter_asks(), "the same question is being answered");
+        page.apply(generation, Err("AI is turned off.".into()));
+        assert!(page.enter_asks(), "the same question failed");
         page.query = "bread".into();
         assert!(page.enter_asks());
     }
