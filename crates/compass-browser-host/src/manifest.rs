@@ -25,7 +25,7 @@ pub const FIREFOX_PATHS: &[&str] = &[
 ];
 
 /// Whether an origin is specific enough to name one extension.
-fn specific_origin(origin: &str) -> bool {
+pub(crate) fn specific_origin(origin: &str) -> bool {
     origin.starts_with("chrome-extension://")
         && origin.ends_with('/')
         && !origin.contains('*')
@@ -33,7 +33,7 @@ fn specific_origin(origin: &str) -> bool {
 }
 
 /// Whether a Firefox id names one extension rather than a wildcard.
-fn specific_extension(id: &str) -> bool {
+pub(crate) fn specific_extension(id: &str) -> bool {
     !id.is_empty() && !id.contains('*') && !id.contains('/')
 }
 

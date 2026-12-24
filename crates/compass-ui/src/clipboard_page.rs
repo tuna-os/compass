@@ -4,9 +4,7 @@
 //! selected after a reload, whether content can be copied back as text,
 //! what a row's subtitle says — is testable without a window.
 
-use crate::backend::{
-    ClipboardContent, ClipboardDetail, ClipboardMonitoring, ClipboardRow, ClipboardRowKind,
-};
+use crate::backend::{ClipboardContent, ClipboardDetail, ClipboardRow, ClipboardRowKind};
 
 /// How many entries one request asks for.
 pub const PAGE_SIZE: u32 = 100;
@@ -102,16 +100,11 @@ pub fn detail_content(content: &Result<ClipboardContent, String>) -> DetailConte
     let mime = content.mime_type.as_str();
     if mime == "text/uri-list" {
         let text = String::from_utf8_lossy(&content.data);
-        let paths: Vec<&str> = text.split("\r\n").filter(|line| !line.is_empty()).collect();
-        if let [single] = paths.as_slice()
-            && let Some(path) = single.strip_prefix("file://")
+        if let Some(path) = single_local_path(&text)
+            && path.is_file()
+            && let Some(preview) = crate::file_preview::load(&path, None, false)
         {
-            let path = std::path::Path::new(path);
-            if path.is_file()
-                && let Some(preview) = crate::file_preview::load(path, None, false)
-            {
-                return DetailContent::File(preview);
-            }
+            return DetailContent::File(preview);
         }
     }
     if mime.starts_with("image/") {
@@ -122,6 +115,20 @@ pub fn detail_content(content: &Result<ClipboardContent, String>) -> DetailConte
         return DetailContent::Text(String::from_utf8_lossy(&content.data[..end]).into_owned());
     }
     DetailContent::None
+}
+
+/// The decoded path of a URI list's only entry, when that is a local file.
+/// `None` for several entries. Whether the file exists is the caller's to ask.
+fn single_local_path(uri_list: &str) -> Option<std::path::PathBuf> {
+    let mut entries = uri_list
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
+    let single = entries.next()?;
+    if entries.next().is_some() {
+        return None;
+    }
+    url::Url::parse(single).ok()?.to_file_path().ok()
 }
 
 /// What clipboard history's Open and Open with… act on
@@ -137,15 +144,7 @@ pub fn open_target(kind: ClipboardRowKind, content: &ClipboardContent) -> Option
             (!url.is_empty()).then(|| OpenTarget::Url(url.to_owned()))
         }
         ClipboardRowKind::File => {
-            let urls: Vec<&str> = text
-                .split("\r\n")
-                .flat_map(|line| line.split('\n'))
-                .filter(|line| !line.trim().is_empty())
-                .collect();
-            let [single] = urls.as_slice() else {
-                return None;
-            };
-            let path = url::Url::parse(single.trim()).ok()?.to_file_path().ok()?;
+            let path = single_local_path(&text)?;
             path.exists()
                 .then(|| OpenTarget::File(path.to_string_lossy().into_owned()))
         }
@@ -226,8 +225,10 @@ pub fn detail_fields(info: &ClipboardDetail) -> Vec<(&'static str, String)> {
         ("MIME type", info.mime_type.clone()),
         ("Size", format_size(info.size)),
         ("Copied at", copied_at),
-        ("MD5", info.md5.clone()),
     ];
+    if !info.md5.is_empty() {
+        fields.push(("MD5", info.md5.clone()));
+    }
     if info.encrypted {
         fields.push(("Encrypted", "Yes".to_owned()));
     }
@@ -237,10 +238,44 @@ pub fn detail_fields(info: &ClipboardDetail) -> Vec<(&'static str, String)> {
     fields
 }
 
+/// Whether copies are being recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClipboardMonitoring {
+    /// Whether the engine can record copies on this desktop at all.
+    pub supported: bool,
+    /// Whether it is recording them.
+    pub enabled: bool,
+    /// What to say about a desktop that keeps its own clipboard history.
+    /// `None` where the engine keeps the history itself.
+    pub notice: Option<HistoryNotice>,
+}
+
+/// What the view says about a desktop that keeps its own clipboard history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HistoryNotice {
+    /// The desktop's history is the one shown; there is nothing to pause.
+    DesktopHistory,
+    /// The desktop has not shared its history, so the engine's own is shown.
+    /// Asking again shows the desktop's prompt.
+    NotShared,
+    /// The desktop's history is turned off in Settings, so the engine's own
+    /// is shown.
+    TurnedOff,
+    /// The desktop's history is hidden while the screen is locked.
+    Locked,
+}
+
 /// What the view says about monitoring (`handleMonitoringChanged`): the
 /// panel action's title, or why there is none.
 #[must_use]
 pub const fn monitoring_action(monitoring: ClipboardMonitoring) -> Option<&'static str> {
+    // The desktop records its own history; there is nothing here to pause.
+    if matches!(
+        monitoring.notice,
+        Some(HistoryNotice::DesktopHistory | HistoryNotice::Locked)
+    ) {
+        return None;
+    }
     match (monitoring.supported, monitoring.enabled) {
         (false, _) => None,
         (true, true) => Some("Pause clipboard"),
@@ -251,10 +286,39 @@ pub const fn monitoring_action(monitoring: ClipboardMonitoring) -> Option<&'stat
 /// The line shown while monitoring is not happening, if it is not.
 #[must_use]
 pub const fn monitoring_notice(monitoring: ClipboardMonitoring) -> Option<&'static str> {
+    match monitoring.notice {
+        Some(HistoryNotice::DesktopHistory) => return None,
+        Some(HistoryNotice::NotShared) => {
+            return Some(
+                "Your desktop has not shared its clipboard history with Compass. Choose Ask \
+                 again in the actions, then allow Compass when the desktop asks.",
+            );
+        }
+        Some(HistoryNotice::TurnedOff) => {
+            return Some(
+                "Your desktop's clipboard history is turned off. Turn it on in Settings to see \
+                 it here.",
+            );
+        }
+        Some(HistoryNotice::Locked) => {
+            return Some("Clipboard history is hidden while the screen is locked");
+        }
+        None => {}
+    }
     match (monitoring.supported, monitoring.enabled) {
         (false, _) => Some("Clipboard monitoring unavailable"),
         (true, false) => Some("Clipboard monitoring is paused"),
         (true, true) => None,
+    }
+}
+
+/// The panel action that asks the desktop again for its history, when it
+/// has not shared it.
+#[must_use]
+pub const fn ask_again_action(monitoring: ClipboardMonitoring) -> Option<&'static str> {
+    match monitoring.notice {
+        Some(HistoryNotice::NotShared) => Some("Ask again"),
+        _ => None,
     }
 }
 
@@ -724,6 +788,52 @@ mod tests {
     }
 
     #[test]
+    fn an_existing_file_is_previewed_and_opened_whatever_its_uri_encodes() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        for (name, encoded) in [
+            ("my notes é.txt", "my%20notes%20%C3%A9.txt"),
+            ("plain.txt", "plain.txt"),
+            ("100% #1?.txt", "100%25%20%231%3F.txt"),
+            ("a%20b.txt", "a%2520b.txt"),
+        ] {
+            let file = dir.path().join(name);
+            std::fs::write(&file, "hello").expect("written");
+            for ending in ["", "\n", "\r\n"] {
+                let content = ClipboardContent {
+                    mime_type: "text/uri-list".into(),
+                    data: format!("file://{}/{encoded}{ending}", dir.path().display()).into_bytes(),
+                };
+                assert_eq!(
+                    open_target(ClipboardRowKind::File, &content),
+                    Some(OpenTarget::File(file.to_string_lossy().into_owned()))
+                );
+                let pane = detail_content(&Ok(content));
+                assert!(
+                    matches!(&pane, DetailContent::File(preview) if preview.name == name),
+                    "{encoded:?} ending {ending:?} gave {pane:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn several_copied_files_are_quoted_and_not_previewed() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let file = dir.path().join("notes.txt");
+        std::fs::write(&file, "hello").expect("written");
+        for separator in ["\n", "\r\n"] {
+            let uri = format!("file://{}", file.display());
+            let list = format!("{uri}{separator}{uri}{separator}");
+            let content = ClipboardContent {
+                mime_type: "text/uri-list".into(),
+                data: list.clone().into_bytes(),
+            };
+            assert_eq!(open_target(ClipboardRowKind::File, &content), None);
+            assert_eq!(detail_content(&Ok(content)), DetailContent::Text(list));
+        }
+    }
+
+    #[test]
     fn the_pane_follows_the_selection_and_drops_a_late_answer() {
         let mut page = ClipboardPage::default();
         page.apply(
@@ -748,14 +858,17 @@ mod tests {
         let on = ClipboardMonitoring {
             supported: true,
             enabled: true,
+            notice: None,
         };
         let off = ClipboardMonitoring {
             supported: true,
             enabled: false,
+            notice: None,
         };
         let none = ClipboardMonitoring {
             supported: false,
             enabled: true,
+            notice: None,
         };
         assert_eq!(monitoring_action(on), Some("Pause clipboard"));
         assert_eq!(monitoring_action(off), Some("Resume clipboard"));
@@ -765,6 +878,33 @@ mod tests {
             monitoring_notice(none),
             Some("Clipboard monitoring unavailable")
         );
+    }
+
+    #[test]
+    fn the_desktops_history_says_why_it_is_not_shown_and_offers_what_helps() {
+        let with = |notice| ClipboardMonitoring {
+            supported: true,
+            enabled: true,
+            notice: Some(notice),
+        };
+        let shown = with(HistoryNotice::DesktopHistory);
+        assert_eq!(monitoring_action(shown), None, "nothing to pause");
+        assert_eq!(monitoring_notice(shown), None);
+        assert_eq!(ask_again_action(shown), None);
+
+        let refused = with(HistoryNotice::NotShared);
+        assert_eq!(ask_again_action(refused), Some("Ask again"));
+        assert!(monitoring_notice(refused).is_some_and(|line| line.contains("Ask again")));
+        assert_eq!(monitoring_action(refused), Some("Pause clipboard"));
+
+        let off = with(HistoryNotice::TurnedOff);
+        assert!(monitoring_notice(off).is_some_and(|line| line.contains("Settings")));
+        assert_eq!(ask_again_action(off), None);
+
+        let locked = with(HistoryNotice::Locked);
+        assert!(monitoring_notice(locked).is_some_and(|line| line.contains("locked")));
+        assert_eq!(monitoring_action(locked), None);
+        assert_eq!(ask_again_action(locked), None);
     }
 
     #[test]

@@ -53,8 +53,24 @@ pub(crate) struct TestBackend {
     pub(crate) fonts_set: std::sync::Mutex<Vec<String>>,
     /// What the user allowed their Rhai scripts.
     pub(crate) grants: std::sync::Mutex<Vec<crate::backend::ScriptGrant>>,
+    /// What AI Models is told; `None` answers as an engine with AI off.
+    pub(crate) ai_models: std::sync::Mutex<Option<Result<crate::backend::AiModels, String>>>,
+    /// How many times AI Models asked the engine for the server's models.
+    pub(crate) ai_model_asks: std::sync::Mutex<usize>,
+    /// What AI Search is told; `None` answers as an engine with AI off.
+    pub(crate) ai_search: std::sync::Mutex<Option<Result<crate::backend::AiSearchAnswer, String>>>,
+    /// The questions AI Search asked, and whether each rebuilt the index.
+    pub(crate) ai_search_asks: std::sync::Mutex<Vec<(String, bool)>>,
+    /// How many times the AI Search index was deleted.
+    pub(crate) ai_search_deletes: std::sync::Mutex<usize>,
     /// Command ids the person always allowed from a link.
     pub(crate) link_grants: std::sync::Mutex<Vec<String>>,
+    /// The default agent's id the fake engine names.
+    pub(crate) agent: Option<String>,
+    /// Whether the agent was always allowed.
+    pub(crate) agent_granted: std::sync::Mutex<bool>,
+    /// The agent runs that started, with their prompts and consent.
+    pub(crate) agent_runs: std::sync::Mutex<Vec<(Option<String>, crate::backend::AgentConsent)>>,
     /// The calculator's history, one group, and what changed it.
     pub(crate) calculations: std::sync::Mutex<Vec<crate::backend::CalculatorRow>>,
     pub(crate) calculator_edits: std::sync::Mutex<Vec<crate::backend::CalculatorChange>>,
@@ -167,6 +183,16 @@ pub(crate) struct TestBackend {
     pub(crate) login_failure: Option<String>,
     /// The changes asked for.
     pub(crate) login_changes: std::sync::Mutex<Vec<bool>>,
+    /// External `SearchProvider2` providers reported by `list_search_providers`.
+    pub(crate) search_provider_list: Vec<crate::backend::SearchProviderSummary>,
+    /// External `SearchProvider2` groups returned by `search_providers`.
+    pub(crate) search_provider_groups: Vec<crate::backend::SearchProviderGroup>,
+    /// All the groups there are once `more_search_provider_results` is asked.
+    pub(crate) late_search_provider_groups: Vec<crate::backend::SearchProviderGroup>,
+    /// Activated `SearchProvider2` results: `(provider_id, result_id, terms)`.
+    pub(crate) activated_provider_results: std::sync::Mutex<Vec<(String, String, Vec<String>)>>,
+    /// Launched `SearchProvider2` searches: `(provider_id, terms)`.
+    pub(crate) launched_search_providers: std::sync::Mutex<Vec<(String, Vec<String>)>>,
 }
 
 impl crate::backend::ApplicationBackend for TestBackend {
@@ -606,6 +632,33 @@ impl crate::backend::ApplicationBackend for TestBackend {
             }
             self.calculator_edits.lock().unwrap().push(change);
             Ok(())
+        })
+    }
+
+    fn default_agent(&self) -> crate::backend::BackendFuture<'_, Option<String>> {
+        Box::pin(async move { Ok(self.agent.clone()) })
+    }
+
+    fn run_agent(
+        &self,
+        prompt: Option<String>,
+        consent: crate::backend::AgentConsent,
+    ) -> crate::backend::BackendFuture<'_, crate::backend::AgentRun> {
+        use crate::backend::{AgentConsent, AgentRun};
+        Box::pin(async move {
+            let mut granted = self.agent_granted.lock().unwrap();
+            match consent {
+                AgentConsent::Remembered if !*granted => {
+                    return Ok(AgentRun::ConsentNeeded {
+                        name: "Claude Code".to_owned(),
+                        program: "claude".to_owned(),
+                    });
+                }
+                AgentConsent::Always => *granted = true,
+                _ => {}
+            }
+            self.agent_runs.lock().unwrap().push((prompt, consent));
+            Ok(AgentRun::Started)
         })
     }
 
@@ -1183,6 +1236,40 @@ impl crate::backend::ApplicationBackend for TestBackend {
         Box::pin(async move { scripts.ok_or_else(|| "no Rhai scripts here".to_owned()) })
     }
 
+    fn ai_models(&self) -> crate::backend::BackendFuture<'_, crate::backend::AiModels> {
+        *self.ai_model_asks.lock().unwrap() += 1;
+        let answer = self
+            .ai_models
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| Err("AI is turned off.".to_owned()));
+        Box::pin(async move { answer })
+    }
+
+    fn ai_search(
+        &self,
+        question: String,
+        rebuild: bool,
+    ) -> crate::backend::BackendFuture<'_, crate::backend::AiSearchAnswer> {
+        self.ai_search_asks
+            .lock()
+            .unwrap()
+            .push((question, rebuild));
+        let answer = self
+            .ai_search
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| Err("AI is turned off.".to_owned()));
+        Box::pin(async move { answer })
+    }
+
+    fn delete_ai_search_index(&self) -> crate::backend::BackendFuture<'_, ()> {
+        *self.ai_search_deletes.lock().unwrap() += 1;
+        Box::pin(async { Ok(()) })
+    }
+
     fn set_setting(
         &self,
         key: String,
@@ -1223,5 +1310,53 @@ impl crate::backend::ApplicationBackend for TestBackend {
                 fields: Vec::new(),
             })
         })
+    }
+
+    fn list_search_providers(
+        &self,
+    ) -> crate::backend::BackendFuture<'_, Vec<crate::backend::SearchProviderSummary>> {
+        let list = self.search_provider_list.clone();
+        Box::pin(async move { Ok(list) })
+    }
+
+    fn search_providers(
+        &self,
+        _query: String,
+    ) -> crate::backend::BackendFuture<'_, crate::backend::SearchProviderResults> {
+        let groups = self.search_provider_groups.clone();
+        Box::pin(async move { Ok(crate::backend::SearchProviderResults { groups, more: None }) })
+    }
+
+    fn more_search_provider_results(
+        &self,
+        _cursor: crate::backend::SearchProviderCursor,
+    ) -> crate::backend::BackendFuture<'_, crate::backend::SearchProviderResults> {
+        let groups = self.late_search_provider_groups.clone();
+        Box::pin(async move { Ok(crate::backend::SearchProviderResults { groups, more: None }) })
+    }
+
+    fn activate_search_provider_result(
+        &self,
+        provider_id: String,
+        result_id: String,
+        terms: Vec<String>,
+    ) -> crate::backend::BackendFuture<'_, ()> {
+        self.activated_provider_results
+            .lock()
+            .unwrap()
+            .push((provider_id, result_id, terms));
+        Box::pin(async { Ok(()) })
+    }
+
+    fn launch_search_provider(
+        &self,
+        provider_id: String,
+        terms: Vec<String>,
+    ) -> crate::backend::BackendFuture<'_, ()> {
+        self.launched_search_providers
+            .lock()
+            .unwrap()
+            .push((provider_id, terms));
+        Box::pin(async { Ok(()) })
     }
 }

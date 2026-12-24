@@ -142,8 +142,9 @@ jobs:
       # before `spike` existed and reporting `unrecognized subcommand 'spike'`.
       # See --reinstall and the commit assertion below, which are what make the
       # cache safe to keep.
-      - name: Cache the runtime
-        uses: actions/cache@v4.3.0
+      - name: Restore the runtime
+        id: flatpak-cache
+        uses: actions/cache/restore@v4.3.0
         with:
           path: ~/.local/share/flatpak
           key: flatpak-runtime-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles(format('packaging/flatpak/{0}.yaml', inputs.app-id || 'org.tunaos.compass')) }}
@@ -248,7 +249,7 @@ jobs:
           app="$(flatpak info --user --show-location "$APP_ID")/files"
           runtime_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/app/$APP_ID"
           mkdir -p "$runtime_dir"
-          REQUIRE_RUNTIME=1 ./scripts/packaging/smoke.sh \
+          REQUIRE_RUNTIME=1 EXPECT_PROVENANCE=flatpak ./scripts/packaging/smoke.sh \
             --prefix "$app" --keep-env --socket "$runtime_dir/ci.sock" \
             -- flatpak run --user "$APP_ID"
 
@@ -338,3 +339,10 @@ jobs:
           path: /tmp/repo
           retention-days: 7
           if-no-files-found: warn
+
+      - name: Save the runtime
+        if: github.ref == 'refs/heads/main' && success() && steps.flatpak-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4.3.0
+        with:
+          path: ~/.local/share/flatpak
+          key: flatpak-runtime-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('packaging/flatpak/org.tunaos.compass.yaml') }}

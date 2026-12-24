@@ -296,6 +296,18 @@ export type BrowserTab = {
 	browserId: string;
 }
 
+export type AIAskRequest = {
+	requestId: string;
+	prompt: string;
+	model?: string;
+	creativity?: any;
+}
+
+export type AIModel = {
+	id: string;
+	name: string;
+}
+
 export type HostCommandEnv = {
 	name: string;
 	value: string;
@@ -554,6 +566,26 @@ class BrowserExtensionService {
 
 }
 
+class AIService {
+	constructor(private readonly transport: RpcTransport) {}
+
+	ask(request: AIAskRequest): Promise<string> {
+		return this.transport.request("AI/ask", { request});	
+	}
+
+	cancel(requestId: string): Promise<void> {
+		return this.transport.request("AI/cancel", { requestId});	
+	}
+
+	getModels(): Promise<AIModel[]> {
+		return this.transport.request("AI/getModels", { });	
+	}
+
+	askData(handler: (requestId: string, chunk: string) => void): EventSubscription {
+		return this.transport.subscribe("AI/askData", (msg) => handler(msg.requestId, msg.chunk))
+	}
+}
+
 class EventCoreService {
 	constructor(private readonly transport: RpcTransport) {}
 
@@ -583,6 +615,7 @@ export class Client {
 		this.OAuth = new OAuthService(this.transport);
 		this.Wallpaper = new WallpaperService(this.transport);
 		this.BrowserExtension = new BrowserExtensionService(this.transport);
+		this.AI = new AIService(this.transport);
 		this.EventCore = new EventCoreService(this.transport);
 		this.HostCommand = new HostCommandService(this.transport);
 	}
@@ -598,6 +631,7 @@ export class Client {
 	OAuth: OAuthService;
 	Wallpaper: WallpaperService;
 	BrowserExtension: BrowserExtensionService;
+	AI: AIService;
 	EventCore: EventCoreService;
 	HostCommand: HostCommandService;
 

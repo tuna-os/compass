@@ -8,16 +8,8 @@
 //! Settings. As with [`crate::appearance`], this crate does not know a portal
 //! is on the other end: `compass` feeds the channel, and a test can too.
 
-use std::hash::{Hash, Hasher};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-
-use tokio::sync::mpsc;
-
 use crate::accent::AccentColor;
-
-/// Distinguishes two links so Iced does not treat their subscriptions as one.
-static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+use crate::watch_link::{WatchLink, WatchSender};
 
 /// The smallest and largest text scale the launcher's layout accepts. GNOME
 /// allows 0.5 to 3.0; past these bounds rows would clip or the card overflow.
@@ -43,52 +35,13 @@ pub fn font_scale(points: Option<f32>, factor: Option<f32>) -> f32 {
 }
 
 /// The window's end of the interface channel.
-#[derive(Debug, Clone)]
-pub struct InterfaceLink {
-    id: u64,
-    updates: Arc<Mutex<Option<mpsc::UnboundedReceiver<InterfaceChange>>>>,
-}
+///
+/// Subscriptions end when the feeder drops its sender, leaving the window on
+/// what it last drew.
+pub type InterfaceLink = WatchLink<InterfaceChange>;
 
 /// The feeder's end.
-pub type InterfaceSender = mpsc::UnboundedSender<InterfaceChange>;
-
-impl InterfaceLink {
-    /// A new link, and the sender that drives it.
-    #[must_use]
-    pub fn new() -> (Self, InterfaceSender) {
-        let (sender, receiver) = mpsc::unbounded_channel();
-        (
-            Self {
-                id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
-                updates: Arc::new(Mutex::new(Some(receiver))),
-            },
-            sender,
-        )
-    }
-
-    fn take_updates(&self) -> Option<mpsc::UnboundedReceiver<InterfaceChange>> {
-        self.updates.lock().ok()?.take()
-    }
-
-    /// A subscription yielding each change. It ends when the feeder drops
-    /// its sender, leaving the window on what it last drew.
-    pub fn subscription(&self) -> iced::Subscription<InterfaceChange> {
-        iced::Subscription::run_with(self.clone(), |link| {
-            let updates = link.take_updates();
-            iced::futures::stream::unfold(updates, |updates| async move {
-                let mut updates = updates?;
-                let next = updates.recv().await?;
-                Some((next, Some(updates)))
-            })
-        })
-    }
-}
-
-impl Hash for InterfaceLink {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.id.hash(state);
-    }
-}
+pub type InterfaceSender = WatchSender<InterfaceChange>;
 
 #[cfg(test)]
 mod tests {

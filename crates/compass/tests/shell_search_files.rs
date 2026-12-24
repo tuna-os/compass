@@ -22,6 +22,7 @@ fn the_ini_names_what_the_engine_serves_and_is_default_disabled() {
         info.desktop_id.as_deref(),
         Some("org.tunaos.compass.desktop")
     );
+    assert!(info.default_disabled, "the provider must ship switched off");
     assert!(
         ini.lines()
             .any(|line| line.trim() == "DefaultDisabled=true"),

@@ -85,7 +85,10 @@ impl LauncherApp {
             RootRow::RhaiScript(index) => {
                 Some(self.app_index.rhai_scripts().get(index)?.entrypoint_id())
             }
-            RootRow::Calculator | RootRow::Fallback(_) | RootRow::Update => None,
+            RootRow::Calculator
+            | RootRow::Fallback(_)
+            | RootRow::SearchProvider(_, _)
+            | RootRow::Update => None,
         }
     }
 
@@ -445,7 +448,9 @@ impl LauncherApp {
     fn root_title(&self, row: RootRow) -> Option<String> {
         Some(match row {
             RootRow::App(index) => self.app_index.items().get(index)?.name().to_owned(),
-            RootRow::Command(command) => command.title.to_owned(),
+            RootRow::Command(command) => self
+                .agent_command_title(command)
+                .unwrap_or_else(|| command.title.to_owned()),
             RootRow::Fallback(fallback) => return self.fallback_title(fallback),
             RootRow::Extension(index) => self.app_index.extensions().get(index)?.title.clone(),
             RootRow::Shortcut(index) => {
@@ -454,6 +459,9 @@ impl LauncherApp {
             }
             RootRow::Script(index) => self.app_index.scripts().get(index)?.title.clone(),
             RootRow::RhaiScript(index) => self.app_index.rhai_scripts().get(index)?.title.clone(),
+            RootRow::SearchProvider(group_idx, hit_idx) => {
+                self.search_provider_hit(group_idx, hit_idx)?.1.name.clone()
+            }
             RootRow::Calculator | RootRow::Update => return None,
         })
     }
@@ -519,6 +527,9 @@ impl LauncherApp {
                 .scripts()
                 .get(at)
                 .is_some_and(|script| !script.arguments.is_empty()),
+            RootRow::Command(command) => {
+                command.kind == compass_core::commands::CommandKind::AskAgent
+            }
             _ => false,
         }
     }

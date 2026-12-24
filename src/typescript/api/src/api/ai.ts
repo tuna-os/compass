@@ -1,7 +1,13 @@
+import { getClient } from "./client";
 import type { ImageLike } from "./image";
+import { askWith } from "./lib/ai-ask";
 
 /**
-  @ignore - we don't support AI yet
+ * A model server the person runs on this computer (llama.cpp, Ollama, Lemonade,
+ * LM Studio), answering through the engine (compass#531). Off unless they turn
+ * it on in Compass's settings: check `environment.canAccess(AI)` first, or
+ * expect `AI.ask` to reject with a sentence that says how to turn it on.
+ * Compass includes and downloads no model.
  */
 export namespace AI {
 	/**
@@ -39,7 +45,7 @@ export namespace AI {
 	): Promise<string> & {
 		on(event: "data", listener: (chunk: string) => void): void;
 	} {
-		throw new Error("not implemented");
+		return askWith(getClient(), prompt, options);
 	}
 
 	export type AskOptions = {
@@ -136,12 +142,11 @@ export namespace AI {
 		icon?: ImageLike;
 	};
 
+	/**
+	 * The models the configured server lists, by their own ids.
+	 */
 	export const getModels = async (): Promise<AI.ModelInfo[]> => {
-		throw new Error("not implemented");
+		const models = await getClient().AI.getModels();
+		return models.map((model) => ({ id: model.id, name: model.name }));
 	};
 }
-
-type TokenData = {
-	token: string;
-	done: boolean;
-};

@@ -70,7 +70,6 @@ workflows:
         - 'actions/cache@v5.1.0'
         - 'actions/checkout@v5.1.0'
         - 'actions/upload-artifact@v4.6.2'
-        - 'mozilla-actions/sccache-action@v0.0.11'
         - 'taiki-e/install-action@v2.87.22'
     '.github/workflows/shell.yaml':
         - 'actions/checkout@v4.4.0'
@@ -91,6 +90,7 @@ workflows:
         - 'actions/setup-go@v5.6.0'
         - 'actions/upload-artifact@v4.6.2'
     '.github/workflows/wlroots.yaml':
+        - 'actions/cache@v4.3.0'
         - 'actions/checkout@v4.4.0'
         - 'actions/upload-artifact@v4.6.2'
         - 'mozilla-actions/sccache-action@v0.0.9'

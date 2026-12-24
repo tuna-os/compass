@@ -109,10 +109,13 @@ async fn echo_handler(request: Request) -> Response {
                 pinned: false,
             },
         },
-        Request::ClipboardMonitoring { .. } => Response::ClipboardMonitoring {
-            supported: false,
-            enabled: false,
-        },
+        Request::ClipboardMonitoring { .. } | Request::ClipboardAskAgain => {
+            Response::ClipboardMonitoring {
+                supported: false,
+                enabled: false,
+                notice: None,
+            }
+        }
         Request::ClipboardSetKeywords { .. }
         | Request::ClipboardRemoveAll
         | Request::RootItemEdit { .. } => Response::Ack,
@@ -181,8 +184,19 @@ async fn echo_handler(request: Request) -> Response {
             state: compass_ipc::LoginStartState::Off,
             unit: None,
         },
-        Request::BrowserTabs { .. } => Response::Ack,
+        Request::BrowserTabs { .. }
+        | Request::ActivateSearchProviderResult { .. }
+        | Request::LaunchSearchProvider { .. } => Response::Ack,
+        Request::ListSearchProviders => Response::SearchProviders { providers: vec![] },
+        Request::SearchProviders { .. } | Request::MoreSearchProviderResults { .. } => {
+            Response::SearchProviderResults {
+                groups: vec![],
+                more: None,
+            }
+        }
         Request::BrowserFocusWait { .. } => Response::BrowserFocus { tab_id: None },
+        Request::DefaultAgent => Response::DefaultAgent { agent: None },
+        Request::RunAgent { .. } => Response::Ack,
         Request::ClipboardStatus => Response::ClipboardStatus(compass_ipc::ClipboardStatus {
             backend: None,
             capturing: false,

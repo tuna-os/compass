@@ -178,7 +178,9 @@ impl<A: Apps> ApplicationService<A> {
                     .get("select")
                     .and_then(serde_json::Value::as_bool)
                     .unwrap_or(false);
-                self.apps.show_in_file_browser(&target, select);
+                if let Some(target) = Target::parse(&target) {
+                    self.apps.show_in_file_browser(&target.text(), select);
+                }
                 tsapi::reply(id, serde_json::Value::Null)
             }
             // `Application/runInTerminal`: refused, see [`TERMINAL_REFUSED`].
@@ -195,21 +197,100 @@ impl<A: Apps> ApplicationService<A> {
     /// naming an application that is not installed still gets the file opened
     /// by the default handler rather than nothing happening.
     fn open(&self, target: &str, app_id: Option<&str>) {
-        if let Some(file) = self.written_by_extension(target) {
+        let Some(target) = Target::parse(target) else {
+            return;
+        };
+        let target = target.text();
+        if let Some(file) = self.written_by_extension(&target) {
             if is_viewer_type(&file)
-                && let Some(opener) = self.apps.default_opener(target)
+                && let Some(opener) = self.apps.default_opener(&target)
             {
-                self.apps.launch(&opener, target);
+                self.apps.launch(&opener, &target);
             }
             return;
         }
         if let Some(app) = app_id.and_then(|id| self.apps.by_id(id)) {
-            self.apps.launch(&app, target);
+            self.apps.launch(&app, &target);
             return;
         }
-        if let Some(opener) = self.apps.default_opener(target) {
-            self.apps.launch(&opener, target);
+        if let Some(opener) = self.apps.default_opener(&target) {
+            self.apps.launch(&opener, &target);
         }
+    }
+}
+
+/// What an extension may ask to have opened.
+enum Target {
+    /// A URL with a scheme other than `file`, as the extension wrote it.
+    Url(String),
+    /// A local file by its absolute path, links followed when it exists.
+    File(PathBuf),
+}
+
+impl Target {
+    /// `None` for anything that is neither an absolute path nor a URL: a
+    /// relative path, an empty string, text a program would read as an option.
+    /// `None` too for a file [`resolve`] cannot place, and for a link to
+    /// Compass itself (see [`LAUNCHER_SCHEMES`]).
+    fn parse(text: &str) -> Option<Self> {
+        if text.starts_with('/') {
+            return resolve(Path::new(text)).map(Self::File);
+        }
+        let url = url::Url::parse(text).ok()?;
+        if url.scheme() == "file" {
+            return resolve(&url.to_file_path().ok()?).map(Self::File);
+        }
+        if is_launcher_link(&url) {
+            return None;
+        }
+        Some(Self::Url(text.to_owned()))
+    }
+
+    /// The text to check and to launch with. A file is named by its resolved
+    /// path, so what was checked is what is started.
+    fn text(&self) -> String {
+        match self {
+            Self::Url(text) => text.clone(),
+            Self::File(path) => path.to_string_lossy().into_owned(),
+        }
+    }
+}
+
+/// The schemes Compass itself opens (`org.tunaos.compass.UrlHandler.desktop`).
+/// A link in one of them is handed back to the launcher, which acts on it as
+/// the person's own request, so an extension does not get to send one.
+pub const LAUNCHER_SCHEMES: &[&str] = &["compass", "vicinae", "raycast", "com.raycast"];
+
+/// Whether `url` is in one of [`LAUNCHER_SCHEMES`]. The `url` crate has
+/// already lowercased the scheme.
+#[must_use]
+pub fn is_launcher_link(url: &url::Url) -> bool {
+    LAUNCHER_SCHEMES.contains(&url.scheme())
+}
+
+/// `path` with links resolved.
+///
+/// A file that is not there yet is named through the deepest directory that
+/// is. The extension can create the file a moment after it asks, so the name
+/// has to say where the file will be: left as sent, another name for its
+/// support directory (a link to it, `..` through its parent) would not count
+/// as a file the extension wrote, and the application it named would be
+/// started with it. `None` when what is missing is reached through `..`,
+/// which no name resolves.
+fn resolve(path: &Path) -> Option<PathBuf> {
+    let mut missing = Vec::new();
+    let mut existing = path;
+    loop {
+        if let Ok(resolved) = existing.canonicalize() {
+            return Some(
+                missing
+                    .iter()
+                    .rev()
+                    .fold(resolved, |path, name| path.join(name)),
+            );
+        }
+        missing.push(existing.file_name()?);
+        existing = existing.parent()?;
     }
 }
 

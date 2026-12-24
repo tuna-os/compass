@@ -40,6 +40,15 @@ describe("tab naming", () => {
 			"Browser",
 		);
 	});
+
+	it("names the browser family in a host's id, not its random part", () => {
+		for (const [browserId, label] of [
+			["firefox:tabs@tunaos.org:3f0c9d2e", "Firefox"],
+			["chromium:abcdefghijklmnop:3f0c9d2e", "Chromium"],
+		]) {
+			assert.equal(browserLabel(tab({ browserId })), label);
+		}
+	});
 });
 
 describe("tab ordering", () => {

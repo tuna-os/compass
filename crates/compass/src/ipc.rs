@@ -222,8 +222,16 @@ fn describe(request: &Request) -> &'static str {
         Request::LauncherShortcut { .. } => "LauncherShortcut",
         Request::LoginStart { .. } => "LoginStart",
         Request::ClipboardStatus => "ClipboardStatus",
+        Request::ClipboardAskAgain => "ClipboardAskAgain",
         Request::BrowserTabs { .. } => "BrowserTabs",
         Request::BrowserFocusWait { .. } => "BrowserFocusWait",
+        Request::DefaultAgent => "DefaultAgent",
+        Request::RunAgent { .. } => "RunAgent",
+        Request::ListSearchProviders => "ListSearchProviders",
+        Request::SearchProviders { .. } => "SearchProviders",
+        Request::MoreSearchProviderResults { .. } => "MoreSearchProviderResults",
+        Request::ActivateSearchProviderResult { .. } => "ActivateSearchProviderResult",
+        Request::LaunchSearchProvider { .. } => "LaunchSearchProvider",
     }
 }
 

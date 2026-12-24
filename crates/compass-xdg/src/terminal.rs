@@ -252,7 +252,7 @@ pub fn terminals_list_paths(
     data_dirs: &[std::path::PathBuf],
     desktops: &[String],
 ) -> Vec<std::path::PathBuf> {
-    let desktops: Vec<String> = desktops.iter().map(|d| d.to_lowercase()).collect();
+    let desktops = crate::xdg_dirs::file_prefixes(desktops);
     let mut paths = Vec::new();
     for dir in config_home
         .into_iter()

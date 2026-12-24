@@ -180,6 +180,12 @@ const SITES: &[Site] = &[
         why: "fixed program and fixed option names; no outside text in an option slot",
     },
     Site {
+        path: "crates/compass/src/clipboard_service/tuna/tests.rs",
+        call: "Command::new(\"dbus-daemon\")",
+        builder: None,
+        why: "test-only call with a fixed program: the private bus for the fake Tuna history",
+    },
+    Site {
         path: "crates/compass/src/doctor/mod.rs",
         call: "Command::new(\"getcap\");",
         builder: Some("getcap_command_after_options"),
@@ -228,6 +234,12 @@ const SITES: &[Site] = &[
         why: "the engine starts its own binary by absolute path",
     },
     Site {
+        path: "crates/compass/src/renderer.rs",
+        call: "Command::new(exe);",
+        builder: Some("restart"),
+        why: "the launcher restarts itself with the command line it was given",
+    },
+    Site {
         path: "crates/compass/src/serve/app_runtime.rs",
         call: "Command::new(\"sleep\")",
         builder: None,
@@ -244,6 +256,12 @@ const SITES: &[Site] = &[
         call: "Command::new(\"gsettings\")",
         builder: None,
         why: "fixed program and fixed option names; no outside text in an option slot",
+    },
+    Site {
+        path: "crates/compass/src/desktop_settings.rs",
+        call: "Command::new(\"dbus-daemon\")",
+        builder: None,
+        why: "test fixture starts a private dbus-daemon with fixed options and a temp socket address",
     },
     Site {
         path: "crates/compass/src/typography.rs",

@@ -22,6 +22,8 @@ struct Capabilities {
   windowManagement: bool;
   wallpaper: bool;
   fileSearch: bool;
+  // A local AI endpoint is configured and AI is on (#531).
+  ai?: bool;
 };
 
 struct LaunchEventData {

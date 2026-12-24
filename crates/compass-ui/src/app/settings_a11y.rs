@@ -226,7 +226,7 @@ impl LauncherApp {
                 },
                 at(&Control::ProviderSwitch(provider.id.clone())),
             ),
-            format!("{} · {} items", provider.provenance, provider.items.len()),
+            provider.subtitle(),
         )];
         fields.extend(self.setting_fields(
             page,

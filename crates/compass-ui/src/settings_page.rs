@@ -161,6 +161,21 @@ pub struct ProviderEntry {
     pub is_group: bool,
     /// Its items, in index order.
     pub items: Vec<ItemEntry>,
+    /// A line under the subtitle, such as how to reach a provider the sandbox
+    /// blocks.
+    pub note: Option<String>,
+}
+
+impl ProviderEntry {
+    /// The line under the title: its origin and size, then any [`Self::note`].
+    #[must_use]
+    pub fn subtitle(&self) -> String {
+        let base = format!("{} · {} items", self.provenance, self.items.len());
+        match &self.note {
+            Some(note) => format!("{base}\n{note}"),
+            None => base,
+        }
+    }
 }
 
 /// What the content pane shows.
@@ -633,12 +648,21 @@ impl SettingsPage {
     /// A provider's switch, in the view.
     pub fn set_provider_enabled(&mut self, provider: &str, enabled: bool) {
         self.config.set_provider_enabled(provider, enabled);
-        let infos = {
-            if let Some(entry) = self.providers.iter_mut().find(|p| p.id == provider) {
-                entry.enabled = enabled;
-            }
-            provider_infos(&self.providers)
-        };
+        if let Some(entry) = self.providers.iter_mut().find(|p| p.id == provider) {
+            entry.enabled = enabled;
+        }
+        self.rebuild_sidebar();
+    }
+
+    /// Replaces the provider list and rebuilds the sidebar, keeping the
+    /// current selection when its key is still present.
+    pub fn set_providers(&mut self, providers: Vec<ProviderEntry>) {
+        self.providers = providers;
+        self.rebuild_sidebar();
+    }
+
+    fn rebuild_sidebar(&mut self) {
+        let infos = provider_infos(&self.providers);
         let key = self.selected_key().to_owned();
         let query = self.query.clone();
         self.sidebar = SidebarModel::new(&infos);
@@ -705,6 +729,17 @@ pub fn providers_of(
     index: &compass_core::AppIndex,
     config: &compass_core::root_items::RootConfig,
 ) -> Vec<ProviderEntry> {
+    providers_of_with_search(index, config, &[])
+}
+
+/// Like [`providers_of`], also appending discovered `SearchProvider2` providers
+/// so each has an enable/disable toggle in Settings.
+#[must_use]
+pub fn providers_of_with_search(
+    index: &compass_core::AppIndex,
+    config: &compass_core::root_items::RootConfig,
+    search_providers: &[crate::backend::SearchProviderSummary],
+) -> Vec<ProviderEntry> {
     let mut providers: Vec<ProviderEntry> = Vec::new();
     for root in index.roots() {
         let provider_id = &root.meta.provider_id;
@@ -732,6 +767,7 @@ pub fn providers_of(
                         != Some(false),
                     is_group: extension.is_none(),
                     items: Vec::new(),
+                    note: None,
                 });
                 providers.len() - 1
             }
@@ -760,8 +796,38 @@ pub fn providers_of(
                 enabled: config.providers.get(id).and_then(|p| p.enabled) != Some(false),
                 is_group: true,
                 items: Vec::new(),
+                note: None,
             });
         }
+    }
+    for sp in search_providers {
+        if providers.iter().any(|provider| provider.id == sp.id) {
+            continue;
+        }
+        let title = sp
+            .desktop_id
+            .as_deref()
+            .and_then(|desktop_id| {
+                compass_core::search_providers::app_for_desktop_id(index, desktop_id)
+            })
+            .map(|item| item.name().to_owned())
+            .unwrap_or_else(|| sp.id.clone());
+        let enabled = config
+            .providers
+            .get(&sp.id)
+            .and_then(|provider| provider.enabled)
+            .unwrap_or(sp.enabled);
+        providers.push(ProviderEntry {
+            id: sp.id.clone(),
+            title,
+            provenance: "Search Provider",
+            enabled,
+            is_group: false,
+            items: Vec::new(),
+            note: sp.unreachable_bus_name.as_ref().map(|bus_name| {
+                format!("Not reachable. In a Flatpak, run: flatpak override --talk-name={bus_name}")
+            }),
+        });
     }
     providers
 }
@@ -794,6 +860,7 @@ mod tests {
                     shortcut: None,
                     has_preferences: false,
                 }],
+                note: None,
             },
             ProviderEntry {
                 id: "@me/notes".into(),
@@ -802,6 +869,7 @@ mod tests {
                 enabled: true,
                 is_group: false,
                 items: vec![],
+                note: None,
             },
         ]
     }

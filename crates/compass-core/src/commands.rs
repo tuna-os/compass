@@ -79,6 +79,11 @@ pub enum CommandKind {
     NowPlaying,
     /// Review and revoke what the user's Rhai scripts and extensions were allowed.
     ScriptPermissions,
+    /// The local AI endpoint's status and models, and the default model (#531).
+    AiModels,
+    /// Questions about the person's own documents, answered by their local
+    /// model with links to the documents (#483).
+    AiSearch,
     /// Browse, pin and remove past calculations.
     CalculatorHistory,
     /// Fetch the calculator's exchange rates now (`refresh-rates`).
@@ -95,6 +100,12 @@ pub enum CommandKind {
     SearchTray,
     /// The settings view: every setting of `compass.json`, by page.
     OpenSettings,
+    /// Open the default coding agent with a prompt ([`crate::agents`]): its
+    /// desktop app, or its CLI in a terminal. Offered only once an agent is
+    /// chosen and installed.
+    AskAgent,
+    /// Open the default coding agent with no prompt.
+    OpenAgent,
     /// One of Compass's own commands (the C++ `VicinaeExtension`), by its
     /// C++ id: the fallback manager, the installed extensions, the icon
     /// gallery, the storage browsers, and the links and files it opens.
@@ -341,6 +352,39 @@ pub const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
         icon: "key",
     },
     BuiltinCommand {
+        kind: CommandKind::AiModels,
+        entrypoint: "ai-models",
+        title: "AI Models",
+        subtitle: "See your local model server and choose the default model",
+        keywords: &[
+            "ai",
+            "llm",
+            "models",
+            "local",
+            "ollama",
+            "llama",
+            "lemonade",
+            "lm studio",
+        ],
+        icon: "stars",
+    },
+    BuiltinCommand {
+        kind: CommandKind::AiSearch,
+        entrypoint: "ai-search",
+        title: "AI Search",
+        subtitle: "Ask your local model about your documents",
+        keywords: &[
+            "ai",
+            "ask",
+            "documents",
+            "notes",
+            "question",
+            "local",
+            "llm",
+        ],
+        icon: "stars",
+    },
+    BuiltinCommand {
         kind: CommandKind::CalculatorHistory,
         entrypoint: "calculator-history",
         title: "Calculator History",
@@ -496,6 +540,23 @@ pub const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
         keywords: &["preferences", "settings", "configure", "options"],
         icon: "cog",
     },
+    // The default coding agent (compass#532); hidden until one is chosen.
+    BuiltinCommand {
+        kind: CommandKind::AskAgent,
+        entrypoint: "ask-agent",
+        title: "Ask Agent",
+        subtitle: "Ask your coding agent",
+        keywords: &["agent", "ai", "ask", "prompt", "assistant", "coding"],
+        icon: "terminal",
+    },
+    BuiltinCommand {
+        kind: CommandKind::OpenAgent,
+        entrypoint: "open-agent",
+        title: "Open Agent",
+        subtitle: "Open your coding agent",
+        keywords: &["agent", "ai", "assistant", "coding"],
+        icon: "terminal",
+    },
     // The C++ `VicinaeExtension`'s own commands, in its registration order.
     BuiltinCommand {
         kind: CommandKind::Compass("manage-fallback"),
@@ -645,10 +706,12 @@ impl CommandKind {
             Self::CreateShortcut | Self::ManageShortcuts | Self::SetTheme => Tile::Purple,
             Self::CreateSnippet | Self::ManageSnippets | Self::BrowseFonts => Tile::Orange,
             Self::CreateExtension => Tile::Green,
-            Self::RunProgram | Self::BrowseApps => Tile::Cyan,
+            Self::RunProgram | Self::BrowseApps | Self::AskAgent | Self::OpenAgent => Tile::Cyan,
             Self::SearchEmojis
             | Self::ExtensionStore
             | Self::ScriptPermissions
+            | Self::AiModels
+            | Self::AiSearch
             | Self::SearchTray
             | Self::OpenSettings
             | Self::Compass(_) => Tile::Accent,
@@ -815,6 +878,7 @@ pub fn opens_a_view(kind: CommandKind) -> bool {
     match kind {
         CommandKind::Power(_)
         | CommandKind::Media(_)
+        | CommandKind::OpenAgent
         | CommandKind::ToggleFullscreen
         | CommandKind::ToggleFloating
         | CommandKind::ToggleOverview => false,

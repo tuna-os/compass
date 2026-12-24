@@ -98,6 +98,7 @@ pub async fn run<B: BusProbe, F: FsProbe>(inputs: &Inputs<'_, B, F>) -> Report {
         clipboard,
     } = *inputs;
 
+    let flatpak = fs.exists(std::path::Path::new(checks::FLATPAK_INFO_PATH));
     let checks = vec![
         checks::engine(engine),
         checks::config_file(config),
@@ -107,17 +108,12 @@ pub async fn run<B: BusProbe, F: FsProbe>(inputs: &Inputs<'_, B, F>) -> Report {
         checks::ipc_socket(socket, socket_exists, daemon_listening),
         checks::session_bus(env, bus).await,
         checks::desktop_portal(bus).await,
-        checks::global_shortcuts(
-            env,
-            fs.exists(std::path::Path::new(checks::FLATPAK_INFO_PATH)),
-            bus,
-        )
-        .await,
+        checks::global_shortcuts(env, flatpak, bus).await,
         checks::shell_extension(env, bus).await,
         checks::kwin(env, bus).await,
         checks::wlroots(env, wayland.as_ref(), bus).await,
         checks::clipboard_history(env, wayland.as_ref(), clipboard.engine.as_ref()),
-        checks::keyring(env, bus).await,
+        checks::keyring(env, flatpak, bus).await,
         checks::clipboard_storage(clipboard),
         checks::flatpak(fs),
         checks::input_server(fs, input_server),
@@ -494,6 +490,26 @@ mod tests {
             .collect();
         assert!(problems.is_empty(), "unexpected problems: {problems:#?}");
         assert_eq!(report.verdict(), Verdict::Ok);
+    }
+
+    #[tokio::test]
+    async fn the_report_from_a_flatpak_asks_the_secret_portal_for_the_keyring() {
+        // The sandbox has no talk-name for the Secret Service, so only the
+        // portal answers.
+        let (env, fs, _, socket) = healthy();
+        let fs = fs.with_file(checks::FLATPAK_INFO_PATH);
+        let bus = FakeBus::new()
+            .with_name(checks::PORTAL_BUS_NAME)
+            .with_property(
+                checks::PORTAL_BUS_NAME,
+                checks::PORTAL_OBJECT_PATH,
+                checks::SECRET_PORTAL_INTERFACE,
+                "version",
+                "1",
+            );
+        let report = run(&inputs(&env, &fs, &bus, &socket, true)).await;
+        let keyring = report.checks.iter().find(|c| c.name == "keyring").unwrap();
+        assert_eq!(keyring.status, DoctorStatus::Ok, "{keyring:?}");
     }
 
     #[tokio::test]

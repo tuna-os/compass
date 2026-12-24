@@ -48,8 +48,15 @@ impl LauncherApp {
             CommandKind::Media(id) => Task::batch([record, self.run_media(command, id, None)]),
             CommandKind::NowPlaying => Task::batch([record, self.open_now_playing()]),
             CommandKind::ScriptPermissions => Task::batch([record, self.open_script_grants()]),
+            CommandKind::AiModels => Task::batch([record, self.open_ai_models()]),
+            CommandKind::AiSearch => Task::batch([record, self.open_ai_search()]),
             CommandKind::SearchTray => Task::batch([record, self.open_search_tray()]),
             CommandKind::OpenSettings => Task::batch([record, self.open_settings(None)]),
+            CommandKind::AskAgent => Task::batch([record, self.open_agent_prompt(None)]),
+            CommandKind::OpenAgent => Task::batch([
+                record,
+                self.run_agent(None, crate::backend::AgentConsent::Remembered),
+            ]),
             CommandKind::Compass(id) => Task::batch([record, self.open_compass_command(id)]),
             CommandKind::CalculatorHistory => Task::batch([record, self.open_calculator_history()]),
             CommandKind::RefreshExchangeRates => {

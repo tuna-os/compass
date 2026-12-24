@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Native messaging host prototype for the browser tab extension (#315)"
+description = "Native messaging host for the browser tab extension"
 
 [lints]
 workspace = true
@@ -16,6 +16,8 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+proptest.workspace = true
 tempfile.workspace = true

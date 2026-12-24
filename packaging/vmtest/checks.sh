@@ -239,6 +239,9 @@ case "${1:?usage: checks.sh <subcommand>}" in
   #                              our contract, AS SEEN FROM INSIDE THE SANDBOX:
   #                              the Flatpak's talk-name grant is what this proves,
   #                              and a wrong one looks exactly like "not installed"
+  #      keyring               — the Secret portal answers from inside the sandbox,
+  #                              which is where the Flatpak's key comes from. It does
+  #                              not show that the keyring behind it is unlocked
   #    Everything else is printed and gated on nothing. In particular
   #    portal.global-shortcuts is evidence only: it is Spike A's subject and not
   #    yet expected to work.
@@ -255,7 +258,7 @@ status = {c['name']: c['status'] for c in checks}
 for c in checks:
     print(f"  {c['status']:5} {c['name']}: {c.get('detail', '')}")
 
-required = ['session.type', 'dbus.session', 'portal.desktop', 'gnome.shell-extension']
+required = ['session.type', 'dbus.session', 'portal.desktop', 'gnome.shell-extension', 'keyring']
 bad = [f"{n}={status.get(n, 'MISSING')}" for n in required if status.get(n) != 'ok']
 if bad:
     sys.exit('not ok in a real GNOME session: ' + ', '.join(bad))
@@ -266,6 +269,12 @@ if bad:
 detail = next(c.get('detail', '') for c in checks if c['name'] == 'gnome.shell-extension')
 if not detail.startswith('extension present'):
     sys.exit('gnome.shell-extension is ok without finding the extension: ' + detail)
+
+# Likewise for the keyring: only this detail proves the sandboxed doctor asked
+# the Secret portal, not org.freedesktop.secrets, which the engine never uses there.
+detail = next(c.get('detail', '') for c in checks if c['name'] == 'keyring')
+if not detail.startswith('the Secret portal answers'):
+    sys.exit('keyring is ok without asking the Secret portal: ' + detail)
 print('\nall gated checks ok:', ', '.join(required))
 PY
     ;;
@@ -1421,6 +1430,70 @@ PY
       fi
     done
     exit "$status"
+    ;;
+
+  # Report-only: what a `smile` query and the engine log say about GNOME search
+  # providers (#556). It never gates, because the VM image is Bluefin, not GNOME
+  # OS 51, and may not ship Characters. The done-when (a GNOME 51 Flatpak showing
+  # Characters results for `smile`) still needs a person. Dispatch only:
+  # `checks: search-providers`.
+  search-providers)
+    if ! compass_cli query --json smile \
+         > /tmp/search-providers-query.json 2>/tmp/search-providers-query.err
+    then
+      echo "FAIL: the query itself failed" >&2
+      cat /tmp/search-providers-query.err >&2
+      exit 1
+    fi
+
+    python3 - <<'PY' || true
+import json
+
+hits = json.load(open("/tmp/search-providers-query.json"))
+for hit in hits[:10]:
+    print(f"  {hit['score']:3} {hit['id']}  {hit['title']}")
+# Provider answers are NOT QueryHits: serve/search_providers.rs returns them as
+# separate `groups` (provider_id = the .ini stem, e.g. org.gnome.Characters),
+# so `query --json` carries no provider prefix. This only catches a hit that
+# happens to name Characters.
+if any("characters" in f"{h['id']} {h['title']}".lower() for h in hits):
+    print("  ok: a hit names Characters")
+else:
+    print("  note: no hit names Characters; `query --json` does not carry provider groups")
+PY
+
+    ini=""
+    for dir in /usr/share/gnome-shell/search-providers \
+               /var/lib/flatpak/exports/share/gnome-shell/search-providers \
+               "/var/home/$SESSION_USER/.local/share/flatpak/exports/share/gnome-shell/search-providers"
+    do
+      for f in "$dir"/org.gnome.Characters*.ini; do
+        [ -e "$f" ] && ini="$f"
+      done
+    done
+    if [ -z "$ini" ]; then
+      echo "UNCOVERED: the Characters search provider is not installed in this image"
+    fi
+
+    echo "--- provider warnings in the engine log ---"
+    log="$(sed 's/\x1b\[[0-9;]*m//g' "$ENGINE_ERR" 2>/dev/null || true)"
+    warned="$(printf '%s\n' "$log" \
+      | grep 'search provider is not reachable' \
+      | sed -n 's/.*bus_name=\([^ ]*\).*/\1/p' | sort | uniq -c || true)"
+    if [ -z "$warned" ]; then
+      echo "  0 not-reachable warnings"
+      if [ -n "$ini" ]; then
+        echo "UNCOVERED: Characters is installed but no provider answer is visible here"
+      fi
+    else
+      printf '%s\n' "$warned" | while read -r count bus; do
+        echo "  $count $bus"
+      done
+      if printf '%s\n' "$warned" | grep -q 'org.gnome.Characters'; then
+        echo "UNCOVERED: org.gnome.Characters is not reachable from the engine"
+      fi
+    fi
+    exit 0
     ;;
 
   # Everything systemd knows that a failing gate would want.

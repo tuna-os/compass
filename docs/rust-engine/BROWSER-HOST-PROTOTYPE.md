@@ -27,20 +27,48 @@ no running extension writes manifests (ADR-0004).
 This records the narrow proof in `crates/compass-browser-host` and the decisions
 #315 asks for. ADR-0022 already chose option 1 of ADR-0008 — a small native
 messaging host shipped with the launcher — and delegated the ownership/security
-tradeoff. Nothing here changes that choice; #316 replaces the prototype's
-`EmptyTabs` source with a client of the engine's IPC socket.
+tradeoff. Nothing here changes that choice; #316 connected the host to the
+engine's IPC socket.
+
+## Protocol v2: the host owns the browser's identity
+
+The engine replaces a browser's tabs by id and drops them on an empty report, so
+two live browsers must never share an id. The host is the only source of it:
+
+- It decides the id once, at startup, from how the browser spawned it: Chromium
+  passes the caller's `chrome-extension://…/` origin first, and Firefox passes
+  the manifest path and then the add-on id. Spawned any other way, it exits with
+  an error.
+- The id is `family:caller:random`, such as `firefox:tabs@tunaos.org:3f0c…`. The
+  random part makes it unique per host process, because Chrome and Chromium run
+  the same extension. The id therefore changes when the browser restarts, and
+  nothing may store it.
+- `connected.browserId` returns the id. `tabsChanged` may repeat it or leave it
+  out. A message that names any other id gets an error and is not relayed.
+
+The messages are `connect` and `tabsChanged` in, and `connected`, `ok`, `error`
+and `focus` out. v1's `getTabs` and `focusTab` requests are gone: tabs only flow
+in and focus only flows out. A v1 `connect` is refused.
+
+A host that is killed cannot report its disconnect. Its tabs then stay listed
+until the engine restarts, because the browser's next host has a new id.
 
 ## What was proved
 
 `cargo test -p compass-browser-host` spawns the real `compass-browser-host`
-binary and drives `connect` → `getTabs` → `focusTab` over its stdin and stdout
-using Chrome's native messaging framing (a little-endian u32 length, then JSON).
-The host answers one frame per request, survives an unknown protocol version,
-and exits cleanly when the browser closes the pipe. The framing refuses a zero
-or >1 MiB length rather than allocating it.
+binary and drives `connect` → `tabsChanged` → `focus` over its stdin and stdout
+using Chrome's native messaging framing (a little-endian u32 length, then JSON),
+with a fake engine on `$COMPASS_SOCKET`. The host answers one frame per request,
+survives an unknown protocol version, and exits cleanly when the browser closes
+the pipe. The framing refuses a zero or >1 MiB length rather than allocating it.
 
-This is the transport proof, not a tab search: the tab source is empty, exactly
-as the engine's `NoBrowsers` is today.
+Several hosts reporting into one engine each keep their own tabs, and one
+disconnecting leaves the others' in place, for any order of reports, false
+claims and restarts (`tests/model_based.rs`).
+
+The engine in these tests is a stand-in with the real registry's replace and
+remove rules, and no browser is involved: see
+[BROWSER-VALIDATION.md](./BROWSER-VALIDATION.md) for what that leaves open.
 
 ## Threat model
 
@@ -48,8 +76,8 @@ as the engine's `NoBrowsers` is today.
 |---|---|---|
 | Any page on localhost reaches the bridge | network | There is no socket. Native messaging is opened by the browser, for the one extension named in the host manifest. This is why ADR-0022 rejected option 3. |
 | A different extension spawns the host | host manifest | `chrome_manifest` / `firefox_manifest` require a specific `chrome-extension://…/` origin or Firefox id; a wildcard is refused. Only the browser's native-host registry decides who may spawn us, so the manifest is trusted input owned by the package. |
-| Extension impersonation | native host | The host is spawned with the extension's origin already fixed by the browser; it does not accept a claimed identity in a message. |
-| Replay of a captured `focusTab` frame | host | Requests have no side effect beyond the browser's own focus action. #316 must not add a privileged action to this channel without its own consent. |
+| Extension impersonation | native host | The browser fixes the caller's origin or add-on id in the spawn arguments, and the host derives its one id from them. A message may repeat that id but cannot choose it: a `tabsChanged` that names another is refused and not relayed. |
+| Replay of a captured `focus` frame | host | Requests have no side effect beyond the browser's own focus action. #316 must not add a privileged action to this channel without its own consent. |
 | Oversized / hostile framing | length prefix | Invalid lengths are rejected before allocation; a bad version or malformed JSON gets an error reply and the host keeps serving. |
 | Token theft | — | No pairing token exists, so there is none to store. This is the direct consequence of rejecting the localhost transport. |
 | Sandbox escape | OS sandbox | The host is subject to the same Flatpak confinement as the launcher. It does not add a filesystem grant; the manifest is written by the package, not by a running extension (ADR-0004's refusal). |
@@ -90,6 +118,5 @@ prototype makes no claim about any browser it has not been spawned by.
 
 ## Out of scope here
 
-- #316: engine IPC for `getTabs`/`focusTab`, production lifecycle and packaging.
 - #317: the Raycast-compatible tab search extension over `BrowserExtension/*`.
 - #318: the real browser matrix, signing and release evidence.
