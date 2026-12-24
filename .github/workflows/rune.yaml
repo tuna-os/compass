@@ -1,0 +1,121 @@
+# The launcher on Rune (ADR-0025, #608): the workspace in `rune/`, which the
+# root one excludes because Cargo older than 1.99 cannot read Rune's manifest.
+# So it has its own lockfile, its own toolchain (rune/rust-toolchain.toml) and
+# this job, and nothing in rust.yaml sees it.
+#
+# The last step is the one that needs a compositor: the resident launcher on
+# headless Sway, through the same script and gates as the Iced launcher in
+# wlroots.yaml. `COMPASS_REQUIRE_COMPOSITOR=1` allows no gate to be skipped.
+name: Rune
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/rune.yaml
+      - rune/**
+      - scripts/wlroots/launcher-on-sway.sh
+      # It builds the `compass` crate, and through it almost every other one.
+      - crates/**
+      - vendor/**
+      # Read from above rune/ by Cargo, Clippy and rustfmt.
+      - Cargo.toml
+      - clippy.toml
+      - .rustfmt.toml
+      # Compiled into those crates from outside crates/.
+      # crates/compass/tests/rune_workflow.rs fails when one is missing.
+      - extensions/raycast-linux-overrides.json
+      - extra/compass.svg
+      - extra/extension-boilerplate/**
+      - extra/theme-template.toml
+      - src/typescript/api/src/api/icon.ts
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  rune:
+    name: "The Rune launcher on headless Sway"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      COMPASS_REQUIRE_COMPOSITOR: "1"
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 2G
+
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
+
+      - name: Cache sccache
+        uses: actions/cache@v4.3.0
+        with:
+          path: .sccache
+          key: sccache-rune-${{ runner.os }}-${{ hashFiles('rune/Cargo.lock') }}
+          restore-keys: sccache-rune-${{ runner.os }}-
+
+      # As in wlroots.yaml. mesa-vulkan-drivers is needed here, not only handy:
+      # Rune draws a layer surface with Vulkan and has no other way (ADR-0025).
+      - name: Install Sway and the build dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            sway grim wtype libxkbcommon-dev mesa-vulkan-drivers
+          sway --version
+
+      # Run in rune/, so rustup installs the toolchain pinned there.
+      - name: Show toolchain
+        working-directory: rune
+        run: |
+          rustc --version
+          cargo clippy --version
+
+      - name: Check formatting
+        working-directory: rune
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        working-directory: rune
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Docs
+        working-directory: rune
+        run: cargo doc --locked --workspace --no-deps
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+
+      - name: Test
+        working-directory: rune
+        run: cargo test --locked --workspace
+
+      - name: Build
+        working-directory: rune
+        run: cargo build --locked -p compass-rune
+
+      - name: The launcher is a layer surface on Sway
+        env:
+          COMPASS_FRONT_END: rune
+          COMPASS_WLROOTS_WORK: /tmp/compass-rune
+        run: scripts/wlroots/launcher-on-sway.sh rune/target/debug/compass-rune
+
+      - name: Keep the logs and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: rune-sway
+          path: /tmp/compass-rune
+          if-no-files-found: ignore
+          retention-days: 7

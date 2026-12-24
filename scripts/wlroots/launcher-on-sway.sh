@@ -15,7 +15,13 @@
 # forces the xdg_toplevel surface, and then gate 2 must fail. A gate that has
 # only ever passed is indistinguishable from one that checks nothing.
 #
-# Usage: scripts/wlroots/launcher-on-sway.sh [path/to/compass]
+# COMPASS_FRONT_END=rune says the binary is `compass-rune` (rune/, ADR-0025).
+# It passes the same gates, and a fifth: when the output it is on is removed,
+# one toggle brings it back on another. Its control is another one: it draws no
+# toplevel yet, so with COMPASS_LAYER_SHELL=0 it must refuse to start and say
+# why.
+#
+# Usage: [COMPASS_FRONT_END=iced|rune] scripts/wlroots/launcher-on-sway.sh [path/to/compass]
 # Needs: sway, grim, swaymsg, python3; wtype for gate 4. Sway renders with
 # pixman (no GPU).
 set -euo pipefail
@@ -23,6 +29,11 @@ set -euo pipefail
 readonly COMPASS=${1:-target/debug/compass}
 readonly APP_ID=org.tunaos.compass
 readonly WAIT_S=${WAIT_S:-60}
+readonly FRONT_END=${COMPASS_FRONT_END:-iced}
+case $FRONT_END in
+  iced | rune) ;;
+  *) echo "COMPASS_FRONT_END is iced or rune, not $FRONT_END" >&2; exit 2 ;;
+esac
 
 for tool in sway swaymsg grim python3; do
   command -v "$tool" >/dev/null || { echo "missing: $tool" >&2; exit 2; }
@@ -147,6 +158,9 @@ run_session() { # run_session <label> <expect layer: yes|no>
       { echo "[$label] gate 4 FAILED: typing did not reach the launcher" >&2; return 1; }
     grim "$work/$label-typed.png"
     echo "[$label] gate 4: typed text reached the search field"
+  elif [ "${COMPASS_REQUIRE_COMPOSITOR:-0}" = 1 ]; then
+    echo "[$label] gate 4 FAILED: no wtype, and COMPASS_REQUIRE_COMPOSITOR=1 allows no skip" >&2
+    return 1
   else
     echo "[$label] gate 4 SKIPPED: no wtype"
   fi
@@ -168,12 +182,47 @@ run_session() { # run_session <label> <expect layer: yes|no>
   wait_for "[$label] shown after second toggle" shown
   echo "[$label] gate 3: toggle hid and re-showed it"
 
+  if [ "$FRONT_END" = rune ]; then unplug_output "$label" "$socket"; fi
+
   "$COMPASS" --socket "$socket" shutdown >/dev/null 2>&1 || true
   kill "$ui" "$engine" 2>/dev/null || true
   wait "$ui" "$engine" 2>/dev/null || true
   wait_for "[$label] output empty again" hidden
 }
 
+# Gate 5: the launcher's output goes, as when a monitor is unplugged. Sway has
+# only the one it is on until a second is made. Nothing is left to run after
+# this on HEADLESS-1.
+unplug_output() { # unplug_output <label> <socket>
+  local label=$1 socket=$2
+  swaymsg -q create_output
+  swaymsg -q output HEADLESS-2 resolution 1280x800 bg '#202020' solid_color
+  swaymsg -q output HEADLESS-1 unplug
+  wait_for "[$label] the launcher to notice its output went" \
+    grep -q "surface is gone" "$work/$label-ui.log" ||
+    { echo "[$label] gate 5 FAILED: the launcher still passes for shown" >&2; return 1; }
+  hidden || { echo "[$label] gate 5 FAILED: still on screen after its output went" >&2; return 1; }
+  "$COMPASS" --socket "$socket" toggle >/dev/null
+  wait_for "[$label] gate 5: shown on the other output after one toggle" shown
+  grim "$work/$label-replugged.png"
+  echo "[$label] gate 5: its output removed, one toggle brought it back"
+}
+
+refuses_without_layer_shell() {
+  local log="$work/no-layer-shell.log" status=0
+  # No engine listens on this socket: the launcher would run undriven.
+  COMPASS_LAYER_SHELL=0 COMPASS_NO_ONBOARDING=1 timeout "$WAIT_S" \
+    "$COMPASS" --socket "$work/none.sock" ui >"$log" 2>&1 || status=$?
+  [ "$status" = 1 ] && grep -q "needs a compositor with wlr-layer-shell" "$log" ||
+    { cat "$log" >&2; echo "without a layer shell: exit $status, not a clear refusal" >&2; return 1; }
+  echo "[no-layer-shell] refused to start, and said why"
+}
+
 run_session layer yes
+if [ "$FRONT_END" = rune ]; then
+  refuses_without_layer_shell
+  echo "PASS: the Rune launcher is a layer surface on Sway"
+  exit 0
+fi
 COMPASS_LAYER_SHELL=0 run_session toplevel no
 echo "PASS: the launcher is a layer surface on Sway, and the control can tell the difference"

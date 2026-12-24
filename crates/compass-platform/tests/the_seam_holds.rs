@@ -68,6 +68,10 @@ const MAY_BE_LINUX_BOUND: &[&str] = &[
     // with the platform-neutral `accesskit`, and AccessKit's macOS and
     // Windows adapters would be their own crates beside this one.
     "compass-a11y-linux",
+    // The launcher on Rune (`rune/`, ADR-0025): the binary that composes the
+    // `compass` crate with the Rune front end, as `compass` itself does with
+    // the Iced one. The front end is `compass-ui-rune`, which is shared.
+    "compass-rune",
 ];
 
 /// Crates whose presence in a manifest makes that crate Linux-bound.
@@ -159,25 +163,35 @@ fn scan_dependencies(manifest: &str, include_dev: bool) -> BTreeSet<String> {
     out
 }
 
-fn shared_crates() -> Vec<(String, PathBuf)> {
-    let crates_dir = workspace_root().join("crates");
+/// Where the crates are: the root workspace's, and those of the Rune workspace
+/// beside it, which the rule holds for just the same (ADR-0025).
+const CRATE_DIRS: &[&str] = &["crates", "rune/crates"];
+
+/// Every crate's name and manifest, Linux-bound ones included.
+fn all_crates() -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();
-    for entry in std::fs::read_dir(&crates_dir).expect("crates/ should be readable") {
-        let path = entry.expect("readable entry").path();
-        let manifest = path.join("Cargo.toml");
-        if !manifest.is_file() {
-            continue;
+    for dir in CRATE_DIRS {
+        let crates_dir = workspace_root().join(dir);
+        for entry in std::fs::read_dir(&crates_dir).expect("the crates should be readable") {
+            let path = entry.expect("readable entry").path();
+            let manifest = path.join("Cargo.toml");
+            if !manifest.is_file() {
+                continue;
+            }
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .expect("crate directory name")
+                .to_owned();
+            out.push((name, manifest));
         }
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .expect("crate directory name")
-            .to_owned();
-        if MAY_BE_LINUX_BOUND.contains(&name.as_str()) {
-            continue;
-        }
-        out.push((name, manifest));
     }
+    out
+}
+
+fn shared_crates() -> Vec<(String, PathBuf)> {
+    let mut out = all_crates();
+    out.retain(|(name, _)| !MAY_BE_LINUX_BOUND.contains(&name.as_str()));
     out.sort();
     assert!(
         out.len() >= 5,
@@ -312,6 +326,28 @@ fn control_the_sweep_actually_covers_the_shared_crates() {
             "{expected} is not in the swept set {names:?}, so the rule is not being applied to it"
         );
     }
+}
+
+/// The Rune workspace is not a member of this one, so nothing but this scan
+/// would hold it to the rule. Its Linux-bound binary proves that the manifests
+/// are read, not only listed: the edge that puts it on the list is found.
+#[test]
+fn control_the_sweep_reads_the_rune_workspace() {
+    let shared: Vec<String> = shared_crates().into_iter().map(|(n, _)| n).collect();
+    assert!(
+        shared.contains(&"compass-ui-rune".to_owned()),
+        "the Rune front end is not in the swept set {shared:?}"
+    );
+
+    let (name, manifest) = all_crates()
+        .into_iter()
+        .find(|(name, _)| name == "compass-rune")
+        .expect("the Rune binary is scanned");
+    let manifest = std::fs::read_to_string(manifest).expect("manifest is readable");
+    assert_eq!(
+        linux_edges(&name, &manifest),
+        ["compass-rune -> compass-wayland"]
+    );
 }
 
 /// The backends that are Linux-bound for a mechanism of their own count as

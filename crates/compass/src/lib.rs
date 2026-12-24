@@ -96,11 +96,33 @@ pub const EXIT_OK: u8 = 0;
 /// Exit code when the command failed, or `doctor --check-only` found a failure.
 pub const EXIT_FAILURE: u8 = 1;
 
+/// Draws the launcher in place of `compass-ui`'s Iced front end, on the surface
+/// this session's compositor takes. It is called on the process's main thread,
+/// and returns when the launcher is done.
+///
+/// ADR-0025: the Rune workspace is the one that passes such a front end, to
+/// `main_with` behind the `ui-rune` feature. Without that feature nothing here
+/// makes one.
+pub type FrontEnd =
+    Box<dyn FnOnce(compass_ui::AppFlags, compass_wayland::SurfaceKind) -> Result<()>>;
+
 /// Parses the command line, runs the command, and reports failures.
 ///
 /// Usage errors exit 2 from inside `clap`; see [`cli::EXIT_CODE_HELP`].
 #[must_use]
 pub fn main() -> ExitCode {
+    main_on(None)
+}
+
+/// [`main`], with the launcher drawn by `front_end`. Every other command, the
+/// engine link and the configuration are the same.
+#[cfg(feature = "ui-rune")]
+#[must_use]
+pub fn main_with(front_end: FrontEnd) -> ExitCode {
+    main_on(Some(front_end))
+}
+
+fn main_on(front_end: Option<FrontEnd>) -> ExitCode {
     let cli = Cli::parse_from(cli::with_default_command(cli::with_deeplink(
         std::env::args_os().collect(),
     )));
@@ -142,7 +164,7 @@ pub fn main() -> ExitCode {
         _ => {}
     }
 
-    match run(cli) {
+    match run_on(cli, front_end) {
         Ok(code) => code,
         Err(err) => {
             eprintln!("error: {err:#}");
@@ -158,9 +180,14 @@ pub fn main() -> ExitCode {
 /// a person has bound to a key. `serve` gets a multi-threaded one, because
 /// ranking a query is CPU work and on a single thread one slow query would
 /// stall every other connection.
+pub fn run(cli: Cli) -> Result<ExitCode> {
+    run_on(cli, None)
+}
+
+/// [`run`], with the launcher drawn by `front_end` when there is one.
 // Over the 150-line limit when it was added (#379): split it, don't grow it.
 #[allow(clippy::too_many_lines)]
-pub fn run(cli: Cli) -> Result<ExitCode> {
+fn run_on(cli: Cli, front_end: Option<FrontEnd>) -> Result<ExitCode> {
     // As early as a process can see of itself. Everything before this --
     // dynamic linking, which is not free for a binary that links wgpu -- is
     // outside it, which is why the figure derived from it is documented as a
@@ -187,8 +214,9 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
             );
         }
         // Before the lease and the engine link, which a restart would drop.
-        // `start` draws nothing: its child asks for itself.
-        if !matches!(cli.command, Command::Start { .. }) {
+        // `start` draws nothing: its child asks for itself. The check is about
+        // Iced's renderers, so another front end does its own.
+        if front_end.is_none() && !matches!(cli.command, Command::Start { .. }) {
             renderer::ensure_usable()?;
         }
         // A child of `start` runs under its parent's lease and engine.
@@ -471,6 +499,11 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
             onboarding: onboarding_due(),
             ..compass_ui::AppFlags::default()
         };
+
+        if let Some(front_end) = front_end {
+            front_end(flags, launcher_surface())?;
+            return Ok(ExitCode::from(EXIT_OK));
+        }
 
         // The window's accessibility tree on AT-SPI (ADR-0022 §1), for
         // either surface. It watches the session bus from the first window

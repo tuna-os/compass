@@ -21,6 +21,13 @@ path = "src/bin/compass-file-indexer.rs"
 [lints]
 workspace = true
 
+[features]
+# Opens `compass::main_with`, through which another binary presents the launcher
+# with its own front end: the Rune workspace in `rune/` (ADR-0025 §2). It adds
+# no dependency and does not name Rune, so this workspace's lockfile is the same
+# with it on.
+ui-rune = []
+
 [dependencies]
 compass-core.workspace = true
 # The local-AI client (#531): `AI.ask` and the AI Models command.

@@ -3,7 +3,8 @@ resolver = "3"
 members = ["crates/*"]
 # Patched third-party crates, not ours: they keep upstream's lints and their
 # own `unsafe`, so they stay out of the workspace. See `[patch.crates-io]`.
-exclude = ["vendor/layershellev", "vendor/smithay-clipboard"]
+# `rune` is ours, a workspace of its own on a newer toolchain (ADR-0025).
+exclude = ["vendor/layershellev", "vendor/smithay-clipboard", "rune"]
 
 [workspace.package]
 # The release line: scripts/bump_version.sh moves this with the manifest.yaml
