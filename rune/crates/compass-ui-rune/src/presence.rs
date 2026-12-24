@@ -31,7 +31,7 @@ pub enum Event {
     Presented(u64),
     /// This show's surface is gone.
     Hidden(u64),
-    /// The surface could not be shown, or the compositor took it away.
+    /// The surface could not be shown, or went without being asked to.
     Lost(String),
     /// The engine hung up.
     EngineDisconnected,

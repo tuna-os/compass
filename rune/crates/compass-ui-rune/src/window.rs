@@ -40,18 +40,70 @@ pub struct Launcher {
     palette: Palette,
     geometry: Geometry,
     link: Option<EngineLink>,
-    window: Option<Window>,
+    surface: Option<Box<dyn Surface>>,
 }
 
-/// Rune's end of the window. A test drives [`Launcher`] without one.
+/// What a surface calls once it has news of a show: whether a frame of it
+/// reached the screen.
+pub type OnPresented = Box<dyn FnOnce(&mut Launcher, bool) + Send>;
+/// What a surface calls once it has gone.
+pub type OnHidden = Box<dyn FnOnce(&mut Launcher) + Send>;
+
+/// What the launcher asks of the surface it is drawn on: the part of Rune's
+/// overlay it uses, so a test can stand in for the compositor.
+pub trait Surface: Send {
+    /// Puts the surface on screen and asks for the keyboard.
+    fn show(&self);
+    /// Takes the surface off the screen.
+    fn hide(&self);
+    /// Calls `then` when the next frame is presented, or with `false` if the
+    /// surface goes before one is.
+    fn after_presented(&self, then: OnPresented);
+    /// Calls `then` once the surface has gone, whoever took it away.
+    fn after_hidden(&self, then: OnHidden);
+    /// Why the surface cannot be shown, when Rune knows.
+    fn failure(&self) -> Option<String>;
+    /// Ends the process.
+    fn quit(&self);
+}
+
+/// Rune's end of the window.
 struct Window {
     overlay: OverlayHandle<Launcher>,
     app: AppHandle<()>,
 }
 
-impl std::fmt::Debug for Window {
+impl Surface for Window {
+    fn show(&self) {
+        self.overlay.show();
+        self.overlay.request_keys();
+    }
+
+    fn hide(&self) {
+        self.overlay.hide();
+    }
+
+    fn after_presented(&self, then: OnPresented) {
+        self.overlay
+            .after_presented(move |launcher, outcome, _| then(launcher, outcome.is_presented()));
+    }
+
+    fn after_hidden(&self, then: OnHidden) {
+        self.overlay.after_hidden(move |launcher, _| then(launcher));
+    }
+
+    fn failure(&self) -> Option<String> {
+        self.overlay.failure()
+    }
+
+    fn quit(&self) {
+        self.app.quit();
+    }
+}
+
+impl std::fmt::Debug for dyn Surface {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Window").finish_non_exhaustive()
+        f.write_str("Surface")
     }
 }
 
@@ -71,8 +123,13 @@ impl Launcher {
                 .geometry
                 .scaled_text(flags.text_scale.unwrap_or(1.0)),
             link: flags.link.clone(),
-            window: None,
+            surface: None,
         }
+    }
+
+    /// Draws the launcher on `surface`. Without one it only decides.
+    pub fn attach(&mut self, surface: Box<dyn Surface>) {
+        self.surface = Some(surface);
     }
 
     /// What is typed in the search field.
@@ -95,7 +152,12 @@ impl Launcher {
 
     /// Decides about `event` and does what that calls for.
     pub fn handle(&mut self, event: Event) {
+        let was_visible = self.presence.is_visible();
         let actions = self.presence.on(event);
+        // However it went, asked for or not.
+        if was_visible && !self.presence.is_visible() && self.clear_on_hide {
+            self.query.clear();
+        }
         self.carry_out(actions);
     }
 
@@ -110,8 +172,8 @@ impl Launcher {
                     }
                 }
                 Action::Quit => {
-                    if let Some(window) = &self.window {
-                        window.app.quit();
+                    if let Some(surface) = &self.surface {
+                        surface.quit();
                     }
                 }
             }
@@ -119,41 +181,52 @@ impl Launcher {
     }
 
     fn show(&self, show: u64) {
-        let Some(Window { overlay, .. }) = &self.window else {
+        let Some(surface) = &self.surface else {
             return;
         };
-        overlay.show();
-        overlay.request_keys();
-        overlay.after_presented(move |launcher, outcome, _| {
-            if outcome.is_presented() {
+        surface.show();
+        surface.after_presented(Box::new(move |launcher, presented| {
+            if presented {
                 launcher.handle(Event::Presented(show));
+                launcher.watch(show);
             } else if launcher.presence.is_visible_since(show) {
-                launcher.lost();
+                launcher.surface_lost();
             }
-        });
+        }));
     }
 
-    fn hide(&mut self, show: u64) {
-        if self.clear_on_hide {
-            self.query.clear();
-        }
-        if let Some(Window { overlay, .. }) = &self.window {
-            overlay.hide();
-            overlay.after_hidden(move |launcher, _| {
+    /// Rune hides a surface by itself too, and does not always say so: one
+    /// whose output is removed only goes. So a surface that goes while it is
+    /// still wanted counts as lost.
+    fn watch(&self, show: u64) {
+        let Some(surface) = &self.surface else {
+            return;
+        };
+        surface.after_hidden(Box::new(move |launcher| {
+            if launcher.presence.is_visible_since(show) {
+                launcher.surface_lost();
+            }
+        }));
+    }
+
+    fn hide(&self, show: u64) {
+        if let Some(surface) = &self.surface {
+            surface.hide();
+            surface.after_hidden(Box::new(move |launcher| {
                 launcher.handle(Event::Hidden(show));
-            });
+            }));
         }
     }
 
-    /// The surface failed or the compositor closed it. Rune would put it back
-    /// by itself; hiding it keeps the window what the engine is told it is.
-    fn lost(&mut self) {
+    /// The surface failed, or was taken away. Rune might put it back by
+    /// itself; hiding it keeps the window what the engine is told it is.
+    pub fn surface_lost(&mut self) {
         let mut reason = None;
-        if let Some(Window { overlay, .. }) = &self.window {
-            reason = overlay.failure();
-            overlay.hide();
+        if let Some(surface) = &self.surface {
+            reason = surface.failure();
+            surface.hide();
         }
-        let reason = reason.unwrap_or_else(|| "the compositor closed the launcher".to_owned());
+        let reason = reason.unwrap_or_else(|| "the launcher's surface was taken away".to_owned());
         tracing::warn!(%reason, "the launcher's surface is gone");
         self.handle(Event::Lost(reason));
     }
@@ -236,7 +309,7 @@ pub fn run(flags: AppFlags) -> Result<(), RunError> {
         .on_key(on_key)
         .on_availability(|launcher, availability, _| {
             if availability == Availability::Unavailable {
-                launcher.lost();
+                launcher.surface_lost();
             }
         });
 
@@ -255,7 +328,7 @@ pub fn run(flags: AppFlags) -> Result<(), RunError> {
     let running = Arc::clone(&started);
     overlay.update(move |launcher, _| {
         running.store(true, Ordering::Relaxed);
-        launcher.window = Some(window);
+        launcher.attach(Box::new(window));
         if !hidden {
             launcher.open();
         }

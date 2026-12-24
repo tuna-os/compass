@@ -16,8 +16,10 @@
 # only ever passed is indistinguishable from one that checks nothing.
 #
 # COMPASS_FRONT_END=rune says the binary is `compass-rune` (rune/, ADR-0025).
-# It passes the same gates. Its control is another one: it draws no toplevel
-# yet, so with COMPASS_LAYER_SHELL=0 it must refuse to start and say why.
+# It passes the same gates, and a fifth: when the output it is on is removed,
+# one toggle brings it back on another. Its control is another one: it draws no
+# toplevel yet, so with COMPASS_LAYER_SHELL=0 it must refuse to start and say
+# why.
 #
 # Usage: [COMPASS_FRONT_END=iced|rune] scripts/wlroots/launcher-on-sway.sh [path/to/compass]
 # Needs: sway, grim, swaymsg, python3; wtype for gate 4. Sway renders with
@@ -180,10 +182,30 @@ run_session() { # run_session <label> <expect layer: yes|no>
   wait_for "[$label] shown after second toggle" shown
   echo "[$label] gate 3: toggle hid and re-showed it"
 
+  if [ "$FRONT_END" = rune ]; then unplug_output "$label" "$socket"; fi
+
   "$COMPASS" --socket "$socket" shutdown >/dev/null 2>&1 || true
   kill "$ui" "$engine" 2>/dev/null || true
   wait "$ui" "$engine" 2>/dev/null || true
   wait_for "[$label] output empty again" hidden
+}
+
+# Gate 5: the launcher's output goes, as when a monitor is unplugged. Sway has
+# only the one it is on until a second is made. Nothing is left to run after
+# this on HEADLESS-1.
+unplug_output() { # unplug_output <label> <socket>
+  local label=$1 socket=$2
+  swaymsg -q create_output
+  swaymsg -q output HEADLESS-2 resolution 1280x800 bg '#202020' solid_color
+  swaymsg -q output HEADLESS-1 unplug
+  wait_for "[$label] the launcher to notice its output went" \
+    grep -q "surface is gone" "$work/$label-ui.log" ||
+    { echo "[$label] gate 5 FAILED: the launcher still passes for shown" >&2; return 1; }
+  hidden || { echo "[$label] gate 5 FAILED: still on screen after its output went" >&2; return 1; }
+  "$COMPASS" --socket "$socket" toggle >/dev/null
+  wait_for "[$label] gate 5: shown on the other output after one toggle" shown
+  grim "$work/$label-replugged.png"
+  echo "[$label] gate 5: its output removed, one toggle brought it back"
 }
 
 refuses_without_layer_shell() {
