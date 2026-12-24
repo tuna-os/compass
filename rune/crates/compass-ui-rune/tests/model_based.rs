@@ -59,7 +59,7 @@ impl World {
 
     fn take(&mut self, action: Action) {
         match action {
-            Action::Show | Action::Hide => self.requests.push_back(action),
+            Action::Show(_) | Action::Hide(_) => self.requests.push_back(action),
             Action::Report(outcome) => {
                 let command = self.waiting.take().expect("an answer nobody asked for");
                 self.check(&command, &outcome);
@@ -90,17 +90,51 @@ impl World {
 
     fn compositor(&mut self) {
         match self.requests.pop_front() {
-            Some(Action::Show) => {
+            Some(Action::Show(show)) => {
                 self.on_screen = true;
-                self.send(Event::Presented);
+                self.send(Event::Presented(show));
             }
-            Some(Action::Hide) => {
+            Some(Action::Hide(show)) => {
                 self.on_screen = false;
-                self.send(Event::Hidden);
+                self.send(Event::Hidden(show));
             }
             _ => {}
         }
     }
+}
+
+/// Plays `steps`, then lets the compositor finish.
+fn play(steps: Vec<Step>) -> World {
+    let mut world = World {
+        presence: Presence::new(true, true),
+        on_screen: false,
+        requests: std::collections::VecDeque::new(),
+        waiting: None,
+    };
+    for step in steps {
+        match step {
+            // The engine does not send while it waits.
+            Step::Command(_) if world.waiting.is_some() => {}
+            Step::Command(command) => {
+                world.waiting = Some(command.clone());
+                world.send(Event::Command(command));
+            }
+            Step::Escape => world.send(Event::Escape),
+            Step::Compositor => world.compositor(),
+            Step::Lose => {
+                // Rune drops what it had queued for a surface it lost.
+                if world.on_screen || !world.requests.is_empty() {
+                    world.on_screen = false;
+                    world.requests.clear();
+                    world.send(Event::Lost("closed by the compositor".to_owned()));
+                }
+            }
+        }
+    }
+    while !world.requests.is_empty() {
+        world.compositor();
+    }
+    world
 }
 
 proptest! {
@@ -108,38 +142,28 @@ proptest! {
     fn every_command_is_answered_exactly_once_with_where_the_window_ended(
         steps in proptest::collection::vec(step(), 0..60)
     ) {
-        let mut world = World {
-            presence: Presence::new(true, true),
-            on_screen: false,
-            requests: std::collections::VecDeque::new(),
-            waiting: None,
-        };
-        for step in steps {
-            match step {
-                // The engine does not send while it waits.
-                Step::Command(_) if world.waiting.is_some() => {}
-                Step::Command(command) => {
-                    world.waiting = Some(command.clone());
-                    world.send(Event::Command(command));
-                }
-                Step::Escape => world.send(Event::Escape),
-                Step::Compositor => world.compositor(),
-                Step::Lose => {
-                    // Rune drops what it had queued for a surface it lost.
-                    if world.on_screen || !world.requests.is_empty() {
-                        world.on_screen = false;
-                        world.requests.clear();
-                        world.send(Event::Lost("closed by the compositor".to_owned()));
-                    }
-                }
-            }
-        }
-        while !world.requests.is_empty() {
-            world.compositor();
-        }
+        let world = play(steps);
         prop_assert!(world.waiting.is_none(), "{:?} was never answered", world.waiting);
         prop_assert_eq!(world.presence.is_visible(), world.on_screen);
     }
+}
+
+/// Found by the property above: the first hide was taken for the second, so
+/// the launcher passed for hidden while its second surface was still to come.
+#[test]
+fn news_of_an_earlier_surface_is_not_taken_for_the_current_one() {
+    let world = play(vec![
+        Step::Command(UiCommand::Show),
+        Step::Compositor,
+        Step::Escape,
+        Step::Command(UiCommand::Show),
+        Step::Escape,
+        Step::Compositor,
+        Step::Compositor,
+        Step::Command(UiCommand::Hide),
+    ]);
+    assert!(world.waiting.is_none());
+    assert!(!world.on_screen);
 }
 
 #[test]
@@ -158,11 +182,11 @@ fn a_command_whose_view_is_not_ported_says_so_and_leaves_the_window_alone() {
 #[test]
 fn escape_hides_a_driven_launcher_and_ends_an_undriven_one() {
     let mut driven = Presence::new(true, false);
-    assert_eq!(driven.open(), [Action::Show]);
-    assert_eq!(driven.on(Event::Escape), [Action::Hide]);
+    assert_eq!(driven.open(), [Action::Show(1)]);
+    assert_eq!(driven.on(Event::Escape), [Action::Hide(1)]);
 
     let mut undriven = Presence::new(false, false);
-    assert_eq!(undriven.open(), [Action::Show]);
+    assert_eq!(undriven.open(), [Action::Show(1)]);
     assert_eq!(undriven.on(Event::Escape), [Action::Quit]);
 }
 

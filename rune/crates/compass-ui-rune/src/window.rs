@@ -41,8 +41,6 @@ pub struct Launcher {
     geometry: Geometry,
     link: Option<EngineLink>,
     window: Option<Window>,
-    /// Counts the shows, so that news of an earlier surface is told apart.
-    shows: u64,
 }
 
 /// Rune's end of the window. A test drives [`Launcher`] without one.
@@ -74,7 +72,6 @@ impl Launcher {
                 .scaled_text(flags.text_scale.unwrap_or(1.0)),
             link: flags.link.clone(),
             window: None,
-            shows: 0,
         }
     }
 
@@ -105,8 +102,8 @@ impl Launcher {
     fn carry_out(&mut self, actions: Vec<Action>) {
         for action in actions {
             match action {
-                Action::Show => self.show(),
-                Action::Hide => self.hide(),
+                Action::Show(show) => self.show(show),
+                Action::Hide(show) => self.hide(show),
                 Action::Report(outcome) => {
                     if let Some(link) = &self.link {
                         link.report(outcome);
@@ -121,37 +118,29 @@ impl Launcher {
         }
     }
 
-    fn show(&mut self) {
-        self.shows += 1;
-        let show = self.shows;
+    fn show(&self, show: u64) {
         let Some(Window { overlay, .. }) = &self.window else {
             return;
         };
         overlay.show();
         overlay.request_keys();
         overlay.after_presented(move |launcher, outcome, _| {
-            if launcher.shows != show {
-                return;
-            }
             if outcome.is_presented() {
-                launcher.handle(Event::Presented);
-            } else if launcher.is_visible() {
+                launcher.handle(Event::Presented(show));
+            } else if launcher.presence.is_visible_since(show) {
                 launcher.lost();
             }
         });
     }
 
-    fn hide(&mut self) {
+    fn hide(&mut self, show: u64) {
         if self.clear_on_hide {
             self.query.clear();
         }
-        let show = self.shows;
         if let Some(Window { overlay, .. }) = &self.window {
             overlay.hide();
             overlay.after_hidden(move |launcher, _| {
-                if launcher.shows == show {
-                    launcher.handle(Event::Hidden);
-                }
+                launcher.handle(Event::Hidden(show));
             });
         }
     }

@@ -52,7 +52,7 @@ fn escape_hides_the_launcher_and_the_next_summon_starts_empty() {
         ..AppFlags::default()
     }));
     runtime.state.handle(Event::Command(UiCommand::Show));
-    runtime.state.handle(Event::Presented);
+    runtime.state.handle(Event::Presented(1));
     assert_eq!(outcomes.try_recv(), Ok(UiOutcome::Shown));
 
     press(&mut runtime, Key::Text("fire".into()));
