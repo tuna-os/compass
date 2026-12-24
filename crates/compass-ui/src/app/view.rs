@@ -5,8 +5,7 @@
 //! out in the card and holds the row and heading helpers they share.
 
 mod ai;
-
-use super::hints::Hint;
+mod hints;
 use super::icons::shortcut_url;
 use super::{
     Alignment, AppItem, Border, Color, Element, Fallback, LauncherApp, Length, Message, Padding,
@@ -16,9 +15,6 @@ use super::{
 
 /// The gap between the floating action panel and the card's edges.
 const PANEL_MARGIN: f32 = 8.0;
-
-/// Room the root's hint row takes out of the result list.
-const HINT_HEIGHT: f32 = 30.0;
 
 /// The tallest the card grows to hold the action panel; a longer panel
 /// scrolls.
@@ -351,24 +347,6 @@ impl LauncherApp {
                 Some(Message::ExtensionQueryChanged as OnInput),
             ),
         }
-    }
-
-    /// One dismissible hint under the root's rows.
-    fn hint_row(&self, hint: Hint) -> Element<'_, Message> {
-        let palette = self.palette();
-        row![
-            text(hint.text())
-                .font(self.font())
-                .size(12)
-                .color(palette.muted.to_iced()),
-            iced::widget::button(text("Dismiss").font(self.font()).size(12))
-                .on_press(Message::HintDismissed)
-                .style(move |_: &Theme, status| crate::adwaita::flat_button(palette, status)),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center)
-        .padding(Padding::new(4.0).left(10).right(10))
-        .into()
     }
 
     /// View the application.
@@ -716,20 +694,13 @@ impl LauncherApp {
 
         // At the root the status bar stays on the card: the list scrolls in
         // what the card has left, rather than pushing the bar off its foot.
-        let root_footer = matches!(self.page, Page::Root)
-            && self.confirm.is_none()
-            && self.power_confirm.is_none();
-        let hint = if root_footer && self.query.is_empty() {
-            self.next_hint()
-        } else {
-            None
-        };
+        let (root_footer, hint) = hints::root_state(self);
         let body: Element<Message> = if root_footer {
             let room = f32::from(geometry.card_max_height)
                 - 2.0 * f32::from(geometry.card_padding)
                 - f32::from(geometry.field_height)
                 - preview::FOOTER_HEIGHT
-                - if hint.is_some() { HINT_HEIGHT } else { 0.0 }
+                - hints::room(hint.is_some())
                 - if self.field_rule { 1.0 } else { 0.0 };
             container(body).max_height(room).into()
         } else {
@@ -757,12 +728,7 @@ impl LauncherApp {
         } else {
             column![field, body].width(Length::Fill)
         };
-        // The first-run hint sits below the rows and above the status bar.
-        let card_content = if let Some(hint) = hint {
-            card_content.push(self.hint_row(hint))
-        } else {
-            card_content
-        };
+        let card_content = hints::with_hint(self, card_content, hint);
         // The root search's status bar: the clock as its title, as
         // `scheduleNextClockTick` sets the navigation title, and on the
         // right what Enter does and how to reach the other actions, as
