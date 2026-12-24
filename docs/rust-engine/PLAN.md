@@ -1958,7 +1958,7 @@ The questions that were open when this plan was written have been decided and re
 
 | Was | Decided | ADR |
 |---|---|---|
-| Iced or Slint? | Iced 0.14 | [0001](./adr/0001-iced-over-slint.md) |
+| Iced or Slint? | Iced 0.14, moving to Rune | [0001](./adr/0001-iced-over-slint.md), [0025](./adr/0025-the-ui-moves-to-rune.md) |
 | Cap'n Proto or something simpler? | postcard now, Cap'n Proto held in reserve behind the 0.5 ms SLA | [0002](./adr/0002-postcard-over-capnproto.md) |
 | i18n, absent from the spec | fluent-rs, with the Qt Linguist catalogue converted rather than lost | [0003](./adr/0003-fluent-for-i18n.md) |
 | **How does a Flatpak install the Shell extension?** | extensions.gnome.org **and** baked into the Bluefin image; explicitly **not** a `--filesystem` hole into GNOME's directory | [0004](./adr/0004-gnome-shell-extension-distribution.md) |

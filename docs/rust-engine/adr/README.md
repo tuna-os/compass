@@ -8,7 +8,7 @@ drifting away from a recorded decision is not.
 
 | ADR | Decision | Status |
 |---|---|---|
-| [0001](./0001-iced-over-slint.md) | Iced for the UI, not Slint | Accepted |
+| [0001](./0001-iced-over-slint.md) | Iced for the UI, not Slint | Accepted; ADR-0025 replaces it when Rune becomes the default |
 | [0002](./0002-postcard-over-capnproto.md) | postcard framing, not Cap'n Proto | Accepted |
 | [0003](./0003-fluent-for-i18n.md) | fluent-rs, with the Qt Linguist catalogue converted | Accepted |
 | [0004](./0004-gnome-shell-extension-distribution.md) | Extension via extensions.gnome.org, plus baked into Bluefin | Accepted |
@@ -31,4 +31,5 @@ drifting away from a recorded decision is not.
 | [0021](./0021-remove-the-cpp-engine.md) | The C++ engine leaves the repository; upstream Vicinae releases are the benchmark and differential reference | Accepted |
 | [0022](./0022-the-november-calls-decided.md) | The accessibility tree is AccessKit's Unix adapter over our own model; login start is the Background portal; browser control uses a launcher-shipped native messaging host; zbus 5 advisories stay ignored until the pins move; baselines on hosted runners | Accepted |
 | [0023](./0023-the-launcher-starts-on-demand.md) | The launcher starts on demand from `toggle`, `show` and `query`; no service or login-start entry is required; the systemd unit stays an optional fallback | Accepted; amends 0015, 0022 |
-| [0024](./0024-rune-ui-toolkit-evaluation.md) | Rune (the anomalyco native UI toolkit) was evaluated as a replacement for Iced and not adopted; revisit if it ships layer-shell, accessibility and a release | Accepted |
+| [0024](./0024-rune-ui-toolkit-evaluation.md) | Rune (the anomalyco native UI toolkit) was evaluated as a replacement for Iced and not adopted; revisit if it ships layer-shell, accessibility and a release | Superseded by ADR-0025 |
+| [0025](./0025-the-ui-moves-to-rune.md) | The UI moves from Iced to Rune, step by step in a workspace of its own; Iced stays the default until parity | Accepted; supersedes 0024 |

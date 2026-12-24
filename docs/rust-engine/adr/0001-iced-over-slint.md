@@ -1,6 +1,6 @@
 # ADR-0001: Iced for the UI, not Slint
 
-**Status:** Accepted · **Date:** 2026-09-12 · Relates to: PLAN.md §0, §2
+**Status:** Accepted, until [ADR-0025](./0025-the-ui-moves-to-rune.md) makes Rune the default · **Date:** 2026-09-12 · Relates to: PLAN.md §0, §2
 
 ## Context
 
