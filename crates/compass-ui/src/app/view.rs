@@ -39,6 +39,15 @@ impl LauncherApp {
                 }
                 Task::none()
             }
+            Message::InterfaceChanged(crate::interface::InterfaceChange::Accent(accent)) => {
+                self.accent = accent;
+                Task::none()
+            }
+            Message::InterfaceChanged(crate::interface::InterfaceChange::TextScale(factor)) => {
+                self.text_scale = Some(factor);
+                self.font_scale = crate::interface::font_scale(self.font_points, self.text_scale);
+                Task::none()
+            }
             Message::ThemePreview(theme) => {
                 if self.view.theme_preview.is_none() {
                     self.view.theme_preview = Some(self.view.theme_choice);
@@ -79,7 +88,11 @@ impl LauncherApp {
     /// for the window's whole life.
     pub(super) fn palette(&self) -> design::Palette {
         let mut palette = self.view.theme_choice.palette(self.view.appearance);
-        if self.accent != crate::accent::AccentColor::Blue {
+        // Only the default (Adwaita) theme follows the desktop's accent: a
+        // theme the user picked keeps its own colours.
+        if self.view.theme_choice == crate::theme::Theme::System
+            && self.accent != crate::accent::AccentColor::Blue
+        {
             // The darkened standalone value keeps white text on a selected row
             // legible; on a dark surface the lighter one is used for rings.
             let fill = self.accent.standalone(false);
@@ -264,6 +277,16 @@ impl LauncherApp {
                 &page.query,
                 Some(Message::GrantsQueryChanged as OnInput),
             ),
+            Page::AiModels(page) => (
+                crate::ai_models_page::PLACEHOLDER,
+                &page.query,
+                Some(Message::AiModelsQueryChanged as OnInput),
+            ),
+            Page::AiSearch(page) => (
+                crate::ai_search_page::PLACEHOLDER,
+                &page.query,
+                Some(Message::AiSearchQueryChanged as OnInput),
+            ),
             Page::Tray(page) => (
                 if page.menu_key().is_some() {
                     crate::tray_page::MENU_PLACEHOLDER
@@ -383,6 +406,21 @@ impl LauncherApp {
             .spacing(8)
             .padding(Padding::new(18.0))
             .into()
+        } else if let Some(pending) = &self.agent_confirm {
+            column![
+                text(format!("Allow Compass to open {}?", pending.name))
+                    .font(iced::Font {
+                        weight: iced::font::Weight::Bold,
+                        ..self.font()
+                    })
+                    .size(16),
+                text(format!("This runs {} on your computer, outside Compass's sandbox and with your permissions. Allow Once runs it now, Always Allow remembers it until you take it back in Script Permissions, and Deny runs nothing.", pending.program))
+                    .font(self.font()),
+                text(super::link_keys()).font(self.font()).size(12),
+            ]
+            .spacing(8)
+            .padding(Padding::new(18.0))
+            .into()
         } else if let Some(confirm) = &self.confirm {
             column![
                 text(confirm.title.as_str())
@@ -439,6 +477,10 @@ impl LauncherApp {
             self.dmenu_body(page)
         } else if let Page::Grants(page) = &self.page {
             self.grants_body(page)
+        } else if let Page::AiModels(page) = &self.page {
+            self.ai_models_body(page)
+        } else if let Page::AiSearch(page) = &self.page {
+            self.ai_search_body(page)
         } else if let Page::Tray(page) = &self.page {
             self.tray_body(page)
         } else if let Page::Apps(page) = &self.page {
@@ -491,7 +533,8 @@ impl LauncherApp {
                     }
                     RootRow::Command(command) => self.list_row(
                         self.command_icon(command, selected),
-                        command.title.to_owned(),
+                        self.agent_command_title(command)
+                            .unwrap_or_else(|| command.title.to_owned()),
                         self.subtitles.then(|| command.subtitle.to_owned()),
                         selected,
                     ),
@@ -603,6 +646,27 @@ impl LauncherApp {
                             self.url_icon(Some(&shortcut_url(&shortcut.icon)), title, selected),
                             title.to_owned(),
                             self.subtitles.then(|| "Shortcut".to_owned()),
+                            selected,
+                        )
+                    }
+                    RootRow::SearchProvider(group_idx, hit_idx) => {
+                        let Some((group, hit)) = self.search_provider_hit(*group_idx, *hit_idx)
+                        else {
+                            continue;
+                        };
+                        let starts_group = position == 0
+                            || !matches!(
+                                self.results.get(position - 1),
+                                Some(RootRow::SearchProvider(prev_group, _)) if prev_group == group_idx
+                            );
+                        if starts_group {
+                            list =
+                                list.push(self.section_heading(self.provider_display_name(group)));
+                        }
+                        self.list_row(
+                            self.search_provider_icon(group, hit, selected),
+                            hit.name.clone(),
+                            self.subtitles.then(|| hit.description.clone()).flatten(),
                             selected,
                         )
                     }
@@ -969,6 +1033,42 @@ mod tests {
         assert!(
             app.geometry.scaled_text(app.font_scale).title_size > app.geometry.title_size,
             "a larger desktop font makes the launcher's text larger"
+        );
+    }
+
+    #[test]
+    fn a_live_accent_or_text_scaling_change_reaches_the_window() {
+        use crate::interface::InterfaceChange;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = LauncherApp::with_index(index(dir.path()));
+        app.apply(AppFlags {
+            font_size: Some(11.0),
+            ..AppFlags::default()
+        });
+        let _ = app.update(Message::InterfaceChanged(InterfaceChange::Accent(
+            crate::accent::AccentColor::Purple,
+        )));
+        assert_eq!(
+            app.palette().selection,
+            crate::accent::AccentColor::Purple.standalone(false)
+        );
+        let _ = app.update(Message::InterfaceChanged(InterfaceChange::TextScale(1.25)));
+        assert_eq!(app.font_scale, 1.25, "Large Text scales the launcher");
+    }
+
+    #[test]
+    fn a_chosen_theme_keeps_its_own_colours_over_the_desktop_accent() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = LauncherApp::with_index(index(dir.path()));
+        app.apply(AppFlags {
+            theme: crate::theme::Theme::Nord,
+            accent: crate::accent::AccentColor::Green,
+            ..AppFlags::default()
+        });
+        assert_eq!(
+            app.palette(),
+            crate::theme::Theme::Nord.palette(app.view.appearance)
         );
     }
 

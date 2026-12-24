@@ -63,7 +63,15 @@ impl<'a> ExecParser<'a> {
 
     /// Expands `exec`, substituting the URI field codes with `uris`.
     #[must_use]
+    ///
+    /// A URI or file that begins with `-` or `+` is dropped: an absolute path
+    /// or a URI never does, and the program would read it as an option.
     pub fn parse(&self, exec: &str, uris: &[&str]) -> Vec<String> {
+        let uris: Vec<&str> = uris
+            .iter()
+            .copied()
+            .filter(|uri| !uri.starts_with(['-', '+']))
+            .collect();
         let mut args: Vec<String> = Vec::new();
         let mut part = String::new();
         let mut state = State::Reset;
@@ -158,5 +166,21 @@ impl<'a> ExecParser<'a> {
         }
 
         args
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ExecParser;
+
+    #[test]
+    fn a_uri_field_code_never_becomes_an_option() {
+        let parser = ExecParser::new("App").with_force_append(true);
+        assert_eq!(
+            parser.parse("app %U", &["--flag", "https://ok.test/"]),
+            ["app", "https://ok.test/"]
+        );
+        assert_eq!(parser.parse("app %f", &["+!sh x"]), ["app"]);
+        assert_eq!(parser.parse("app", &["-e", "/tmp/a"]), ["app", "/tmp/a"]);
     }
 }

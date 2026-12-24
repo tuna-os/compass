@@ -48,7 +48,13 @@ The launcher is graphical and this repository is usually worked on without a com
 
 Read [`docs/rust-engine/RENDER-HARNESSES.md`](docs/rust-engine/RENDER-HARNESSES.md) before you reach for any rung, and especially before you let a cheap one answer an expensive one's question. `make design` serves the browser surrogate for design work.
 
-`make check-rust` runs what Rust CI runs: formatting, Clippy and the workspace tests.
+`make check-rust` runs formatting, Clippy and the workspace tests. Rust CI also runs the testing coverage rule below, rustdoc with warnings denied and the release SLA budgets; [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md#rust-ci-checks) has the commands.
+
+### Rigorous testing
+
+Read [`.claude/skills/compass-testing/SKILL.md`](.claude/skills/compass-testing/SKILL.md) before adding or changing logic in a parser, normaliser, ranking path, stateful component with clocks or retries, protocol or state machine, or small high-leverage invariant. Choose the technique the skill names — properties, deterministic simulation, model-based tests or a proof — and add a **named test in the same change** that states the property it holds. "Add tests" is not a plan.
+
+CI enforces the floor with `scripts/ci/check-testing-coverage.py`: a crate that declares a parser dependency and has none of `tests/properties.rs`, `tests/proptests.rs`, `tests/model_based.rs` or `tests/deterministic_sim.rs` fails the check. Crates already on main are listed as legacy exceptions in that script; do not add to that list for new work.
 
 ## Formatting and linting
 
@@ -84,3 +90,30 @@ Everything about the extension SDK and runtime lives under `src/typescript`. Rea
 ## Build hygiene
 
 Disk is often tight in agent containers. When you only need tests, set `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0`, and prefer `cargo test -p <crate>` to the whole workspace.
+
+## Working alongside Hive
+
+This repository is worked by Hive, an automated agent fleet that claims
+issues labelled `stage/010-actionable` + `approved-direction`. If you are
+an agent that is not Hive, feed and unblock that pipeline rather than
+running a parallel one. Canonical guidance:
+<https://github.com/tuna-os/.github/blob/main/AGENTS.md#working-alongside-hive>
+
+- Don't implement or open a PR covering a `stage/010-actionable` +
+  `approved-direction` issue unless James explicitly directs you to;
+  skip anything with a live `hive:claim`, `stage/020-claimed`, or
+  `stage/030-pr-in-progress`.
+- Shape Hive-ready issues (problem, evidence, scope, acceptance
+  checklist) instead of writing parallel PRs, and never add
+  `approved-direction` to your own filings — that is a human signal.
+- An open PR covering an issue locks Hive out of it
+  (`stage/040-covered-by-pr`), even if red or abandoned: land promptly
+  or close it and release the issue. Resolve review threads promptly.
+- Be CI-light: never re-run a full suite to check greenness (cancelled
+  ≠ failed), don't push no-op branch updates, batch related changes.
+- Label honestly (`epic` is never-claim; `stage/045-needs-decision`
+  parks for a maintainer ruling) and don't strip Hive's `stage/*`,
+  `agent/*`, or `hive/*` labels.
+- Security-sensitive work (auth, crypto, canonicalisation,
+  account-recovery, sec-check findings) stays human-gated: shape the
+  issue, flag the risk, and stop.

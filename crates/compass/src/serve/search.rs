@@ -54,9 +54,21 @@ impl Search {
         text: &str,
         launches: &crate::extension_commands::Launches,
     ) -> Vec<QueryHit> {
+        self.query_where(text, launches, |_| true)
+    }
+
+    /// [`Self::query`] over the hits `keep` accepts, filtered before the limit.
+    #[must_use]
+    pub(super) fn query_where(
+        &self,
+        text: &str,
+        launches: &crate::extension_commands::Launches,
+        keep: impl Fn(&compass_core::RootHit) -> bool,
+    ) -> Vec<QueryHit> {
         self.index
             .search_root_all(text, Some(self.frecency.as_ref()))
             .into_iter()
+            .filter(|hit| keep(hit))
             .take(self.max_results)
             .map(|hit| match hit {
                 compass_core::RootHit::App(ranked) => app_hit(&ranked),

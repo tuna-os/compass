@@ -143,6 +143,21 @@ pub const DEFAULT_DENYLIST: &[Denied] = &[
         number: libc::SYS_request_key,
         reason: "reads from the kernel keyring, where other things keep secrets",
     },
+    Denied {
+        name: "io_uring_setup",
+        number: libc::SYS_io_uring_setup,
+        reason: "makes a ring whose operations no syscall filter sees",
+    },
+    Denied {
+        name: "io_uring_enter",
+        number: libc::SYS_io_uring_enter,
+        reason: "submits to a ring; refused with io_uring_setup so an inherited ring is no use",
+    },
+    Denied {
+        name: "io_uring_register",
+        number: libc::SYS_io_uring_register,
+        reason: "configures a ring; refused with io_uring_setup",
+    },
 ];
 
 /// Why a filter could not be built or installed.
@@ -242,6 +257,70 @@ fn socket_rules() -> Result<Vec<seccompiler::SeccompRule>, Error> {
         .collect()
 }
 
+/// The socket types `socketpair` may not make: every one but `SOCK_STREAM`.
+///
+/// A datagram or sequenced-packet socket can be pointed at an address with
+/// `connect` or `sendto`, which a stream pair cannot. Node makes its child
+/// stdio pairs as streams.
+const DENIED_SOCKETPAIR_TYPES: &[i32] = &[
+    libc::SOCK_DGRAM,
+    libc::SOCK_RAW,
+    libc::SOCK_RDM,
+    libc::SOCK_SEQPACKET,
+];
+
+fn socketpair_rules() -> Result<Vec<seccompiler::SeccompRule>, Error> {
+    use seccompiler::{SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompRule};
+    DENIED_SOCKETPAIR_TYPES
+        .iter()
+        .map(|&kind| {
+            let condition = SeccompCondition::new(
+                1,
+                SeccompCmpArgLen::Dword,
+                SeccompCmpOp::MaskedEq(SOCKET_TYPE_MASK),
+                u64::from(kind.unsigned_abs()),
+            )?;
+            Ok(SeccompRule::new(vec![condition])?)
+        })
+        .collect()
+}
+
+/// x32 calls carry this bit and the x86-64 architecture value, so a rule that
+/// compares numbers for equality never sees them.
+#[cfg(target_arch = "x86_64")]
+const X32_SYSCALL_BIT: u32 = 0x4000_0000;
+
+/// Refuses every x32 call. Goes in right after the three-instruction
+/// architecture check the backend emits.
+#[cfg(target_arch = "x86_64")]
+fn refuse_x32(program: &mut BpfProgram) {
+    use seccompiler::sock_filter;
+    const ARCH_CHECK_LEN: usize = 3;
+    let guard = [
+        // A = seccomp_data.nr
+        sock_filter {
+            code: 0x20,
+            jt: 0,
+            jf: 0,
+            k: 0,
+        },
+        // if A >= X32_SYSCALL_BIT fall through to the refusal, else skip it
+        sock_filter {
+            code: 0x35,
+            jt: 0,
+            jf: 1,
+            k: X32_SYSCALL_BIT,
+        },
+        sock_filter {
+            code: 0x06,
+            jt: 0,
+            jf: 0,
+            k: 0x0005_0000 | libc::EPERM.unsigned_abs(),
+        },
+    ];
+    program.splice(ARCH_CHECK_LEN..ARCH_CHECK_LEN, guard);
+}
+
 /// Installs a filter denying `numbers` on the calling thread, for good, and
 /// the sockets [`DENIED_SOCKET_TYPES`] and [`DENIED_SOCKET_FAMILIES`] name.
 ///
@@ -252,6 +331,15 @@ fn socket_rules() -> Result<Vec<seccompiler::SeccompRule>, Error> {
 /// [`Error::UnsupportedArch`] on an architecture with no target, and the
 /// build or install errors otherwise.
 pub fn deny(numbers: &[i64]) -> Result<(), Error> {
+    let program = program(numbers)?;
+    seccompiler::apply_filter(&program).map_err(|err| match err {
+        seccompiler::Error::Backend(backend) => Error::Backend(backend),
+        other => Error::Install(std::io::Error::other(other.to_string())),
+    })
+}
+
+/// The filter [`deny`] installs, built but not applied.
+fn program(numbers: &[i64]) -> Result<BpfProgram, Error> {
     let arch = match std::env::consts::ARCH {
         "x86_64" => TargetArch::x86_64,
         "aarch64" => TargetArch::aarch64,
@@ -266,7 +354,12 @@ pub fn deny(numbers: &[i64]) -> Result<(), Error> {
         socket.insert(socket_rules()?);
     }
 
-    let program: BpfProgram = SeccompFilter::new(
+    if let std::collections::btree_map::Entry::Vacant(pair) = rules.entry(libc::SYS_socketpair) {
+        pair.insert(socketpair_rules()?);
+    }
+
+    #[allow(unused_mut)]
+    let mut program: BpfProgram = SeccompFilter::new(
         rules,
         SeccompAction::Allow,
         SeccompAction::Errno(libc::EPERM.unsigned_abs()),
@@ -274,10 +367,10 @@ pub fn deny(numbers: &[i64]) -> Result<(), Error> {
     )?
     .try_into()?;
 
-    seccompiler::apply_filter(&program).map_err(|err| match err {
-        seccompiler::Error::Backend(backend) => Error::Backend(backend),
-        other => Error::Install(std::io::Error::other(other.to_string())),
-    })
+    #[cfg(target_arch = "x86_64")]
+    refuse_x32(&mut program);
+
+    Ok(program)
 }
 
 /// Every number in [`DEFAULT_DENYLIST`].
@@ -379,5 +472,20 @@ mod tests {
         // not SeccompAction::Log, so a real violation is refused, not recorded.
         // The shape is compile-time (ENFORCE const) rather than runtime probe;
         // the probe would require forking a child and triggering ptrace.
+    }
+
+    #[test]
+    fn io_uring_is_denied() {
+        for name in ["io_uring_setup", "io_uring_enter", "io_uring_register"] {
+            assert!(number_for(name).is_ok(), "{name} is not on the denylist");
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn x32_calls_are_refused_before_any_number_is_compared() {
+        let program = program(&default_numbers()).expect("builds");
+        assert_eq!((program[4].code, program[4].k), (0x35, 0x4000_0000));
+        assert_eq!(program[5].k, 0x0005_0000 | libc::EPERM.unsigned_abs());
     }
 }

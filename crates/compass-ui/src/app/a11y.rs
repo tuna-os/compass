@@ -222,6 +222,8 @@ impl LauncherApp {
             Page::StoreDetail(page) => self.store_detail_semantics(page),
             Page::NowPlaying(page) => self.now_playing_semantics(page),
             Page::Grants(page) => self.grants_semantics(page),
+            Page::AiModels(page) => self.ai_models_semantics(page),
+            Page::AiSearch(page) => self.ai_search_semantics(page),
             Page::Tray(page) => self.tray_semantics(page),
             Page::Apps(page) => self.apps_semantics(page),
             Page::Calculator(page) => self.calculator_semantics(page),
@@ -279,9 +281,11 @@ impl LauncherApp {
                 let item = self.app_index.items().get(index)?;
                 (item.name().to_owned(), item.comment().map(str::to_owned))
             }
-            RootRow::Command(command) => {
-                (command.title.to_owned(), Some(command.subtitle.to_owned()))
-            }
+            RootRow::Command(command) => (
+                self.agent_command_title(command)
+                    .unwrap_or_else(|| command.title.to_owned()),
+                Some(command.subtitle.to_owned()),
+            ),
             RootRow::Update => {
                 let offer = self.update.as_ref()?;
                 (
@@ -323,6 +327,10 @@ impl LauncherApp {
                     crate::shortcuts_page::display_name(shortcut).to_owned(),
                     Some("Shortcut".to_owned()),
                 )
+            }
+            RootRow::SearchProvider(group_idx, hit_idx) => {
+                let (_, hit) = self.search_provider_hit(group_idx, hit_idx)?;
+                (hit.name.clone(), hit.description.clone())
             }
         };
         Some(Item {
@@ -460,6 +468,8 @@ impl LauncherApp {
             Page::Store(_) => Message::StoreSelected(position),
             Page::NowPlaying(_) => Message::NowPlayingSelected(position),
             Page::Grants(_) => Message::GrantSelected(position),
+            Page::AiModels(_) => Message::AiModelSelected(position),
+            Page::AiSearch(_) => Message::AiSearchSelected(position),
             Page::Tray(_) => Message::TraySelected(position),
             Page::Apps(_) => Message::AppsSelected(position),
             Page::Calculator(_) => Message::CalculatorSelected(position),
@@ -498,6 +508,8 @@ impl LauncherApp {
             Page::Store(page) => &mut page.selected,
             Page::NowPlaying(page) => &mut page.selected,
             Page::Grants(page) => &mut page.selected,
+            Page::AiModels(page) => &mut page.selected,
+            Page::AiSearch(page) => &mut page.selected,
             Page::Tray(page) => &mut page.selected,
             Page::Apps(page) => &mut page.selected,
             Page::Calculator(page) => &mut page.selected,

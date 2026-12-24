@@ -1,0 +1,1 @@
+On Tuna Desktop, `compass doctor` no longer tells you to install the GNOME Shell extension. It says that none is needed and that access is granted in Tuna's prompt. Compass detects Tuna from `XDG_CURRENT_DESKTOP` or the `org.tuna.Shell` bus name, and picks each optional backend by probing for it, falling back to its own when Tuna has none.

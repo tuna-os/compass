@@ -7,7 +7,7 @@
 		"test": "node scripts/test.mjs",
 		"typecheck": "tsc --noEmit",
 		"build-only": "node scripts/build.mjs",
-		"build": "run-p typecheck build-only",
+		"build": "npm run typecheck && npm run build-only",
 		"dev": "nodemon -e ts,tsx --watch src --watch ../api/src --exec \"node scripts/dev.mjs\"",
 		"format": "biome format --write",
 		"lint": "biome lint src/linux-shim test scripts"
@@ -30,7 +30,6 @@
 		"@types/react-reconciler": "0.32.1",
 		"esbuild": "0.25.9",
 		"nodemon": "3.1.10",
-		"npm-run-all": "4.1.5",
 		"typescript": "5.9.2"
 	}
 }

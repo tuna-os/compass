@@ -36,6 +36,7 @@ pub use env::{Env, has_display_in, has_wayland_in};
 pub use fs::{FakeFs, FsProbe, RealFs};
 pub use report::{JSON_SCHEMA_VERSION, Report, Summary, Verdict};
 
+use compass_core::process_start::arg_after_options;
 use compass_ipc::SocketPath;
 
 use crate::engine::Engine;
@@ -97,6 +98,7 @@ pub async fn run<B: BusProbe, F: FsProbe>(inputs: &Inputs<'_, B, F>) -> Report {
         clipboard,
     } = *inputs;
 
+    let flatpak = fs.exists(std::path::Path::new(checks::FLATPAK_INFO_PATH));
     let checks = vec![
         checks::engine(engine),
         checks::config_file(config),
@@ -106,17 +108,12 @@ pub async fn run<B: BusProbe, F: FsProbe>(inputs: &Inputs<'_, B, F>) -> Report {
         checks::ipc_socket(socket, socket_exists, daemon_listening),
         checks::session_bus(env, bus).await,
         checks::desktop_portal(bus).await,
-        checks::global_shortcuts(
-            env,
-            fs.exists(std::path::Path::new(checks::FLATPAK_INFO_PATH)),
-            bus,
-        )
-        .await,
+        checks::global_shortcuts(env, flatpak, bus).await,
         checks::shell_extension(env, bus).await,
         checks::kwin(env, bus).await,
         checks::wlroots(env, wayland.as_ref(), bus).await,
         checks::clipboard_history(env, wayland.as_ref(), clipboard.engine.as_ref()),
-        checks::keyring(env, bus).await,
+        checks::keyring(env, flatpak, bus).await,
         checks::clipboard_storage(clipboard),
         checks::flatpak(fs),
         checks::input_server(fs, input_server),
@@ -295,8 +292,7 @@ pub fn gather_input_server(
 /// Whether `getcap` lists `cap_dac_override` on `path`; `None` without
 /// `getcap`.
 fn has_dac_override(path: &std::path::Path) -> Option<bool> {
-    let output = std::process::Command::new("getcap")
-        .arg(path)
+    let output = getcap_command_after_options(path)
         .stderr(std::process::Stdio::null())
         .output()
         .ok()?;
@@ -304,6 +300,13 @@ fn has_dac_override(path: &std::path::Path) -> Option<bool> {
         .status
         .success()
         .then(|| String::from_utf8_lossy(&output.stdout).contains("cap_dac_override"))
+}
+
+/// `getcap` with a path from outside the app after the end of options.
+fn getcap_command_after_options(path: &std::path::Path) -> std::process::Command {
+    let mut command = std::process::Command::new("getcap");
+    arg_after_options(&mut command, &path.to_string_lossy());
+    command
 }
 
 /// Probes the compositor in `WAYLAND_DISPLAY`: its family, the wlroots
@@ -323,6 +326,19 @@ fn probe_wayland() -> Option<checks::WaylandFindings> {
 mod tests {
     use super::*;
     use compass_ipc::DoctorStatus;
+
+    #[test]
+    fn a_getcap_path_that_looks_like_an_option_is_after_the_separator() {
+        for value in compass_core::process_start::HOSTILE_VALUES {
+            let command = getcap_command_after_options(std::path::Path::new(value));
+            let args: Vec<_> = command
+                .get_args()
+                .map(|arg| arg.to_string_lossy())
+                .collect();
+            assert_eq!(args[0].as_ref(), "--");
+            assert_eq!(args[1].as_ref(), *value);
+        }
+    }
 
     /// A machine where absolutely nothing is available.
     fn barren() -> (Env, FakeFs, FakeBus, SocketPath) {
@@ -474,6 +490,26 @@ mod tests {
             .collect();
         assert!(problems.is_empty(), "unexpected problems: {problems:#?}");
         assert_eq!(report.verdict(), Verdict::Ok);
+    }
+
+    #[tokio::test]
+    async fn the_report_from_a_flatpak_asks_the_secret_portal_for_the_keyring() {
+        // The sandbox has no talk-name for the Secret Service, so only the
+        // portal answers.
+        let (env, fs, _, socket) = healthy();
+        let fs = fs.with_file(checks::FLATPAK_INFO_PATH);
+        let bus = FakeBus::new()
+            .with_name(checks::PORTAL_BUS_NAME)
+            .with_property(
+                checks::PORTAL_BUS_NAME,
+                checks::PORTAL_OBJECT_PATH,
+                checks::SECRET_PORTAL_INTERFACE,
+                "version",
+                "1",
+            );
+        let report = run(&inputs(&env, &fs, &bus, &socket, true)).await;
+        let keyring = report.checks.iter().find(|c| c.name == "keyring").unwrap();
+        assert_eq!(keyring.status, DoctorStatus::Ok, "{keyring:?}");
     }
 
     #[tokio::test]

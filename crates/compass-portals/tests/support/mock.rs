@@ -69,6 +69,12 @@ pub struct MockState {
     /// `None` is the key being absent, which the portal reports as an error
     /// rather than as a value -- the case a client must not read as "dark".
     pub color_scheme: Option<u32>,
+    /// `org.freedesktop.appearance accent-color`, when set.
+    pub accent_rgb: Option<(f64, f64, f64)>,
+    /// `org.gnome.desktop.interface accent-color`, when set.
+    pub accent_name: Option<String>,
+    /// `org.gnome.desktop.interface text-scaling-factor`, when set.
+    pub text_scale: Option<f64>,
     /// `(autostart, commandline, reason)` of every `RequestBackground`.
     pub background_requests: Vec<(Option<bool>, Vec<String>, Option<String>)>,
     /// Whether `RequestBackground` grants autostart when asked for it. The
@@ -605,23 +611,34 @@ impl SettingsIface {
     /// `Read` answers a variant-wrapped variant, which is what
     /// xdg-desktop-portal actually sends and the reason `ashpd` unwraps twice.
     async fn read(&self, namespace: String, key: String) -> zbus::fdo::Result<OwnedValue> {
-        let scheme = {
+        let value = {
             let mut state = lock(&self.state);
             state.calls.push("Read");
             state.settings_read.push((namespace.clone(), key.clone()));
-            state.color_scheme
+            match (namespace.as_str(), key.as_str()) {
+                ("org.freedesktop.appearance", "color-scheme") => {
+                    state.color_scheme.map(Value::from)
+                }
+                ("org.freedesktop.appearance", "accent-color") => state.accent_rgb.map(Value::from),
+                ("org.gnome.desktop.interface", "accent-color") => {
+                    state.accent_name.clone().map(Value::from)
+                }
+                ("org.gnome.desktop.interface", "text-scaling-factor") => {
+                    state.text_scale.map(Value::from)
+                }
+                _ => {
+                    return Err(zbus::fdo::Error::UnknownProperty(format!(
+                        "unknown setting {namespace}.{key}"
+                    )));
+                }
+            }
         };
-        if namespace != "org.freedesktop.appearance" || key != "color-scheme" {
-            return Err(zbus::fdo::Error::UnknownProperty(format!(
-                "unknown setting {namespace}.{key}"
-            )));
-        }
-        let Some(scheme) = scheme else {
+        let Some(value) = value else {
             return Err(zbus::fdo::Error::UnknownProperty(format!(
                 "{namespace}.{key} is not set"
             )));
         };
-        OwnedValue::try_from(Value::Value(Box::new(Value::from(scheme))))
+        OwnedValue::try_from(Value::Value(Box::new(value)))
             .map_err(|err| zbus::fdo::Error::Failed(err.to_string()))
     }
 
@@ -850,6 +867,35 @@ impl MockPortal {
     /// What `Settings.Read` will answer with, or `None` for "key not set".
     pub fn set_color_scheme(&self, scheme: Option<u32>) {
         lock(&self.state).color_scheme = scheme;
+    }
+
+    /// What `Settings.Read` answers for the two accent keys and the text
+    /// scaling factor; `None` is the key being absent.
+    pub fn set_interface(
+        &self,
+        accent_rgb: Option<(f64, f64, f64)>,
+        accent_name: Option<&str>,
+        text_scale: Option<f64>,
+    ) {
+        let mut state = lock(&self.state);
+        state.accent_rgb = accent_rgb;
+        state.accent_name = accent_name.map(str::to_owned);
+        state.text_scale = text_scale;
+    }
+
+    /// Emit `SettingChanged` for any key.
+    pub async fn emit_setting(
+        &self,
+        namespace: &str,
+        key: &str,
+        value: Value<'_>,
+    ) -> zbus::Result<()> {
+        let iface = self
+            .conn
+            .object_server()
+            .interface::<_, SettingsIface>(DESKTOP_PATH)
+            .await?;
+        SettingsIface::setting_changed(iface.signal_emitter(), namespace, key, value).await
     }
 
     /// `(namespace, key)` pairs `Settings.Read` has been asked for.

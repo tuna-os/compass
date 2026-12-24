@@ -19,12 +19,12 @@
 
   extensionManagerDeps = fetchNpmDeps {
     src = "${src}/src/typescript/extension-manager";
-    hash = "sha256-T1CLK3f+mIzSVWnSnLNd82tt0ch9xSr3dp63aG+GUhg=";
+    hash = "sha256-kdWXnTgG22wV7rTdT4Ot1Cmr9OmfHOPCabalwm2oN8k=";
   };
 in
   stdenv.mkDerivation {
     pname = "compass-extension-runtime";
-    version = "0.29.2";
+    version = "0.31.0";
     inherit src;
 
     strictDeps = true;

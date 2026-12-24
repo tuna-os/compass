@@ -98,6 +98,9 @@ for part in ['ssh',
     print(part)
 PY
 )
+# corral keeps the run's private key out of the artifacts, in a 0700 directory
+# root owns, so the chown above does not reach it and ssh runs as this user.
+sudo chown "$(id -un)" "$(dirname "${ssh_argv[2]}")" "${ssh_argv[2]}" 2>/dev/null || true
 
 # The bounded call in flight, so a cancellation can stop it rather than leave
 # it running after this script is gone.
@@ -636,6 +639,12 @@ echo "=== 0a2. the bare desktop, before anything of ours runs ==="
 # two strips of shell furniture are left out, for the reasons given at 0d).
 await_still launcher-00a-bare-desktop.png "the bare desktop" \
   -- --max-percent 0.1 --ignore-box 0 0 1279 139 --ignore-box 0 700 1279 799
+
+echo
+echo "=== 0a3. unlock the login keyring, so the engine does not prompt (#414) ==="
+# Fedora 45 Bluefin ships oo7-daemon; on an autologin session its login keyring
+# is locked and the engine's first keyring read puts a modal over the screen.
+guest "$checks" keyring-unlock
 
 echo
 echo "=== 0b. start the engine, so the launcher has something to attach to ==="

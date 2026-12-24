@@ -48,11 +48,16 @@ impl compass_core::image_url::SourceLookup for PageLookup<'_> {
     }
     fn file(&self, path: &str) -> bool {
         let path = std::path::Path::new(path);
-        path.is_absolute() && path.is_file()
+        path.is_absolute()
+            && compass_core::file_read::is_readable_file(
+                path,
+                compass_core::file_read::MAX_ICON_BYTES,
+            )
     }
     fn asset(&self, relative: &str) -> Option<String> {
         let path = self.assets?.join(relative);
-        path.is_file().then(|| path.to_string_lossy().into_owned())
+        compass_core::file_read::is_readable_file(&path, compass_core::file_read::MAX_ICON_BYTES)
+            .then(|| path.to_string_lossy().into_owned())
     }
     fn themed(&self, name: &str) -> bool {
         self.icon_lookup
@@ -530,11 +535,21 @@ impl ExtensionPage {
             }
             ImageSource::Asset(relative) => {
                 let path = self.assets.as_ref()?.join(relative);
-                (path.is_file().then_some(path)?, false)
+                let art = crate::icons::load(&path)?;
+                return Some(RowIcon::Art {
+                    art,
+                    monochrome: false,
+                    tint,
+                });
             }
             ImageSource::Url(url) => {
                 let path = std::path::PathBuf::from(url.strip_prefix("file://")?);
-                (path.is_file().then_some(path)?, false)
+                let art = crate::icons::load(&path)?;
+                return Some(RowIcon::Art {
+                    art,
+                    monochrome: false,
+                    tint,
+                });
             }
             ImageSource::FileIcon(file) => {
                 let find = |name: &str| self.icon_lookup.as_ref()?.find(name);
@@ -581,7 +596,16 @@ impl ExtensionPage {
         let (path, monochrome) = match url.kind {
             ImageUrlType::Emoji | ImageUrlType::Symbol => return Some(RowIcon::Text(url.name)),
             ImageUrlType::Builtin => (self.builtin_path(&url.name)?, true),
-            ImageUrlType::Local => (std::path::PathBuf::from(&url.name), false),
+            ImageUrlType::Local => {
+                // A path another program chose: read it here, once, through
+                // the bounded reader, and let the renderer have the bytes.
+                let art = crate::icons::load(std::path::Path::new(&url.name))?;
+                return Some(RowIcon::Art {
+                    art,
+                    monochrome: false,
+                    tint,
+                });
+            }
             ImageUrlType::System => (self.icon_lookup.as_ref()?.find(&url.name)?, false),
             _ => return None,
         };
@@ -1237,21 +1261,21 @@ mod tests {
         page.assets = Some(assets.path().to_owned());
         page.prefers_dark = true;
         page.apply(state(1, list(vec![logo, themed, remote], true)));
-        assert!(matches!(
-            page.icon(0, 0),
-            Some(RowIcon::Art {
-                art: crate::icons::IconArt::Raster(_),
-                monochrome: false,
-                ..
-            })
-        ));
+        assert!(
+            matches!(
+                page.icon(0, 0),
+                Some(RowIcon::Art {
+                    art,
+                    monochrome: false,
+                    ..
+                }) if art.is_loaded()
+            ),
+            "an asset is read through the bounded reader"
+        );
         assert!(
             matches!(
                 page.icon(0, 1),
-                Some(RowIcon::Art {
-                    art: crate::icons::IconArt::Vector(_),
-                    ..
-                })
+                Some(RowIcon::Art { art, .. }) if art.is_loaded()
             ),
             "a dark launcher takes the themed image's dark side"
         );
@@ -1269,10 +1293,7 @@ mod tests {
         assert!(
             matches!(
                 page.icon(0, 2),
-                Some(RowIcon::Art {
-                    art: crate::icons::IconArt::Raster(_),
-                    ..
-                })
+                Some(RowIcon::Art { art, .. }) if matches!(art, crate::icons::IconArt::Raster(_))
             ),
             "once fetched, the row draws it"
         );
@@ -1301,6 +1322,47 @@ mod tests {
             page.icon(0, 0),
             Some(&RowIcon::Swatch(iced::Color::from_rgb8(0xff, 0, 0)))
         );
+    }
+
+    #[test]
+    fn a_directory_or_oversized_local_icon_is_refused() {
+        use compass_extension_api::view::{Image, ImageSource};
+        let assets = tempfile::tempdir().unwrap();
+        std::fs::create_dir(assets.path().join("dir.png")).unwrap();
+        let huge = assets.path().join("huge.svg");
+        let file = std::fs::File::create(&huge).unwrap();
+        file.set_len(compass_core::file_read::MAX_ICON_BYTES + 1)
+            .unwrap();
+        let image = |source: ImageSource| {
+            let mut image = Image::builtin(String::new());
+            image.source = source;
+            image
+        };
+        let mut page = ExtensionPage::new(1, "Icons");
+        page.assets = Some(assets.path().to_owned());
+        let mut directory = ListItem::new("directory");
+        directory.icon = Some(image(ImageSource::Asset("dir.png".into())));
+        let mut oversized = ListItem::new("oversized");
+        oversized.icon = Some(image(ImageSource::Url(format!(
+            "file://{}",
+            huge.display()
+        ))));
+        let mut named = ListItem::new("named");
+        named.icon = Some(image(ImageSource::Url(format!(
+            "file://{}",
+            assets.path().join("dir.png").display()
+        ))));
+        page.apply(state(1, list(vec![directory, oversized, named], true)));
+        assert!(page.icon(0, 0).is_none(), "a directory is not an icon");
+        assert!(page.icon(0, 1).is_none(), "an oversized icon is not drawn");
+        assert!(page.icon(0, 2).is_none(), "neither is a file URL to it");
+        assert!(!compass_core::image_url::SourceLookup::file(
+            &PageLookup {
+                assets: Some(assets.path()),
+                icon_lookup: None,
+            },
+            &assets.path().join("dir.png").to_string_lossy(),
+        ));
     }
 
     #[test]

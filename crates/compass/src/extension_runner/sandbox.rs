@@ -35,7 +35,12 @@ fn resolver_targets(etc: &Path) -> Vec<PathBuf> {
 /// `Cellar/node/<version>/bin/node`, where its shared libraries live one
 /// directory up, and its OpenSSL configuration lives under the prefix's `etc`.
 /// Granting only the symlink's parent leaves all three unreadable.
-fn node_grants(node: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+///
+/// Nothing here opens `home` or a directory that holds it. A Node under a
+/// user prefix (`~/.local/bin/node`, `~/bin/node`) has `~/.local` or the home
+/// itself above its `bin`, which is why `lib` is granted by name and the
+/// directory above `bin` is not.
+fn node_grants(node: &Path, home: Option<&Path>) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let resolved = std::fs::canonicalize(node).unwrap_or_else(|_| node.to_path_buf());
     let mut read = Vec::new();
     let mut execute = Vec::new();
@@ -46,7 +51,7 @@ fn node_grants(node: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
             read.push(bin.to_path_buf());
             // Homebrew keeps `lib/` beside `bin/` under the version directory.
             if let Some(version) = bin.parent() {
-                read.push(version.to_path_buf());
+                read.push(version.join("lib"));
             }
         }
         read.push(path);
@@ -64,6 +69,10 @@ fn node_grants(node: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
                 read.push(entry.path().join("openssl.cnf"));
             }
         }
+    }
+    if let Some(home) = home.and_then(|home| std::fs::canonicalize(home).ok()) {
+        read.retain(|path| !home.starts_with(path));
+        execute.retain(|path| !home.starts_with(path));
     }
     (read, execute)
 }
@@ -101,7 +110,7 @@ pub fn policy_in(
     home: Option<&Path>,
 ) -> compass_sandbox::Policy {
     let parent = |path: &Path| path.parent().map(Path::to_path_buf);
-    let (node_read, node_execute) = node_grants(&runtime.node);
+    let (node_read, node_execute) = node_grants(&runtime.node, home);
     let home_reads = home
         .map(compass_sandbox::home::home_reads)
         .unwrap_or_default();
@@ -116,7 +125,6 @@ pub fn policy_in(
     ]
     .into_iter()
     .map(PathBuf::from)
-    .chain(parent(&runtime.node))
     .chain(node_read)
     .chain(parent(&runtime.bundle))
     .chain([command.extension_dir.clone()])
@@ -362,6 +370,61 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_node_under_the_home_directory_opens_none_of_the_home() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let home = root.path().join("home/me");
+        for dir in [".local/bin", ".local/lib", ".local/share/keyrings", "bin"] {
+            std::fs::create_dir_all(home.join(dir)).expect("dir");
+        }
+        for node in [".local/bin/node", "bin/node", "node"] {
+            std::fs::write(home.join(node), "binary").expect("node");
+        }
+        let home = std::fs::canonicalize(&home).expect("canonical home");
+        let extension = root.path().join("extensions/ssh");
+        std::fs::create_dir_all(&extension).expect("extension");
+        let data = root.path().join("data");
+        let command = command_in(&extension);
+
+        for (node, readable) in [
+            // n with N_PREFIX=~/.local, or a tarball unpacked into ~/.local.
+            (
+                ".local/bin/node",
+                vec![".local/bin", ".local/lib", ".local/bin/node"],
+            ),
+            ("bin/node", vec!["bin", "bin/node"]),
+            ("node", vec!["node"]),
+        ] {
+            let runtime = Runtime {
+                node: home.join(node),
+                bundle: root.path().join("runtime/runtime.js"),
+                sandbox: None,
+            };
+            let policy = policy_in(&runtime, &command, &data, Some(&home));
+            let mut under_home: Vec<&Path> = policy
+                .read
+                .iter()
+                .filter_map(|path| path.strip_prefix(&home).ok())
+                .collect();
+            under_home.sort_unstable();
+            under_home.dedup();
+            let mut expected: Vec<&Path> = readable.iter().map(Path::new).collect();
+            expected.sort_unstable();
+            assert_eq!(
+                under_home, expected,
+                "{node}: Node's own files and nothing else"
+            );
+            for path in policy.read.iter().chain(&policy.execute) {
+                assert!(
+                    !home.starts_with(path),
+                    "{node}: {} holds the home directory",
+                    path.display()
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_symlinked_node_grants_its_real_binary_and_homebrew_libraries() {
         let root = tempfile::tempdir().expect("tempdir");
         let version = root.path().join("Cellar/node/26.13.1_2");
@@ -376,7 +439,7 @@ mod tests {
         std::os::unix::fs::symlink(bin.join("node"), prefix_bin.join("node")).expect("symlink");
         let link = prefix_bin.join("node");
 
-        let (read, execute) = super::node_grants(&link);
+        let (read, execute) = super::node_grants(&link, None);
         let resolved = std::fs::canonicalize(&link).expect("resolved node");
         assert!(
             execute.contains(&resolved),
@@ -387,8 +450,12 @@ mod tests {
             "its bin directory is executable too"
         );
         assert!(
-            read.contains(&version),
-            "the version dir holding lib/ is readable: {read:?}"
+            read.contains(&lib),
+            "lib/ beside bin/ is readable: {read:?}"
+        );
+        assert!(
+            !read.contains(&version),
+            "by name, not through the directory above bin: {read:?}"
         );
         assert!(
             read.contains(&prefix_bin),

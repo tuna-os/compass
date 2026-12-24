@@ -48,14 +48,14 @@ pub mod wlroots;
 
 pub use a11y::{A11Y_BUS_NAME, A11Y_OBJECT_PATH, A11Y_STATUS_INTERFACE, screen_reader};
 pub use clipboard::{
-    COLLECTION_INTERFACE, ClipboardFacts, DEFAULT_COLLECTION_PATH, SECRET_SERVICE_BUS_NAME,
-    clipboard_history, clipboard_storage, keyring,
+    COLLECTION_INTERFACE, ClipboardFacts, DEFAULT_COLLECTION_PATH, SECRET_PORTAL_INTERFACE,
+    SECRET_SERVICE_BUS_NAME, clipboard_history, clipboard_storage, keyring,
 };
 pub use config::{ConfigFacts, config_file};
 pub use desktop::{
     EXTENSION_CONTRACT_VERSION, EXTENSION_DEGRADATION, EXTENSION_INTERFACE, EXTENSION_OBJECT_PATH,
     GNOME_SHELL_BUS_NAME, GNOME_SHELL_OBJECT_PATH, KWIN_BUS_NAME, LEGACY_WINDOWS_INTERFACE,
-    desktop_environment, is_gnome, is_kde, kwin, shell_extension,
+    TUNA_HINT, desktop_environment, is_gnome, is_kde, is_tuna, is_tuna_env, kwin, shell_extension,
 };
 pub use extensions::declared_extensions;
 pub use files::file_index;

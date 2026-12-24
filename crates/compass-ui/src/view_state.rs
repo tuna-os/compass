@@ -33,6 +33,8 @@ pub(crate) struct ViewState {
     pub(crate) font_family: Option<String>,
     /// Where later font changes arrive. See `AppFlags::typography_link`.
     pub(crate) typography_link: Option<crate::typography::TypographyLink>,
+    /// Where later accent and text scaling changes arrive.
+    pub(crate) interface_link: Option<crate::interface::InterfaceLink>,
     /// Masked images, drawn once.
     pub(crate) masked: crate::icons::MaskedCache,
     /// Extension icon files seen to exist, so a draw does not stat them.
@@ -52,6 +54,7 @@ impl Default for ViewState {
             appearance_link: None,
             font_family: None,
             typography_link: None,
+            interface_link: None,
             masked: crate::icons::MaskedCache::default(),
             known_files: HashSet::new(),
         }

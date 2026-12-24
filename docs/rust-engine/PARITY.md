@@ -446,7 +446,7 @@ What differs, by row:
 | `ui/image` | `renderFileIcon` asks `QMimeDatabase` (`MatchDefault`: the name's globs, then the content's magic) and the type's `iconName` and `genericIconName`, which the shared-mime-info database may override per type. | The type by extension (`mime_guess`, already in the tree), `inode/directory` for a directory; the icon names by shared-mime-info's defaults (`image/png` → `image-png`, generic `image-x-generic`; a directory's generic `folder`). An extensionless file is `application/octet-stream` rather than sniffed, and a type's own `<generic-icon>` is not read. | `a_file_takes_its_mime_icon_then_the_generic_one_then_a_builtin`, `mime_icon_names_follow_the_shared_mime_info_defaults` |
 | `ui/image` | A tile is a vertical gradient with a hairline and a drop shadow under the glyph, the tile colour from the theme's semantic colours. | The gradient and the shadow since "The gaps pass, UI"; the tile colour is still the Vicinae dark theme's accents (the launcher's own palette carries only an accent), clamped into `clampTileTone`'s band. | `a_command_is_drawn_on_its_tile_with_a_light_glyph`, `a_tile_is_a_gradient_lighter_at_the_top_and_deeper_at_the_bottom` |
 | `ui/image` | A clipboard link row shows the site's favicon. | The same since "The gaps pass, UI": the favicon, the builtin link icon until it has been fetched. | `a_favicon_is_fetched_once_into_the_cache_and_then_drawn` |
-| `tray-host` | `SniWatcher` claims the watcher name only after a three-second grace, releases it when another connection queues for it, and accepts an item registered as `busname/path`. | The `system-tray` crate's watcher claims the name at once when it is free and keeps it; it accepts a bus name or an object path (what libappindicator and KDE send) and refuses the combined `busname/path` form. A desktop's own watcher (a bar, KDE, GNOME's AppIndicator extension) is used when it is already there. | `the_tray_host_lists_activates_and_browses_another_applications_item` |
+| `tray-host` | `SniWatcher` claims the watcher name only after a three-second grace, releases it when another connection queues for it, and accepts an item registered as `busname/path`. | The `system-tray` crate's watcher claims the name when it is free and keeps it; it accepts a bus name or an object path (what libappindicator and KDE send) and refuses the combined `busname/path` form. A desktop's own watcher (a bar, KDE, GNOME's AppIndicator extension) is used when it is already there. On GNOME, while `org.gnome.shell enabled-extensions` lists the AppIndicator extension and nothing owns the name yet, the host does not start and every tray request answers `tray_host::UNAVAILABLE`, so the extension can take the name at login (#431). The wait starts at the engine's first start of the host and ends after `EXTENSION_GRACE_SECS` (60 seconds); a request after that starts the host, which claims the name if it is still free, and one made after the extension took the name joins it. | `the_tray_host_lists_activates_and_browses_another_applications_item`, `tray_host::tests::{the_appindicator_extension_is_found_in_the_enabled_list, the_host_waits_only_for_an_expected_watcher_that_is_not_there, the_wait_for_the_extension_ends}` |
 | `tray-host` | An item is keyed by bus name and path, and its menu fetched with `GetLayout` when the view opens. | Keyed by the bus name it registered from, as the crate keeps it (one item per connection); the menu is the layout the crate follows through `LayoutUpdated`, after an `AboutToShow`. | `the_tray_host_lists_activates_and_browses_another_applications_item` |
 | `ui/image` | Builtin icons are compiled into the binary as Qt resources. | Read from the installed `compass/builtin-icons` directory (`compass_core::builtin_icon::directory`); where it is missing a row keeps its initial, as before. | `a_builtin_command_draws_its_tiled_icon_and_without_the_set_its_initial` |
 
@@ -657,7 +657,8 @@ and launches it with its arguments otherwise. Declared differences:
   `default`s, rather than the C++'s `settings.json` template.
 - `theme check` and `theme paths` are registered in the C++ but commented out; here they work.
 - `version`'s commit and provenance come from `COMPASS_GIT_COMMIT` and `COMPASS_PROVENANCE` at build
-  time, `unknown` and `local` without them.
+  time, `unknown` and `local` without them. The AppImage and Flatpak builds set both, and their
+  smoke test requires them.
 
 **`src/builtins/calculator`.** Calculator History is a builtin (`commands:calculator-history`),
 served by IPC v17 `CalculatorHistory`, `AddCalculatorRecord` and `EditCalculatorHistory`. The rows
@@ -828,6 +829,7 @@ What differs, by row:
 | Row | C++ behaviour | What we do | Pinned by |
 |---|---|---|---|
 | `ui/image` | `FaviconService` keeps favicons in its own database and `favicon-data/`, and asks its service for 128 px (its fallback to smaller sizes is not connected). | The service's 128 px image through `compass_ui::remote_image`'s cache, as every remote image here is kept (ADR-0017); `none` fetches nothing and the fallback stays. | `a_favicon_is_fetched_once_into_the_cache_and_then_drawn`, `each_service_asks_for_the_cpps_url_and_none_asks_nothing` |
+| `ui/image` | `FaviconService` asks its service about every host. | Only about a name in the public DNS (`compass_core::favicon::is_public_host`). An IP address, a single-label name and a name under `localhost`, `local`, `internal`, `lan`, `home`, `corp`, `home.arpa`, `onion`, `test` or `invalid` are on the user's own machine or network: nothing is asked and the fallback stays. | `a_host_on_the_users_own_machine_or_network_is_never_sent_to_a_service`, `a_favicon_service_is_never_asked_about_a_private_name`, `a_favicon_service_is_never_asked_about_an_address` |
 | `ui/image` | A masked image is clipped at the size it is drawn. | Drawn into at most 128 px, clipped, and scaled to the slot. | `a_masked_image_is_drawn_once_from_a_png_or_an_svg` |
 | `ui/image` | An `ImageURL`'s `badge` is drawn on any icon. | On builtin commands' tiles, as before; a badge in a stored `ImageURL` is not drawn. | — |
 | `ui/image` | `ImageURL(source)` tests a relative path against the working directory (`QFile(source).exists()`). | Only an absolute path is a file; a relative one is an asset or a theme name. | `a_bare_icon_string_is_an_emoji_a_theme_icon_or_an_asset_and_masks_are_kept` |
@@ -1633,6 +1635,44 @@ IPC v22: `ExtensionAlert::remember_text` and `Request::ExtensionAlertRemember`
 `ListScriptGrants`/`RevokeScriptGrant`. Raycast's Brew renders Show Installed
 and Search against a Linuxbrew `brew`; Suite 1's ledger is unchanged, since its
 corpus leaves macOS-only listings out.
+
+### The default coding agent (2026-12-15, compass#532)
+
+Compass-only, with no C++ counterpart: Omarchy's "open your default agent" key, moved into the
+launcher. Off until an agent is chosen: Tuna Desktop's `org.tuna.shell default-agent` where it
+is installed (an empty answer included; read through the Settings portal's `ReadOne`, then
+`gsettings` on the host), else the Agents app's `org.tunaos.Agents default-agent` (the host's
+schema, or the Agents Flatpak's settings keyfile), else `ai.default_agent` (#531's setting,
+empty by default), behind `compass_platform::DesktopAgentSetting`. #531's `compass-ai` reads the
+same chain. With an installed agent, root search offers **Ask
+Agent** (a prompt form; Tab or Enter opens it), **Open Agent**, and an "Ask <agent> about
+“<query>”" fallback after every other row (Tab edits the query in the form first).
+
+- The registry is `compass_core::agents::AGENTS`, with Tuna's ids: desktop apps (`agents`, which
+  takes `--prompt=`; `claude-desktop`, `codex-desktop`, `antigravity`, which are opened with the
+  prompt copied and a HUD saying so) offered only when their desktop entry is indexed, and CLIs
+  offered only when on the host's `PATH` (plus Linuxbrew and `~/.local/bin`), run in the terminal
+  Run Program uses through `flatpak-spawn --host`'s session-helper call.
+- A prompt never reaches an option position. Per CLI: `--` where the parser stops options and
+  subcommands there (codex, crush run, pi, with Pi's `@file` padded), `--flag=prompt` where the
+  positional is not a prompt (opencode, copilot, agy), and otherwise a single leading space for
+  any prompt that starts with `-`/`@` or is one word (claude, gemini, grok, omp): commander.js
+  still dispatches `claude update` after `--`. The choice per CLI is documented on `AGENTS`.
+- Opening it is a host program: Allow Once, Always Allow (kept under `compass.agent` in
+  `host-command-grants.json`, listed as "Coding agent" in Script Permissions) or Deny. IPC v29:
+  `Request::DefaultAgent`, `Request::RunAgent`, `Response::DefaultAgent`,
+  `Response::AgentConsentNeeded`.
+
+Tests: `an_agent_prompt_is_never_an_option_a_file_or_a_subcommand`,
+`a_normalised_prompt_is_stable_and_has_no_control_characters` (properties);
+`the_agent_commands_are_hidden_until_an_agent_is_chosen`,
+`the_desktop_setting_wins_when_the_desktop_answered`, `each_cli_is_given_its_prompt_its_own_way`,
+`only_the_agents_app_is_given_a_prompt_and_the_others_are_opened`,
+`the_setting_is_unset_by_default_and_takes_only_known_ids`;
+`gsettings_strings_are_read_and_anything_else_is_not`,
+`the_agents_keyfile_is_read_from_its_own_group_only`, `the_setting_offers_every_agent_and_none`;
+`an_agent_cli_is_found_by_its_plain_name_in_the_first_directory_that_has_it`,
+`only_an_explicit_answer_or_a_kept_grant_runs_the_agent`.
 
 ### The accessibility tree (2026-11-06)
 
@@ -2798,7 +2838,7 @@ obvious move and turned out to be unnecessary.
 | 2 | The `checksum` column exists to detect a migration edited after it was applied. `insertMigration` writes it and `loadDatabaseMigrations` reads it back into a struct field — and nothing ever compares the two. It is a stored value with no reader, so the detection it exists for never happens. | Compare it, and refuse on a mismatch. The expected hashes are also pinned in `schema.rs`'s tests, so editing a migration fails at development time rather than on a user's machine. | `an_edited_migration_is_refused`, `the_embedded_content_hashes_to_what_the_cpp_engine_recorded` |
 | 3 | `updated_at` is whole seconds (`QDateTime::currentSecsSinceEpoch()`) and the list orders by it alone, so two copies within one second tie and SQLite picks their order: copy A, then B, and A can be listed on top. Re-copying an older entry in the same second as a new one can leave it below. | Compass owns its store (ADR-0017), so stamps are milliseconds, and every copy is stamped `max(now, newest + 1)`, strictly after everything before it; the list breaks any remaining tie by insertion order. A Vicinae importer multiplies its seconds by 1000. | `copies_made_in_quick_succession_list_newest_first`, `a_recopied_entry_goes_on_top_even_when_the_clock_is_behind` (both fail when the fix is reverted) |
 
-### `compass-xdg` — six C++ bugs deliberately **not** reproduced
+### `compass-xdg` — seven C++ bugs deliberately **not** reproduced
 
 | # | C++ behaviour | What we do | Pinned by |
 |---|---|---|---|
@@ -2808,6 +2848,7 @@ obvious move and turned out to be unnecessary.
 | 4 | `asStringList` unescapes each element at a separator but pushes the trailing residue raw, so `Keywords=a;b\sc` yields a literal `b\sc`. | Unescape consistently. | `escapes_apply_to_an_unterminated_last_element` |
 | 5 | An unknown `Type` silently becomes `Application` (the if/else chain has no `else`). | `EntryType::Other(String)`; `is_application()` is false for `Type=ServiceType`. A *missing* `Type` still defaults to Application, matching C++. | ported `Type` cases |
 | 6 | `genericName()`, `version()` and `unlocalizedName()` return `std::optional` built from a plain `std::string`, so they are never `nullopt` — an absent key reads as `Some("")`. | Return `None`. | `unlocalized_name_is_absent_when_only_a_localized_name_exists` |
+| 7 | `parseEntry` skips blanks before the `=` only after a plain key, so `Name[de] = X` is dropped and the untranslated name shows. The Desktop Entry spec says blanks around the `=` are ignored. | Skip them after a `[locale]` suffix too. | `blanks_between_a_locale_suffix_and_the_separator_are_ignored`, `blanks_around_a_localized_separator_are_ignored` |
 
 Matched deliberately, for the record: field codes are not expanded inside quotes; unknown and
 deprecated field codes expand to nothing; a redeclared group replaces rather than merges; localized
@@ -3679,6 +3720,7 @@ them and three places where the answer an extension gets differs.
 | 6 | `Wallpaper/set` goes to `WallpaperManager`: the first activatable of hyprpaper, swww/awww, GNOME, KDE, Cinnamon, MATE. | The same order and the same tests of activatability (`hyprctl hyprpaper listactive`, `swww query`, the desktop name with `gsettings` on the path, `org.kde.plasmashell` on the bus), resolved once per engine; the commands and the Plasma script are `compass_core::wallpaper`'s, run on the host (`flatpak-spawn --host` in the Flatpak). The C++'s messages, verbatim: "Setting the wallpaper is not supported in the current environment", "No such file: …", a failing program's stderr else "… exited with code N". Inside the Flatpak the host's path cannot be searched, so a program counts as present and running it decides. | `an_extension_searches_files_sets_the_wallpaper_and_sees_hyprland_workspaces`, `a_failing_command_says_its_stderr_else_its_code`, `compass-core/tests/wallpaper.rs` |
 | 7 | `BrowserExtension/*` reads the tabs the browser extension's native host reported. | No browser ever connects (ADR-0008 took browser control out of the port), so the engine answers as the C++ does with none connected: `getTabs` is `[]`, `focusTab` succeeds and reaches nothing, and `canAccess(BrowserExtension)` is `false` (the C++'s own test: `!browsers().empty()`). | `an_extension_searches_files_sets_the_wallpaper_and_sees_hyprland_workspaces` |
 | 8 | `Command/launchCommand` pushes the sibling on the navigation stack, over the view that asked; `openCommandPreferences`/`openExtensionPreferences` open the settings window at the command; `updateCommandMetadata` overrides the root row's subtitle in memory. | The launcher is another process, so a launch is kept under a token and the window is told to take it (`WindowCommand::Launch`, IPC v15), then runs the command as if it had been picked in root search — its arguments form, preferences form and view included. **The view that asked is closed**, not kept beneath: the launcher shows one extension view at a time. The launch context and fallback text ride along to the command's next run (within five minutes). With no window attached a no-view sibling runs in the engine; a view sibling has nowhere to go and is dropped with a warning. Preferences open the command's preferences form in the launcher (saved, not run) rather than a settings window. The subtitle override is in memory as in the C++, shown by root search and served to the window (`ExtensionSubtitles`). "No such command", verbatim, for a command that is not installed. | `an_extension_launches_a_sibling_relabels_itself_and_opens_its_preferences`, `a_sibling_is_launched_through_the_window_with_its_arguments_and_context`, `an_extension_s_launch_runs_its_command_and_its_subtitle_override_shows`, `preferences_an_extension_opens_are_saved_without_running_it` |
+| 9 | `AI.ask` and `AI.getModels` reach Raycast's hosted models (Vicinae: "not implemented", and `canAccess(AI)` is `false`). | Served by a model server the person runs on this computer (#531; `compass-ai`, `compass::extension_ai`), and **refused while AI is off**, which is the default: `AI.ask` rejects with "AI is turned off. Turn it on in Compass's settings, under Advanced, to use a local model." and `canAccess(AI)` is `false` until `ai.enabled` is on and `ai.endpoint` set. Each piece of the answer is an `AI/askData` event before the call resolves (`data` listeners, then the whole text). `creativity` is the temperature: a number clamped to 0–2, the names spread over it (`none` 0, `low` 0.5, `medium` 1, `high` 1.5, `maximum` 2); left out, the server's default. `model` is the server's own id; one of Raycast's cloud ids (`AI.Model.*`) means the default model, else the server's first. An `AbortSignal` cancels on the engine's side. `getModels` lists the server's `/v1/models`, the id as the name. | `ai_service::tests::*`, `an_ask_streams_its_pieces_then_resolves_with_the_whole_answer`, `an_ask_while_ai_is_off_is_refused_with_a_clear_sentence`, `extension-manager/test/ai.test.ts` |
 
 ### Extension views — remote images, date, tag and file pickers, and dialogs
 
@@ -3875,6 +3917,44 @@ panel offers "Preview font" and "Copy font family". What differs:
 | 4 | The chosen category is remembered across openings (`fontCategory` in the command's local storage), restored only when some font still has it. | Remembered across openings and restarts with the same restore rule (`index_for_saved`), in `$XDG_STATE_HOME/compass/compass-view-state.json` rather than the command's local storage: that is the engine's encrypted database, which needs the login keyring, and a filter is not a secret. | `browse_fonts_is_a_grid_that_remembers_its_category_and_sets_the_font`, `a_value_survives_a_new_process` |
 | 5 | The specimen is Markdown rendered in the family. | The same Markdown read back line by line (heading, regular, bold, italic, rule) and drawn in the family; bold and italic ask the renderer for that face, which synthesises nothing when the family has none. | `a_specimen_reads_back_as_lines` |
 
+### Local AI (#531) — a Compass addition, with no C++ counterpart
+
+Vicinae has no AI settings, so nothing is migrated: `compass.json`'s `ai` section is new and
+every key is optional (`ai.enabled` and `ai.allow_remote` default to `false`). Compass ships and
+downloads no model; it only talks to an OpenAI-compatible server the person runs (llama.cpp,
+Ollama, Lemonade, LM Studio).
+
+| # | Rule (compass#483) | How it holds | Pinned by |
+|---|---|---|---|
+| 1 | Off by default everywhere. | `compass_ai::Settings::client` refuses with `AiError::Disabled` until `ai.enabled`; `canAccess(AI)` is `false`; AI Models says so instead of listing. | `ai_is_off_until_turned_on`, `an_empty_config_leaves_ai_off_and_local`, `ai_models_says_why_when_ai_is_off` |
+| 2 | Only a local endpoint: loopback or a unix socket. | `locality::precheck` refuses a literal non-loopback address and resolves a host name, refusing it unless every address is loopback; every connection then goes through `GuardedResolver`, which applies the same rule to the addresses ureq is about to connect to. Proxies and redirects are off. | `a_non_loopback_endpoint_is_refused_without_the_opt_in` (unit, property and integration), `the_resolver_refuses_a_remote_address_at_connect_time`, `an_ipv4_address_is_local_exactly_when_it_is_loopback` |
+| 3 | A remote endpoint needs its own setting, worded "This sends your queries off this computer". | `ai.allow_remote`, on the Advanced page under AI, with `compass_ai::REMOTE_WARNING` as its description. | `the_settings_page_wording_is_the_crates` |
+| 4 | AI Models: Omarchy's local-models panel, minus downloading. | The `commands:ai-models` builtin lists the server's `/v1/models`, marks the default and sets `ai.default_model` on Enter; it is always listed in root search (inert until AI is on). | `ai_models_lists_the_servers_models_and_sets_the_default` |
+| 5 | No coding agent unless one is chosen; on Tuna Desktop, the shell's choice. | `compass_ai::agent`: GSettings `org.tuna.shell default-agent` wins wherever that schema is installed, even when empty (agents off there are off here); elsewhere `ai.default_agent`, a Choice of the shared registry ids defaulting to none. An unknown id is no agent. AI Models names the chosen agent. | `tuna_desktops_default_agent_wins_over_compasss_own`, `the_default_agent_is_tunas_when_present_and_only_ever_a_known_id`, `the_agent_setting_offers_the_shared_registry` |
+| 6 | AI Search (#483): answers from the person's own documents, off by default. | The `commands:ai-search` builtin, always listed and inert until AI is on: `compass_ai::search::ask` refuses with "AI is turned off" before reading a folder or creating the index, and with "AI Search reads only the folders you pick" until `ai.search_folders` (a Paths setting, empty by default, `~` the home folder) names some. A question is asked on Enter, not per keystroke; a newer question cancels the older one, and Enter asks a failed question again. | `ai_search_is_off_by_default_and_reads_and_writes_nothing`, `ai_search_needs_picked_folders`, `nothing_is_asked_until_enter_then_the_answer_is_labelled_with_its_source`, `ai_search_says_why_when_ai_is_off`, `enter_asks_a_failed_question_again_and_the_panel_offers_it` |
+| 7 | Indexes only the folders the person picks: never the clipboard history or window titles. The index lives under Compass's data directory, with Delete Index. | `Index::rebuild` walks `ai.search_folders` only, with `ignore` (hidden files and `.gitignore`d ones skipped, links not followed), reads only plain text (`md`, `txt`, `org`, `rst`, `adoc`, `tex` and the like) up to 1 MiB a file and 20,000 files, and never anything under `$XDG_DATA_HOME/compass`, even inside a picked folder. The index is `$XDG_DATA_HOME/compass/ai-search.sqlite` (SQLite FTS5); it is built at the first question and again when the folders change or it is an hour old, and the panel has Rebuild Index (Ctrl+R) and Delete Index. | `only_the_picked_folders_plain_text_is_indexed`, `delete_index_removes_it_and_tolerates_it_being_gone`, `search_folders_expand_the_home_folder_and_only_it` |
+| 8 | The question goes only to a local endpoint unless the remote opt-in is on. | The answer is asked for through `Settings::client`, the same locality guard as `AI.ask` (rows 2 and 3); no second endpoint or setting. | `a_remote_endpoint_never_gets_the_question_without_the_opt_in` |
+| 9 | Results are labelled as generated and each links to its source. | The five best passages (FTS5 BM25) go to the model numbered, and it is asked to cite them as [1], [2]. The view shows "Generated answer by <model>. It can be wrong: check the sources." over the answer, then one row per source, "[n] <file name>", which Enter (once the question is answered), Open Source or Show in Files (Ctrl+Enter) opens. Copy Answer copies the text. | `an_answer_is_generated_from_numbered_sources_by_a_loopback_server`, `a_generated_answer_is_labelled_and_a_missing_one_says_why` |
+| 10 | Degrades quietly when no endpoint is up. | No endpoint, a server that is down, no model loaded or a refused remote endpoint is not an error: the matching documents are still listed, with "No generated answer." and the reason under them. | `no_server_still_shows_the_matching_documents`, `with_no_model_the_sources_still_show_and_say_why` |
+
+### Other applications' search providers (#428) — a Compass addition, with no C++ counterpart
+
+Vicinae does not read GNOME Shell's `org.gnome.Shell.SearchProvider2` providers. Compass asks the
+ones installed under `$XDG_DATA_DIRS/gnome-shell/search-providers/`, as the overview does
+(`remoteSearch.js`), and lists their results in root search. IPC v30 carries them
+(`ListSearchProviders`, `SearchProviders`, `ActivateSearchProviderResult`, `LaunchSearchProvider`),
+and v32 delivers them as each provider answers (`MoreSearchProviderResults`).
+
+| # | Rule | How it holds | Pinned by |
+|---|---|---|---|
+| 1 | GNOME's switches decide which providers are searched. | `org.gnome.desktop.search-providers` is read through the Settings portal, else `gsettings` on the host, and again when 5 s old: `disable-external` turns every provider off; a provider is on unless `disabled` names its desktop id, or, with `DefaultDisabled=true`, only when `enabled` names it. Without the schema each provider keeps its own default. | `gnome_search_switches_match_the_shells_rule`, `gnome_disabled_and_enabled_lists_decide_like_the_shell`, `gnome_switches_order_and_a_slow_provider_shape_the_answer` |
+| 2 | GNOME's order. | Providers in `sort-order` first, in that order. **Divergence:** the rest are ordered by desktop id, where the Shell collates application names. | `search_provider_order_is_sort_order_first_and_input_independent`, `gnome_switches_order_and_a_slow_provider_shape_the_answer` |
+| 3 | A switch flipped in Compass wins for Compass alone. | Each provider is listed under Settings, Extensions; its switch is `providers.<id>.enabled` in `compass.json`, and `providers.search-providers.enabled: false` turns them all off. GNOME's keys are never written. | `a_compass_switch_wins_over_gnome`, `search_providers_appear_in_settings_and_toggle_persists` |
+| 4 | Compass never searches itself. | A provider whose bus name is `org.tunaos.compass` or under it, or whose desktop id is `org.tunaos.compass.desktop`, is dropped at discovery, and asking for it is a bad request. Providers without a `DesktopId` are dropped too, as the Shell drops them. | `compass_never_counts_as_another_provider`, `engine_queries_refines_activates_and_excludes_self` |
+| 5 | A slow provider never holds up the launcher. | The launcher asks 150 ms after the last keystroke, on its own connection, and shows its own results meanwhile; the engine asks every provider at once, passes each answer on as it arrives and gives each provider 1.5 s for its whole search. An application that takes longer than that to open a result is not an error. | `an_answer_arrives_while_a_provider_that_never_answers_is_still_asked`, `an_answer_is_shown_while_a_provider_that_never_answers_is_still_asked`, `opening_an_app_slower_than_the_search_timeout_is_not_a_failure`, `a_slow_or_absent_provider_does_not_hold_back_the_others`, `gnome_switches_order_and_a_slow_provider_shape_the_answer` |
+| 6 | Results never move the top of the list. | Provider groups go after Compass's own results and before the fallbacks, each under its application's name, in the provider's own order. Enter calls `ActivateResult`; the action panel has "Show all in <application>" (`LaunchSearch`). A group that arrives late does not move the selection off its row. | `search_provider_results_group_after_local_results_and_activate`, `late_provider_results_join_the_list_without_moving_the_selection` |
+| 7 | Every installed description is read. | Any `.ini` in the directory, as the Shell reads them: Calculator and Software name theirs `<id>-search-provider.ini`. | `provider_ids_drop_every_suffix_gnome_ships`, `discovery_prefers_earlier_dirs_and_skips_other_versions` |
+
 ### Rhai scripts — a Compass addition, with no C++ counterpart
 
 Rhai scripts (PLAN §2.2, [RHAI-SCRIPTS.md](./RHAI-SCRIPTS.md)) are new in Compass, so nothing here
@@ -3937,6 +4017,38 @@ reports it and offers a way out (#322, phase 3):
 `the_survey_measures_every_part_and_the_count_reads_without_writing`,
 `no_key_is_made_while_the_keyring_is_locked`, `only_a_keyring_that_may_yet_answer_is_waited_for`,
 `a_read_only_open_reads_without_creating_or_writing`.)
+
+### Tuna Desktop's clipboard history (#480) — a Compass addition, with no C++ counterpart
+
+Upstream Vicinae always keeps its own history. On Tuna Desktop the shell keeps one and serves it as
+`org.tuna.Shell.ClipboardHistory1` (tuna-desktop#1806); Compass uses it instead of its own where it
+can, so nothing is recorded twice:
+
+- Which history is shown is decided by probing for the service, never by the desktop's name, with
+  #481's `compass_platform_linux::tuna::Selection`: the name has an owner, `Enabled` is true and
+  `List(0, 1)` is not refused. `clipboard.backend` (`automatic`, `desktop`, `compass`) can rule the
+  desktop's history out; `compass` never asks the desktop, so no prompt appears. Off Tuna nothing
+  owns the name and Compass keeps its own history, as before.
+- While Tuna's history is shown, Compass's own watcher (the GNOME Shell extension's signal, or
+  data-control) is not running, and it does not start until the first decision is made. Tuna's
+  rules apply alone: nothing sensitive, nothing while locked.
+- The view lists, searches (fuzzy, over the previews the service sends), shows, copies, pastes
+  (`Paste` with the terminals' ids for Ctrl+Shift+V) and removes Tuna's entries. Version 1 of the
+  service serves `text` and `url` only; any other kind is left out. Pins and keywords are not kept
+  for Tuna's entries yet, and the detail pane has no MD5 for them.
+- Refusals are said in the view (IPC v31, `ClipboardMonitoring`'s `notice`): `NotAllowed` explains
+  and offers "Ask again" (`ClipboardAskAgain`), which forgets the session's refusal and asks once
+  more, showing Tuna's prompt; `Disabled` points to Settings; `Locked` keeps Tuna's history and says
+  it is hidden while the screen is locked. A refusal holds for the session until the person asks
+  again, `Enabled` changes or the setting changes.
+
+(`a_granted_history_is_the_one_shown_and_compass_stops_recording`,
+`not_allowed_explains_falls_back_and_asking_again_takes_the_grant`,
+`disabled_points_to_settings_and_turning_it_on_brings_it_back`, `locked_keeps_tuna_and_says_so`,
+`not_found_and_too_busy_change_nothing_but_are_said_plainly`,
+`without_the_service_compass_keeps_its_own_history`, `choosing_compass_never_asks_the_desktop`, each
+against a fake `ClipboardHistory1` on a private bus; `each_outcome_chooses_a_backend_and_a_notice`,
+`the_desktops_history_says_why_it_is_not_shown_and_offers_what_helps`.)
 
 ### Extension Store and Raycast Store — what the port does not have yet
 

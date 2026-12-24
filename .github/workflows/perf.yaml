@@ -27,10 +27,12 @@ on:
   workflow_dispatch:
 
 # The event is part of the group, so a scheduled run never cancels the run of a
-# push to `main`. Only pull requests cancel: every push to `main` is judged.
+# push to `main`. Pull requests cancel, and so do scheduled runs: a scheduled
+# run that never starts would otherwise hold the group and starve every later
+# one (#479). Every push to `main` is still judged.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'schedule' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -76,8 +78,6 @@ jobs:
     timeout-minutes: 20
 
     env:
-      SCCACHE_GHA_ENABLED: "true"
-      RUSTC_WRAPPER: sccache
       # The commit that was measured. On a pull_request event `github.sha` is
       # the merge commit GitHub synthesises, which exists in no history and
       # changes whenever the base moves; the first run of this job uploaded
@@ -95,11 +95,9 @@ jobs:
       - name: Install the xkbcommon headers
         run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev
 
-      - name: Set up sccache
-        uses: mozilla-actions/sccache-action@v0.0.11
-
-      - name: Cache cargo
-        uses: actions/cache@v5.1.0
+      - name: Restore cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v5.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -165,6 +163,16 @@ jobs:
           # into two red steps saying the same thing.
           if-no-files-found: warn
           retention-days: 90
+
+      - name: Save cargo cache
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: suite4-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
 
   # THE REGRESSION GATE. §8.8: "every PR informational; blocking on `main`".
   #
@@ -254,8 +262,9 @@ jobs:
     timeout-minutes: 60
 
     env:
-      SCCACHE_GHA_ENABLED: "true"
       RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 2G
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       COMPASS_BENCH_CACHE: ${{ github.workspace }}/bench-cache
 
@@ -282,9 +291,19 @@ jobs:
         uses: mozilla-actions/sccache-action@v0.0.11
 
       # Not `target`: a release tree is several GB, and the actions cache is
-      # shared with every other workflow. sccache carries the compiled crates.
-      - name: Cache cargo
-        uses: actions/cache@v5.1.0
+      # shared with every other workflow. sccache carries the compiled crates,
+      # on local disk and saved as one entry (the GHA backend wrote one per artifact).
+      - name: Restore sccache
+        id: sccache-cache
+        uses: actions/cache/restore@v5.1.0
+        with:
+          path: .sccache
+          key: sccache-upstream-compare-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: sccache-upstream-compare-${{ runner.os }}-
+
+      - name: Restore cargo
+        id: cargo-cache
+        uses: actions/cache/restore@v5.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -293,8 +312,9 @@ jobs:
           restore-keys: upstream-compare-${{ runner.os }}-
 
       # compare.sh verifies the checksum whether the file came from here or not.
-      - name: Cache the upstream AppImage
-        uses: actions/cache@v5.1.0
+      - name: Restore the upstream AppImage
+        id: appimage-cache
+        uses: actions/cache/restore@v5.1.0
         with:
           path: bench-cache
           key: upstream-appimage-${{ hashFiles('scripts/bench/baseline.json') }}
@@ -334,6 +354,29 @@ jobs:
             ${{ runner.temp }}/compare/ping/
           if-no-files-found: warn
           retention-days: 30
+
+      - name: Save sccache
+        if: github.ref == 'refs/heads/main' && success() && steps.sccache-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5.1.0
+        with:
+          path: .sccache
+          key: sccache-upstream-compare-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Save cargo
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: upstream-compare-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Save the upstream AppImage
+        if: github.ref == 'refs/heads/main' && success() && steps.appimage-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5.1.0
+        with:
+          path: bench-cache
+          key: upstream-appimage-${{ hashFiles('scripts/bench/baseline.json') }}
 
   # THE UPSTREAM GATE. The policy is the regression gate's: blocking on a push to
   # `main`, a warning elsewhere, and no verdict until 30 compatible runs from

@@ -232,7 +232,7 @@ impl LauncherApp {
         crate::scroll::reveal_root_selection()
     }
 
-    /// Resolves the theme icons the items name.
+    /// Reads the item icon files and resolves the theme icons the items name.
     fn warm_tray_icons(&mut self) {
         if !self.icons {
             return;
@@ -245,9 +245,27 @@ impl LauncherApp {
             .iter()
             .filter_map(|item| item.icon_name.clone())
             .collect();
+        let paths: Vec<(String, String)> = page
+            .items
+            .iter()
+            .filter_map(|item| Some((item.key.clone(), item.icon_path.clone()?)))
+            .collect();
         let find = self.icon_lookup.clone();
         self.icon_cache
             .warm(names.iter().map(String::as_str), &|name| find.find(name));
+        for (key, path) in paths {
+            if self
+                .tray_icons
+                .get(&key)
+                .is_some_and(|(seen, _)| *seen == path)
+            {
+                continue;
+            }
+            // The path came from another program: read it once here, without
+            // blocking, and hand the renderer bytes rather than the path.
+            let art = crate::icons::load(std::path::Path::new(&path));
+            self.tray_icons.insert(key, (path, art));
+        }
     }
 
     /// An item's icon: its file, its pixels, its theme name, else
@@ -268,10 +286,10 @@ impl LauncherApp {
             .height(size)
             .into();
         }
-        let art = item
-            .icon_path
-            .as_deref()
-            .and_then(|path| crate::icons::classify(std::path::Path::new(path)))
+        let art = self
+            .tray_icons
+            .get(&item.key)
+            .and_then(|(_, art)| art.clone())
             .or_else(|| {
                 item.icon_name
                     .as_deref()
@@ -485,6 +503,57 @@ mod tests {
         assert_eq!(menu.items[0].name, "Wi-Fi");
         assert_eq!(menu.items[0].description.as_deref(), Some("Off"));
         assert_eq!(menu.items[1].description, None);
+    }
+
+    #[test]
+    fn an_items_icon_file_is_read_once_and_a_directory_is_not_an_icon() {
+        let dir = tempfile::tempdir().unwrap();
+        let svg = dir.path().join("app.svg");
+        std::fs::write(
+            &svg,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="red"/></svg>"#,
+        )
+        .unwrap();
+        let masquerade = dir.path().join("pipe.svg");
+        std::fs::create_dir(&masquerade).unwrap();
+        let backend = Arc::new(TestBackend {
+            tray: vec![
+                crate::backend::TrayItemRow {
+                    key: ":1.7".into(),
+                    title: "Fake Chat".into(),
+                    icon_path: Some(svg.to_string_lossy().into_owned()),
+                    ..crate::backend::TrayItemRow::default()
+                },
+                crate::backend::TrayItemRow {
+                    key: ":1.8".into(),
+                    title: "Directory".into(),
+                    icon_path: Some(masquerade.to_string_lossy().into_owned()),
+                    ..crate::backend::TrayItemRow::default()
+                },
+            ],
+            ..TestBackend::default()
+        });
+        let mut app = LauncherApp::with_index(index(dir.path()));
+        app.icons = true;
+        app.backend = Some(backend.clone());
+        open_builtin(&mut app, "search tray", "commands:search-tray");
+        let task = app.update(Message::TrayItemsLoaded(Ok(backend.tray.clone())));
+        let _ = settle(&mut app, task);
+        let Page::Tray(page) = &app.page else {
+            panic!("not Search Tray: {}", app.state_line());
+        };
+        assert_eq!(page.shown.len(), 2);
+        let art = app
+            .tray_icons
+            .get(":1.7")
+            .and_then(|(_, art)| art.as_ref())
+            .expect("a real svg is read");
+        assert!(art.is_loaded());
+        assert_eq!(
+            app.tray_icons.get(":1.8").and_then(|(_, art)| art.as_ref()),
+            None,
+            "a directory named like an icon is not one"
+        );
     }
 
     #[test]

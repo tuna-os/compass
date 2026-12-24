@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use compass_core::process_start::HOSTILE_VALUES;
 use compass_core::wallpaper::{
     Backend, CANDIDATE_ORDER, CINNAMON_SCHEMA, GNOME_SCHEMA, MATE_SCHEMA, PLASMA_SERVICE,
     SWWW_BINARIES, UNSUPPORTED_MESSAGE, WallpaperEnvironment, WallpaperFit, WallpaperRequest,
@@ -208,15 +209,15 @@ fn swww_targets_a_screen_only_when_one_was_asked_for() {
     targeted.screen = Some("DP-1".to_owned());
 
     let command = swww_command("swww", &targeted);
-    let position = command
-        .args
-        .iter()
-        .position(|arg| arg == "--outputs")
-        .expect("the output is set");
-    assert_eq!(command.args[position + 1], "DP-1");
+    assert!(command.args.iter().any(|arg| arg == "--outputs=DP-1"));
 
     let untargeted = swww_command("swww", &request(WallpaperFit::Cover));
-    assert!(!untargeted.args.iter().any(|arg| arg == "--outputs"));
+    assert!(
+        !untargeted
+            .args
+            .iter()
+            .any(|arg| arg.starts_with("--outputs"))
+    );
 }
 
 #[test]
@@ -396,4 +397,76 @@ fn desktops_are_recognised_as_the_cpp_environment_helpers_do() {
     assert_eq!(desktop_matches(Backend::Mate, "MATEY", ""), Some(false));
     assert_eq!(desktop_matches(Backend::Swww, "GNOME", ""), None);
     assert_eq!(desktop_matches(Backend::Kde, "KDE", ""), None);
+}
+
+#[test]
+fn a_wallpaper_name_that_looks_like_an_option_is_after_the_separator() {
+    for value in HOSTILE_VALUES {
+        let mut hostile = request(WallpaperFit::Cover);
+        hostile.path = (*value).to_owned();
+
+        let mate = mate_commands(&hostile);
+        let separator = mate[0]
+            .args
+            .iter()
+            .position(|arg| arg == "--")
+            .expect("MATE puts the path after the end of options");
+        assert_eq!(mate[0].args[separator + 1], *value);
+
+        let swww = swww_command("swww", &hostile);
+        let separator = swww
+            .args
+            .iter()
+            .position(|arg| arg == "--")
+            .expect("swww puts the path after the end of options");
+        assert_eq!(swww.args.last().map(String::as_str), Some(*value));
+        assert_eq!(swww.args[separator + 1], *value);
+
+        // Without a screen the spec starts with a comma, so it is not an
+        // option; give hyprctl an option-like spec to place after `--`.
+        hostile.screen = Some((*value).to_owned());
+        let hyprpaper = hyprpaper_command(&hostile);
+        let separator = hyprpaper
+            .args
+            .iter()
+            .position(|arg| arg == "--")
+            .expect("hyprctl puts the spec after the end of options");
+        assert_eq!(hyprpaper.args[separator + 1], hyprpaper_spec(&hostile));
+    }
+}
+
+#[test]
+fn a_screen_name_that_looks_like_an_option_stays_attached_to_outputs() {
+    for value in HOSTILE_VALUES {
+        let mut hostile = request(WallpaperFit::Cover);
+        hostile.screen = Some((*value).to_owned());
+
+        let command = swww_command("swww", &hostile);
+        assert!(
+            command
+                .args
+                .iter()
+                .any(|arg| arg == &format!("--outputs={value}"))
+        );
+        assert!(!command.args.iter().any(|arg| arg == "--"));
+    }
+}
+
+#[test]
+fn an_option_like_screen_and_path_get_one_separator_before_the_path() {
+    for value in HOSTILE_VALUES {
+        let mut hostile = request(WallpaperFit::Cover);
+        hostile.screen = Some((*value).to_owned());
+        hostile.path = (*value).to_owned();
+
+        let command = swww_command("swww", &hostile);
+        assert_eq!(command.args.iter().filter(|arg| *arg == "--").count(), 1);
+        let separator = command
+            .args
+            .iter()
+            .position(|arg| arg == "--")
+            .expect("swww puts the path after the end of options");
+        assert_eq!(command.args[separator + 1], *value);
+        assert_eq!(command.args.last().map(String::as_str), Some(*value));
+    }
 }

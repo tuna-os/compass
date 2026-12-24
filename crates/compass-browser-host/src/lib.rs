@@ -1,29 +1,31 @@
-//! Native messaging host prototype for the browser tab extension (#315).
+//! The native messaging host the browser tab extension talks to.
 //!
 //! ADR-0008 took browser control out of launcher core; ADR-0022 chose option 1
 //! — a small host shipped with the launcher, spawned by the browser, relaying
-//! to the launcher. This crate is the narrow proof of that transport: the
-//! framing, the request/reply set and a binary the browser can spawn by
-//! absolute path. It does not yet carry tabs; [`EmptyTabs`] is the stand-in
-//! until #316 connects the host to the engine's IPC socket.
+//! to the launcher. This crate is that host: the framing, the message set, the
+//! browser's identity ([`identity`]) and the relay to the engine's IPC socket
+//! ([`bridge`]).
 //!
 //! The proof that matters is a process boundary: `tests/round_trip.rs` spawns
-//! the real binary and drives connect/list/focus over its stdin and stdout.
-//! That is the same boundary the browser crosses, minus the Flatpak sandbox.
+//! the real binary and drives connect, tab reports and focus over its stdin and
+//! stdout, against a fake engine. That is the same boundary the browser
+//! crosses, minus the Flatpak sandbox.
 
 #![deny(missing_docs)]
 
 pub mod bridge;
 pub mod framing;
+pub mod identity;
 pub mod manifest;
 pub mod protocol;
 
 use std::io::{Read, Write};
 
+use bridge::IpcBridge;
 use thiserror::Error;
 
 pub use framing::{FramingError, MAX_MESSAGE_BYTES, read_frame, write_frame};
-pub use protocol::{HostRequest, HostResponse, PROTOCOL_VERSION, Tab, TabSource};
+pub use protocol::{HostRequest, HostResponse, PROTOCOL_VERSION, Tab};
 
 /// Anything that can go wrong while serving one connection.
 #[derive(Debug, Error)]
@@ -34,38 +36,6 @@ pub enum HostError {
     /// A frame was not valid JSON for this protocol.
     #[error(transparent)]
     Json(#[from] serde_json::Error),
-}
-
-/// A tab source with nothing connected, matching `NoBrowsers` in the engine.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct EmptyTabs;
-
-impl TabSource for EmptyTabs {
-    fn tabs(&self) -> Vec<Tab> {
-        Vec::new()
-    }
-
-    fn focus_tab(&self, _browser_id: &str, _tab_id: i64) -> bool {
-        false
-    }
-}
-
-/// Serves native messages until the peer closes the stream.
-///
-/// Each request gets exactly one reply. An unknown version or a malformed
-/// request is answered with [`HostResponse::Error`] and the loop continues:
-/// one bad message from an extension must not tear down the host for the
-/// browser's other extensions.
-///
-/// # Errors
-///
-/// A framing or stream failure that makes further replies impossible.
-pub fn serve(
-    reader: &mut impl Read,
-    writer: &mut impl FrameWriter,
-    source: &impl TabSource,
-) -> Result<(), HostError> {
-    serve_with_bridge(reader, writer, source, None)
 }
 
 /// A sink for one complete native-messaging frame at a time.
@@ -102,13 +72,20 @@ impl<W: Write> FrameWriter for SharedWriter<W> {
     }
 }
 
-/// Serves native messages, relaying tab reports to Compass when a bridge is
-/// present. The unit tests use [`serve`] with no bridge.
-pub fn serve_with_bridge(
+/// Serves native messages until the peer closes the stream.
+///
+/// Tab reports are relayed to Compass through `bridge`, under its browser id
+/// and no other. Each request gets exactly one reply. An unknown version or a
+/// malformed request is answered with [`HostResponse::Error`] and the loop
+/// continues: one bad message must not cost the browser its connection.
+///
+/// # Errors
+///
+/// A framing or stream failure that makes further replies impossible.
+pub fn serve(
     reader: &mut impl Read,
     writer: &mut impl FrameWriter,
-    source: &impl TabSource,
-    bridge: Option<&bridge::IpcBridge>,
+    bridge: &IpcBridge,
 ) -> Result<(), HostError> {
     loop {
         let bytes = match read_frame(reader) {
@@ -130,7 +107,7 @@ pub fn serve_with_bridge(
             HostRequest::Connect { version } if version == PROTOCOL_VERSION => {
                 HostResponse::Connected {
                     version: PROTOCOL_VERSION,
-                    browser_id: "org.tunaos.compass".to_owned(),
+                    browser_id: bridge.browser_id().to_string(),
                 }
             }
             HostRequest::Connect { version } => HostResponse::Error {
@@ -138,82 +115,17 @@ pub fn serve_with_bridge(
                     "protocol version {version} is not supported; this host speaks {PROTOCOL_VERSION}"
                 ),
             },
-            HostRequest::GetTabs => HostResponse::Tabs {
-                tabs: source.tabs(),
+            HostRequest::TabsChanged {
+                browser_id: Some(claimed),
+                ..
+            } if claimed != bridge.browser_id().as_str() => HostResponse::Error {
+                message: format!("this host serves {}, not {claimed:?}", bridge.browser_id()),
             },
-            HostRequest::FocusTab { browser_id, tab_id }
-                if source.focus_tab(&browser_id, tab_id) =>
-            {
-                HostResponse::Ok
-            }
-            HostRequest::FocusTab { .. } => HostResponse::Error {
-                message: "no connected browser owns that tab".to_owned(),
-            },
-            HostRequest::TabsChanged { browser_id, tabs } => match bridge {
-                Some(bridge) => match bridge.push_tabs(&browser_id, tabs) {
-                    Ok(()) => HostResponse::Ok,
-                    Err(message) => HostResponse::Error { message },
-                },
-                None => HostResponse::Error {
-                    message: "this host has no Compass connection".to_owned(),
-                },
+            HostRequest::TabsChanged { tabs, .. } => match bridge.push_tabs(tabs) {
+                Ok(()) => HostResponse::Ok,
+                Err(message) => HostResponse::Error { message },
             },
         };
         writer.frame(&serde_json::to_vec(&reply)?)?;
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_peer_can_connect_list_and_focus_without_a_tab_source() {
-        let mut client = Vec::new();
-        for request in [
-            HostRequest::Connect {
-                version: PROTOCOL_VERSION,
-            },
-            HostRequest::GetTabs,
-            HostRequest::FocusTab {
-                browser_id: "firefox".into(),
-                tab_id: 7,
-            },
-        ] {
-            write_frame(&mut client, &serde_json::to_vec(&request).unwrap()).unwrap();
-        }
-        let mut cursor = std::io::Cursor::new(client);
-        let mut replies = Vec::new();
-        serve(&mut cursor, &mut replies, &EmptyTabs).unwrap();
-
-        let mut out = std::io::Cursor::new(replies);
-        let connected: HostResponse =
-            serde_json::from_slice(&read_frame(&mut out).unwrap()).unwrap();
-        assert_eq!(
-            connected,
-            HostResponse::Connected {
-                version: PROTOCOL_VERSION,
-                browser_id: "org.tunaos.compass".to_owned()
-            }
-        );
-        let tabs: HostResponse = serde_json::from_slice(&read_frame(&mut out).unwrap()).unwrap();
-        assert_eq!(tabs, HostResponse::Tabs { tabs: Vec::new() });
-        let denied: HostResponse = serde_json::from_slice(&read_frame(&mut out).unwrap()).unwrap();
-        assert!(matches!(denied, HostResponse::Error { .. }));
-    }
-
-    #[test]
-    fn a_wrong_version_is_answered_not_fatal() {
-        let mut client = Vec::new();
-        write_frame(&mut client, br#"{"type":"connect","version":99}"#).unwrap();
-        write_frame(&mut client, br#"{"type":"connect","version":1}"#).unwrap();
-        let mut cursor = std::io::Cursor::new(client);
-        let mut replies = Vec::new();
-        serve(&mut cursor, &mut replies, &EmptyTabs).unwrap();
-        let mut out = std::io::Cursor::new(replies);
-        let first: HostResponse = serde_json::from_slice(&read_frame(&mut out).unwrap()).unwrap();
-        assert!(matches!(first, HostResponse::Error { .. }));
-        let second: HostResponse = serde_json::from_slice(&read_frame(&mut out).unwrap()).unwrap();
-        assert!(matches!(second, HostResponse::Connected { .. }));
     }
 }

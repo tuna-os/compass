@@ -173,16 +173,15 @@ pub fn one_shot_script(internal_id: &str, action: Action) -> String {
 }
 
 /// Whether this is a Plasma session on Wayland, from the environment: a
-/// `kde` entry in `$XDG_CURRENT_DESKTOP` (`Environment::isPlasmaDesktop`)
+/// `kde` entry in its desktop names (`Environment::isPlasmaDesktop`)
 /// and a Wayland display (`isWaylandSession`).
 #[must_use]
 pub fn is_plasma_wayland(var: impl Fn(&str) -> Option<OsString>) -> bool {
-    let plasma = var("XDG_CURRENT_DESKTOP").is_some_and(|desktops| {
-        desktops
-            .to_string_lossy()
-            .split(':')
-            .any(|desktop| desktop.eq_ignore_ascii_case("kde"))
-    });
+    let plasma = compass_xdg::xdg_dirs::current_desktops_with(|name| {
+        var(name).map(|value| value.to_string_lossy().into_owned())
+    })
+    .iter()
+    .any(|desktop| desktop.eq_ignore_ascii_case("kde"));
     plasma && var("WAYLAND_DISPLAY").is_some_and(|display| !display.is_empty())
 }
 
@@ -815,6 +814,13 @@ mod tests {
             "the entry is compared whole"
         );
         assert!(!is_plasma_wayland(env(&[("WAYLAND_DISPLAY", "wayland-0")])));
+        assert!(
+            is_plasma_wayland(env(&[
+                ("XDG_SESSION_DESKTOP", "KDE"),
+                ("WAYLAND_DISPLAY", "wayland-0"),
+            ])),
+            "the session's name stands in for an unset desktop (#97)"
+        );
     }
 
     #[test]

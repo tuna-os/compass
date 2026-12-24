@@ -12,6 +12,7 @@
 #![warn(missing_debug_implementations)]
 
 pub mod activation;
+pub mod ai;
 pub mod appearance;
 pub mod catalog_watch;
 pub mod cli;
@@ -22,11 +23,13 @@ pub mod config_cmd;
 pub mod config_watch;
 pub mod conformance;
 pub mod data_cmd;
+pub(crate) mod desktop_settings;
 pub mod developer;
 pub mod dmenu;
 pub mod doctor;
 pub mod engine;
 pub mod exchange_rates;
+pub mod extension_ai;
 pub mod extension_apps;
 pub mod extension_browser;
 pub mod extension_commands;
@@ -46,6 +49,7 @@ pub mod indexer_client;
 pub mod indexer_service;
 pub mod indexer_watch;
 pub mod input_server;
+pub(crate) mod interface;
 pub mod ipc;
 pub mod login_start_cmd;
 pub mod logs;
@@ -53,11 +57,13 @@ pub mod notification_icon;
 pub(crate) mod paste;
 pub mod permissions;
 pub mod programs;
+mod renderer;
 pub mod rhai_host;
 pub mod rhai_scripts;
 pub mod scripts;
 pub mod serve;
 pub mod session;
+pub mod shell_search;
 pub mod shortcuts;
 pub mod snippet_expansion;
 pub mod snippets;
@@ -179,6 +185,11 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
                 "no graphical session: neither WAYLAND_DISPLAY nor DISPLAY is set, so there is \
                  nothing to open a window on. Run `compass doctor` for the full picture"
             );
+        }
+        // Before the lease and the engine link, which a restart would drop.
+        // `start` draws nothing: its child asks for itself.
+        if !matches!(cli.command, Command::Start { .. }) {
+            renderer::ensure_usable()?;
         }
         // A child of `start` runs under its parent's lease and engine.
         let child = matches!(cli.command, Command::LauncherChild { .. });
@@ -366,29 +377,10 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
             );
         }
 
-        // Read before the window opens so the first frame is the right
-        // colour; see `appearance` for what happens when the portal is slow.
-        let (appearance, appearance_link) = appearance::follow(color_mode);
-
-        // The interface typeface: portal first, gsettings fallback, same
-        // 250 ms budget as above so a wedged portal never blocks startup.
-        // A family set in `font.normal.family` ("Set as Compass font") wins
-        // over the desktop's, which is then not followed.
-        let has_configured_font = configured_font.is_some();
-        let (font_family, typography_link) = match configured_font {
-            Some(family) => (Some(family), None),
-            None => typography::follow(),
-        };
-        // #396: follow the desktop's accent and interface font size too. A
-        // configured Compass font wins over the desktop's, including its size.
-        let accent = typography::interface_accent()
-            .map(|name| compass_ui::accent::AccentColor::from_name(&name))
-            .unwrap_or_default();
-        let font_size = if has_configured_font {
-            None
-        } else {
-            typography::interface_font_size()
-        };
+        // Read before the window opens so the first frame matches the desktop's
+        // palette, typeface, accent and text scaling; see `desktop_settings` for
+        // the shared 250 ms budget and autostart retries.
+        let desktop = desktop_settings::follow(color_mode, configured_font);
 
         // One adapter serves both: application search and clipboard history
         // go to the same engine over the same socket.
@@ -452,12 +444,14 @@ pub fn run(cli: Cli) -> Result<ExitCode> {
             icons: appearance_preset.icons,
             appearance_preset,
             started_at: Some(started_at),
-            appearance,
-            appearance_link,
-            font_family,
-            font_size,
-            accent,
-            typography_link,
+            appearance: desktop.appearance,
+            appearance_link: desktop.appearance_link,
+            font_family: desktop.font_family,
+            font_size: desktop.font_size,
+            accent: desktop.accent,
+            text_scale: desktop.text_scale,
+            interface_link: desktop.interface_link,
+            typography_link: desktop.typography_link,
             theme_dirs: compass_core::theme_file::default_search_dirs(),
             view_state_path: compass_ui::view_memory::default_path(),
             fallbacks,

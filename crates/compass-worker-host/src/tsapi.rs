@@ -170,6 +170,10 @@ pub const IMPLEMENTED: &[&str] = &[
     "Clipboard/readContent",
     // Answered once a person has allowed it, through a `Broker`.
     "HostCommand/run",
+    // A local model server (#531); `ask` and `getModels` answer later.
+    "AI/ask",
+    "AI/cancel",
+    "AI/getModels",
 ];
 
 /// Something that answers some of the extension API.
@@ -409,6 +413,8 @@ mod tests {
             .chain(crate::oauth_service::DEFERRED_METHODS)
             .chain(crate::host_command_service::METHODS)
             .chain(crate::host_command_service::DEFERRED_METHODS)
+            .chain(crate::ai_service::METHODS)
+            .chain(crate::ai_service::DEFERRED_METHODS)
             .copied()
             .collect();
         let mut ledger: Vec<&str> = IMPLEMENTED.to_vec();

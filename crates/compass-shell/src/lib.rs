@@ -26,6 +26,9 @@
 //! An extension one contract behind ([`OLDEST_CONTRACT_VERSION`]) is still
 //! used; a call it predates is refused with [`ShellError::TooOld`].
 //!
+//! [`history`] is a second, independent client: Tuna Desktop's own clipboard
+//! history, an optional backend that is not behind the GNOME Shell extension.
+//!
 //! # Degradation is the normal case
 //!
 //! [`ShellClient::connect`] succeeds against a session bus with no extension
@@ -71,6 +74,7 @@ pub mod capability;
 pub mod client;
 pub mod contract;
 pub mod error;
+pub mod history;
 pub mod model;
 pub mod proxy;
 pub mod switcher;

@@ -239,6 +239,9 @@ case "${1:?usage: checks.sh <subcommand>}" in
   #                              our contract, AS SEEN FROM INSIDE THE SANDBOX:
   #                              the Flatpak's talk-name grant is what this proves,
   #                              and a wrong one looks exactly like "not installed"
+  #      keyring               — the Secret portal answers from inside the sandbox,
+  #                              which is where the Flatpak's key comes from. It does
+  #                              not show that the keyring behind it is unlocked
   #    Everything else is printed and gated on nothing. In particular
   #    portal.global-shortcuts is evidence only: it is Spike A's subject and not
   #    yet expected to work.
@@ -255,7 +258,7 @@ status = {c['name']: c['status'] for c in checks}
 for c in checks:
     print(f"  {c['status']:5} {c['name']}: {c.get('detail', '')}")
 
-required = ['session.type', 'dbus.session', 'portal.desktop', 'gnome.shell-extension']
+required = ['session.type', 'dbus.session', 'portal.desktop', 'gnome.shell-extension', 'keyring']
 bad = [f"{n}={status.get(n, 'MISSING')}" for n in required if status.get(n) != 'ok']
 if bad:
     sys.exit('not ok in a real GNOME session: ' + ', '.join(bad))
@@ -266,6 +269,12 @@ if bad:
 detail = next(c.get('detail', '') for c in checks if c['name'] == 'gnome.shell-extension')
 if not detail.startswith('extension present'):
     sys.exit('gnome.shell-extension is ok without finding the extension: ' + detail)
+
+# Likewise for the keyring: only this detail proves the sandboxed doctor asked
+# the Secret portal, not org.freedesktop.secrets, which the engine never uses there.
+detail = next(c.get('detail', '') for c in checks if c['name'] == 'keyring')
+if not detail.startswith('the Secret portal answers'):
+    sys.exit('keyring is ok without asking the Secret portal: ' + detail)
 print('\nall gated checks ok:', ', '.join(required))
 PY
     ;;
@@ -1423,6 +1432,70 @@ PY
     exit "$status"
     ;;
 
+  # Report-only: what a `smile` query and the engine log say about GNOME search
+  # providers (#556). It never gates, because the VM image is Bluefin, not GNOME
+  # OS 51, and may not ship Characters. The done-when (a GNOME 51 Flatpak showing
+  # Characters results for `smile`) still needs a person. Dispatch only:
+  # `checks: search-providers`.
+  search-providers)
+    if ! compass_cli query --json smile \
+         > /tmp/search-providers-query.json 2>/tmp/search-providers-query.err
+    then
+      echo "FAIL: the query itself failed" >&2
+      cat /tmp/search-providers-query.err >&2
+      exit 1
+    fi
+
+    python3 - <<'PY' || true
+import json
+
+hits = json.load(open("/tmp/search-providers-query.json"))
+for hit in hits[:10]:
+    print(f"  {hit['score']:3} {hit['id']}  {hit['title']}")
+# Provider answers are NOT QueryHits: serve/search_providers.rs returns them as
+# separate `groups` (provider_id = the .ini stem, e.g. org.gnome.Characters),
+# so `query --json` carries no provider prefix. This only catches a hit that
+# happens to name Characters.
+if any("characters" in f"{h['id']} {h['title']}".lower() for h in hits):
+    print("  ok: a hit names Characters")
+else:
+    print("  note: no hit names Characters; `query --json` does not carry provider groups")
+PY
+
+    ini=""
+    for dir in /usr/share/gnome-shell/search-providers \
+               /var/lib/flatpak/exports/share/gnome-shell/search-providers \
+               "/var/home/$SESSION_USER/.local/share/flatpak/exports/share/gnome-shell/search-providers"
+    do
+      for f in "$dir"/org.gnome.Characters*.ini; do
+        [ -e "$f" ] && ini="$f"
+      done
+    done
+    if [ -z "$ini" ]; then
+      echo "UNCOVERED: the Characters search provider is not installed in this image"
+    fi
+
+    echo "--- provider warnings in the engine log ---"
+    log="$(sed 's/\x1b\[[0-9;]*m//g' "$ENGINE_ERR" 2>/dev/null || true)"
+    warned="$(printf '%s\n' "$log" \
+      | grep 'search provider is not reachable' \
+      | sed -n 's/.*bus_name=\([^ ]*\).*/\1/p' | sort | uniq -c || true)"
+    if [ -z "$warned" ]; then
+      echo "  0 not-reachable warnings"
+      if [ -n "$ini" ]; then
+        echo "UNCOVERED: Characters is installed but no provider answer is visible here"
+      fi
+    else
+      printf '%s\n' "$warned" | while read -r count bus; do
+        echo "  $count $bus"
+      done
+      if printf '%s\n' "$warned" | grep -q 'org.gnome.Characters'; then
+        echo "UNCOVERED: org.gnome.Characters is not reachable from the engine"
+      fi
+    fi
+    exit 0
+    ;;
+
   # Everything systemd knows that a failing gate would want.
   #
   # This tier had no journal at all: `launcher-diagnose` reads /proc for a
@@ -1702,6 +1775,92 @@ PY
     fi
     echo "the launcher is still running"
     cat "$UI_ERR"
+    ;;
+
+  # Give the session an unlocked login keyring, so the engine can reach it
+  # without asking (#414).
+  #
+  # Bluefin stable moved to Fedora 45 on 2026-11-20 and swapped gnome-keyring
+  # for oo7-daemon (the Secret portal's backend). The session is a GDM
+  # autologin for a user with no password, so nothing unlocks the login
+  # keyring the way a password login's PAM would, and the first thing the
+  # engine does with it -- fetching its master key -- raised a full-screen
+  # "Authentication required" modal. Step 0d correctly failed on it (100% of
+  # pixels changed): a user on an autologin Bluefin 45 session would see the
+  # same prompt. This does not hide that; it gives the VM's throwaway session
+  # the unlocked keyring a password login would have left.
+  #
+  # Run BEFORE engine-start. The daemon is killed and restarted with a known
+  # password on a fresh login keyring (the old one was created locked, with a
+  # password nobody knows), through whichever daemon the image ships. The
+  # roundtrip at the end is the ground truth, and a failure prints the state
+  # needed to see why, because this was written without a way to run it.
+  keyring-unlock)
+    u="$(uid)"
+    user_home="$(getent passwd "$SESSION_USER" | cut -d: -f6)"
+    as_user() {
+      runuser -u "$SESSION_USER" -- env \
+        HOME="$user_home" \
+        XDG_RUNTIME_DIR="/run/user/$u" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$u/bus" \
+        "$@"
+    }
+    export -f as_user
+    export SESSION_USER u user_home
+    kr_pass=compass-vmtest-keyring
+    kr_probe() {
+      printf %s probe | timeout 60 bash -c 'as_user secret-tool store --label=compass-vmtest compass-vmtest probe' || return 1
+      [ "$(timeout 60 bash -c 'as_user secret-tool lookup compass-vmtest probe' </dev/null)" = "probe" ] || return 1
+      timeout 60 bash -c 'as_user secret-tool clear compass-vmtest probe' </dev/null >/dev/null || true
+    }
+    kr_daemons='[o]o7-daemon|[g]nome-keyring-daemon'
+    kr_gone() { ! as_user pgrep -f "$kr_daemons" >/dev/null; }
+    kr_up() {
+      as_user gdbus introspect --session --dest org.freedesktop.secrets \
+        --object-path /org/freedesktop/secrets 2>/dev/null | grep -q org.freedesktop.Secret.Service
+    }
+    if ! as_user command -v secret-tool >/dev/null; then
+      echo "no secret-tool in the image; cannot verify the keyring" >&2
+      exit 1
+    fi
+    if as_user command -v oo7-daemon >/dev/null || [ -x /usr/libexec/oo7-daemon ]; then
+      daemon=oo7
+      oo7_bin="$(as_user sh -c 'command -v oo7-daemon' || echo /usr/libexec/oo7-daemon)"
+    else
+      daemon=gnome-keyring
+    fi
+    echo "keyring daemon in this image: $daemon"
+
+    # Stop socket/bus activation resurrecting a daemon with the old keyring.
+    timeout 60 bash -c 'as_user systemctl --user stop oo7-daemon.service gnome-keyring-daemon.service gnome-keyring-daemon.socket' >/dev/null 2>&1 || true
+    ok=0
+    for attempt in 1 2 3; do
+      echo "keyring reset attempt $attempt/3..."
+      as_user pkill -f "$kr_daemons" || true
+      wait_for "all keyring daemons to exit" 30 kr_gone || continue
+      # The login keyring that autologin created is locked under a password
+      # nobody holds; a fresh one is created with ours.
+      as_user sh -c 'rm -rf "$HOME"/.local/share/keyrings/login.keyring "$HOME"/.local/share/keyrings/v1/login.keyring "$HOME"/.local/share/keyrings/default' || true
+      if [ "$daemon" = oo7 ]; then
+        # --login reads the password from stdin and unlocks the login keyring.
+        setsid bash -c 'printf %s "$1" | as_user "$2" --login --replace >/tmp/compass-oo7.log 2>&1' _ "$kr_pass" "$oo7_bin" </dev/null >/dev/null 2>&1 &
+      else
+        printf %s "$kr_pass" | timeout 60 bash -c 'as_user gnome-keyring-daemon --daemonize --unlock --components=secrets' || true
+      fi
+      wait_for "the fresh daemon to answer" 60 kr_up || continue
+      if kr_probe; then ok=1; break; fi
+      echo "roundtrip failed on attempt $attempt" >&2
+    done
+    if [ "$ok" != 1 ]; then
+      echo "the login keyring is still unusable; state:" >&2
+      as_user sh -c 'ps -eo pid,args | grep -E "oo7|keyring" | grep -v grep' >&2 2>&1 || true
+      as_user sh -c 'ls -la "$HOME"/.local/share/keyrings "$HOME"/.local/share/keyrings/v1' >&2 2>&1 || true
+      cat /tmp/compass-oo7.log >&2 2>/dev/null || true
+      timeout 30 bash -c 'as_user "$(command -v oo7-daemon || echo /usr/libexec/oo7-daemon)" --help' >&2 2>&1 || true
+      timeout 30 bash -c 'as_user busctl --user status org.freedesktop.secrets' >&2 2>&1 || true
+      exit 1
+    fi
+    echo "login keyring unlocked; secret service roundtrip ok"
     ;;
 
   # Start the engine, so the launcher has something to attach to.

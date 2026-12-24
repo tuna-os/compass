@@ -287,6 +287,8 @@ impl Daemon {
             .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
             .env_remove("NIRI_SOCKET")
             .env_remove("XDG_CURRENT_DESKTOP")
+            .env_remove("XDG_SESSION_DESKTOP")
+            .env_remove("DESKTOP_SESSION")
             .env_remove("GDMSESSION")
             // Nor the network: a test's HTTP goes to its own local fake,
             // never through a proxy the invoking shell set.
@@ -1394,6 +1396,7 @@ fn pausing_the_clipboard_is_answered_and_kept_as_the_monitoring_preference() {
             // No session bus: nothing watches the selection here.
             supported: false,
             enabled: true,
+            notice: None,
         }
     );
     let paused = daemon.request(Request::ClipboardMonitoring {
@@ -1404,6 +1407,7 @@ fn pausing_the_clipboard_is_answered_and_kept_as_the_monitoring_preference() {
         Response::ClipboardMonitoring {
             supported: false,
             enabled: false,
+            notice: None,
         }
     );
     let written: serde_json::Value = serde_json::from_str(
@@ -6170,9 +6174,11 @@ fn app_launch_and_cmd_launch_start_the_application_with_its_arguments() {
 
     // No window manager here, so nothing to focus: it launches, as the C++
     // does with its dummy provider.
+    // An argument that starts with `-` is dropped (the exec parser never lets a
+    // field code become an option), so only the path reaches the program.
     let out = daemon.client(&["app", "launch", "recorder.desktop", "/tmp/a b", "--", "-x"]);
     assert_eq!(out, "", "nothing was focused, so nothing is said");
-    assert_eq!(launched_with(&log), ["launched", "/tmp/a b", "-x"]);
+    assert_eq!(launched_with(&log), ["launched", "/tmp/a b"]);
 
     // The root id works too, and so does `cmd launch` on an application.
     daemon.client(&["cmd", "launch", "applications:other"]);
@@ -6332,6 +6338,8 @@ fn server_refuses_a_running_engine_and_replace_kills_it_and_serves_in_its_place(
         .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
         .env_remove("NIRI_SOCKET")
         .env_remove("XDG_CURRENT_DESKTOP")
+        .env_remove("XDG_SESSION_DESKTOP")
+        .env_remove("DESKTOP_SESSION")
         .env("COMPASS_INPUT_SERVER_BIN", "/bin/true")
         .stdout(Stdio::null())
         .stderr(Stdio::null())

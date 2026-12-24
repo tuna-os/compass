@@ -1,0 +1,1 @@
+Compass can discover applications that offer GNOME Shell search results (`SearchProvider2`) and query them over D-Bus. The `compass-search-provider` crate does this; showing the results in the launcher is not wired up yet.

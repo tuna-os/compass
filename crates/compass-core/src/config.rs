@@ -60,6 +60,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use jsonc_parser::tokens::Token;
+use jsonc_parser::{Scanner, ScannerOptions};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -167,6 +169,80 @@ pub const DEFAULT_CLOCK_INTERVAL: u64 = 60;
 /// The format the clock uses when none is set: the C++ default file's
 /// "localized hh:mm", as a Qt format.
 pub const DEFAULT_CLOCK_FORMAT: &str = "hh:mm";
+
+/// Default for `clipboard.backend`: the desktop's own clipboard history where
+/// it offers one, is on and lets Compass read it; Compass's own otherwise.
+pub const DEFAULT_CLIPBOARD_BACKEND: ClipboardHistorySource = ClipboardHistorySource::Automatic;
+
+/// Which clipboard history Clipboard History shows.
+///
+/// `compass-core` keeps the setting only; finding the desktop's history and
+/// deciding is the engine's (Tuna Desktop's `org.tuna.Shell.ClipboardHistory1`
+/// is the one such desktop today).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipboardHistorySource {
+    /// The desktop's history where it offers one, is on and has let Compass
+    /// read it; Compass's own otherwise.
+    #[default]
+    Automatic,
+    /// Prefer the desktop's history whenever it can be read.
+    Desktop,
+    /// Always Compass's own history, and never ask the desktop.
+    Compass,
+}
+
+impl ClipboardHistorySource {
+    /// The value as it is written in `compass.json`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Automatic => "automatic",
+            Self::Desktop => "desktop",
+            Self::Compass => "compass",
+        }
+    }
+}
+
+/// The `clipboard` section: which history Clipboard History shows.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ClipboardConfig {
+    /// Where clipboard history comes from: `automatic`, `desktop` or `compass`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("default" = "automatic"))]
+    backend: Option<ClipboardHistorySource>,
+
+    /// Keys this build does not know about, preserved verbatim.
+    #[serde(flatten)]
+    unknown: BTreeMap<String, Value>,
+}
+
+impl ClipboardConfig {
+    /// The configured source. Defaults to [`DEFAULT_CLIPBOARD_BACKEND`].
+    #[must_use]
+    pub fn backend(&self) -> ClipboardHistorySource {
+        self.backend.unwrap_or(DEFAULT_CLIPBOARD_BACKEND)
+    }
+
+    /// Sets `clipboard.backend`. `None` removes the key.
+    pub fn set_backend(&mut self, value: Option<ClipboardHistorySource>) -> &mut Self {
+        self.backend = value;
+        self
+    }
+
+    /// Keys present in the file that this build does not understand.
+    #[must_use]
+    pub fn unknown_fields(&self) -> &BTreeMap<String, Value> {
+        &self.unknown
+    }
+
+    /// Whether the section carries nothing at all, known or unknown.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        let Self { backend, unknown } = self;
+        backend.is_none() && unknown.is_empty()
+    }
+}
 
 /// Path of the config file relative to `$XDG_CONFIG_HOME`.
 pub const CONFIG_RELATIVE_PATH: &str = "compass/compass.json";
@@ -898,6 +974,135 @@ impl GlobalShortcutsConfig {
     }
 }
 
+/// The `ai` section: the local model server AI features use (#531).
+///
+/// Everything AI is off by default and Compass ships and downloads no model:
+/// the person points it at a server they run (llama.cpp, Ollama, Lemonade, LM
+/// Studio), on this computer. `compass-ai` enforces the locality; this only
+/// stores the choices.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct AiConfig {
+    /// Whether AI features are on: the `AI` extension API and the AI Models
+    /// command. Off by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("default" = DEFAULT_AI_ENABLED))]
+    enabled: Option<bool>,
+
+    /// The OpenAI-compatible server to use: an `http://` URL on this computer
+    /// (`http://127.0.0.1:8080`, `http://localhost:11434`) or a unix socket
+    /// (`unix:/run/user/1000/llama.sock`). The API is under `/v1` unless the
+    /// URL has a path of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("examples" = ["http://127.0.0.1:8080", "http://localhost:11434", "unix:/run/user/1000/llama.sock"]))]
+    endpoint: Option<String>,
+
+    /// Allow an endpoint that is not on this computer. This sends your queries
+    /// off this computer. Off by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("default" = DEFAULT_AI_ALLOW_REMOTE))]
+    allow_remote: Option<bool>,
+
+    /// The model to use when a request names none, by the server's id
+    /// (`qwen3:8b`). The server's first model when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    default_model: Option<String>,
+
+    /// The coding agent AI features hand work to, by its registry id
+    /// (`agents`, `claude`, `codex`, `omp`, ...). None by default. On Tuna
+    /// Desktop, GSettings `org.tuna.shell default-agent` is used instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    default_agent: Option<String>,
+
+    /// The folders AI Search reads (#483), and the only ones: it never reads
+    /// the clipboard history or window titles. `~` is the home folder. None
+    /// by default, which leaves AI Search with nothing to search.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    search_folders: Vec<String>,
+
+    /// Keys this build does not know about, preserved verbatim.
+    #[serde(flatten)]
+    unknown: BTreeMap<String, Value>,
+}
+
+/// Default for `ai.enabled`: off, as every AI feature is (#483).
+pub const DEFAULT_AI_ENABLED: bool = false;
+
+/// Default for `ai.allow_remote`: queries stay on this computer.
+pub const DEFAULT_AI_ALLOW_REMOTE: bool = false;
+
+impl AiConfig {
+    /// Whether AI features are on. Defaults to [`DEFAULT_AI_ENABLED`].
+    #[must_use]
+    pub fn enabled(&self) -> bool {
+        self.enabled.unwrap_or(DEFAULT_AI_ENABLED)
+    }
+
+    /// The endpoint, `None` when unset or blank.
+    #[must_use]
+    pub fn endpoint(&self) -> Option<&str> {
+        self.endpoint
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+    }
+
+    /// Whether a remote endpoint is allowed. Defaults to
+    /// [`DEFAULT_AI_ALLOW_REMOTE`].
+    #[must_use]
+    pub fn allow_remote(&self) -> bool {
+        self.allow_remote.unwrap_or(DEFAULT_AI_ALLOW_REMOTE)
+    }
+
+    /// The default model, `None` when unset or blank.
+    #[must_use]
+    pub fn default_model(&self) -> Option<&str> {
+        self.default_model
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+    }
+
+    /// The default agent's id, `None` when unset or blank.
+    #[must_use]
+    pub fn default_agent(&self) -> Option<&str> {
+        self.default_agent
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+    }
+
+    /// The folders AI Search reads, as written, blank entries left out.
+    #[must_use]
+    pub fn search_folders(&self) -> Vec<&str> {
+        self.search_folders
+            .iter()
+            .map(|folder| folder.trim())
+            .filter(|folder| !folder.is_empty())
+            .collect()
+    }
+
+    /// Whether the section carries nothing at all, known or unknown.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        let Self {
+            enabled,
+            endpoint,
+            allow_remote,
+            default_model,
+            default_agent,
+            search_folders,
+            unknown,
+        } = self;
+        enabled.is_none()
+            && endpoint.is_none()
+            && allow_remote.is_none()
+            && default_model.is_none()
+            && default_agent.is_none()
+            && search_folders.is_empty()
+            && unknown.is_empty()
+    }
+}
+
 /// A parsed `compass.json`.
 ///
 /// [`Config::default`] is the fully-defaulted configuration and is what an empty file produces.
@@ -931,6 +1136,12 @@ pub struct Config {
     /// The global shortcuts, beyond the launcher hotkey.
     #[serde(default, skip_serializing_if = "GlobalShortcutsConfig::is_empty")]
     global_shortcuts: GlobalShortcutsConfig,
+    /// The local model server AI features use; off by default.
+    #[serde(default, skip_serializing_if = "AiConfig::is_empty")]
+    ai: AiConfig,
+    /// Which clipboard history Clipboard History shows.
+    #[serde(default, skip_serializing_if = "ClipboardConfig::is_empty")]
+    clipboard: ClipboardConfig,
     /// The interface font: `font.normal.family` names a family, and `auto` or `system` follow
     /// the desktop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1184,6 +1395,12 @@ impl Config {
         &mut self.global_shortcuts
     }
 
+    /// The `ai` section.
+    #[must_use]
+    pub fn ai(&self) -> &AiConfig {
+        &self.ai
+    }
+
     /// The `extensions` section.
     #[must_use]
     pub fn extensions(&self) -> &ExtensionsConfig {
@@ -1193,6 +1410,17 @@ impl Config {
     /// The `extensions` section, mutably.
     pub fn extensions_mut(&mut self) -> &mut ExtensionsConfig {
         &mut self.extensions
+    }
+
+    /// The `clipboard` section.
+    #[must_use]
+    pub fn clipboard(&self) -> &ClipboardConfig {
+        &self.clipboard
+    }
+
+    /// The `clipboard` section, mutably.
+    pub fn clipboard_mut(&mut self) -> &mut ClipboardConfig {
+        &mut self.clipboard
     }
 
     /// Top level keys present in the file that this build does not understand.
@@ -1224,6 +1452,8 @@ impl Config {
             ["input_server"] => &mut self.input_server.unknown,
             ["tray"] => &mut self.tray.unknown,
             ["global_shortcuts"] => &mut self.global_shortcuts.unknown,
+            ["ai"] => &mut self.ai.unknown,
+            ["clipboard"] => &mut self.clipboard.unknown,
             ["providers", provider] => {
                 &mut self
                     .providers
@@ -1306,6 +1536,7 @@ impl Config {
     }
 
     /// Parses `data`. An empty or whitespace-only input yields the default configuration.
+    /// Comments and trailing commas are allowed.
     ///
     /// A value of the wrong type does not fail the parse: its default is used
     /// and the value is kept as written (see [`Config::parse_checked`], which
@@ -1357,6 +1588,7 @@ impl Config {
         path: &Path,
         system: Option<&Value>,
     ) -> Result<(Config, Vec<crate::config_issues::ConfigIssue>), ConfigError> {
+        let data = strip_jsonc(data);
         if data.trim().is_empty() {
             return match system {
                 Some(system) => Ok(crate::config_issues::parse_value(system.clone())),
@@ -1370,7 +1602,7 @@ impl Config {
             message: parse_message(&source),
             source,
         };
-        let mut document: Value = serde_json::from_str(data).map_err(parse_error)?;
+        let mut document: Value = serde_json::from_str(&data).map_err(parse_error)?;
         if !document.is_object() {
             // Not an object at all: the strict parse names what it is.
             return serde_json::from_value::<Config>(document)
@@ -1721,6 +1953,62 @@ impl Config {
             source,
         })
     }
+}
+
+/// `data` with its comments and trailing commas replaced by spaces.
+///
+/// The result is parsed by `serde_json` rather than `data` by `jsonc_parser`, so that anything
+/// else wrong with the file is still reported in serde's words. Every other byte stays where it
+/// was, so the line and column in the error are the file's own.
+fn strip_jsonc(data: &str) -> String {
+    let mut scanner = Scanner::new(data, &ScannerOptions::default());
+    let mut blanks = Vec::new();
+    let mut after_value = false;
+    // The last token, when it is a comma that follows a value.
+    let mut comma = None;
+    // Text the scanner rejects is left as it is, for serde to report.
+    while let Ok(Some(token)) = scanner.scan() {
+        let range = scanner.token_start()..scanner.token_end();
+        match token {
+            Token::CommentLine(_) | Token::CommentBlock(_) => blanks.push(range),
+            Token::Comma => {
+                comma = after_value.then_some(range);
+                after_value = false;
+            }
+            Token::CloseBrace | Token::CloseBracket => {
+                blanks.extend(comma.take());
+                after_value = true;
+            }
+            Token::OpenBrace | Token::OpenBracket | Token::Colon => {
+                comma = None;
+                after_value = false;
+            }
+            Token::String(_)
+            | Token::Word(_)
+            | Token::Boolean(_)
+            | Token::Number(_)
+            | Token::Null => {
+                comma = None;
+                after_value = true;
+            }
+        }
+    }
+    // A trailing comma is found after the comments that follow it.
+    blanks.sort_unstable_by_key(|range| range.start);
+
+    let mut out = String::with_capacity(data.len());
+    for range in blanks {
+        out.push_str(&data[out.len()..range.start]);
+        for c in data[range].chars() {
+            if matches!(c, '\n' | '\r') {
+                out.push(c);
+            } else {
+                out.extend(std::iter::repeat_n(' ', c.len_utf8()));
+            }
+        }
+    }
+    out.push_str(&data[out.len()..]);
+    out
 }
 
 /// Turns a [`serde_json::Error`] into a message that names the problem without repeating the

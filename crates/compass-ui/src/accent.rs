@@ -50,6 +50,33 @@ impl AccentColor {
         }
     }
 
+    /// The accent nearest an arbitrary colour, as
+    /// `adw_accent_color_nearest_from_rgba` picks it: a grey (Oklch chroma
+    /// under 0.04) is slate, anything else goes by its Oklch hue. This is how
+    /// libadwaita reads `org.freedesktop.appearance accent-color`, which may
+    /// be any colour a desktop chose.
+    #[must_use]
+    pub fn nearest(red: f64, green: f64, blue: f64) -> Self {
+        let channel = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let (_, a, b) = rgb_to_oklab(channel(red), channel(green), channel(blue));
+        let chroma = a.hypot(b);
+        if chroma < 0.04 {
+            return Self::Slate;
+        }
+        let hue = b.atan2(a).to_degrees().rem_euclid(360.0);
+        match hue {
+            h if h > 345.0 => Self::Pink,
+            h if h > 280.0 => Self::Purple,
+            h if h > 230.0 => Self::Blue,
+            h if h > 175.0 => Self::Teal,
+            h if h > 115.0 => Self::Green,
+            h if h > 75.5 => Self::Yellow,
+            h if h > 35.0 => Self::Orange,
+            h if h > 10.0 => Self::Red,
+            _ => Self::Pink,
+        }
+    }
+
     /// The accent's background colour, from libadwaita's `adw_accent_color_to_rgba`.
     #[must_use]
     pub const fn base(self) -> Rgb {
@@ -157,6 +184,43 @@ mod tests {
         // On a dark surface libadwaita lightens it instead.
         let ring = AccentColor::Blue.standalone(true);
         assert!(ring.r > 0x35 && ring.g > 0x84 && ring.b > 0xe4, "{ring:?}");
+    }
+
+    #[test]
+    fn each_accent_is_its_own_nearest() {
+        for accent in [
+            AccentColor::Blue,
+            AccentColor::Teal,
+            AccentColor::Green,
+            AccentColor::Yellow,
+            AccentColor::Orange,
+            AccentColor::Red,
+            AccentColor::Pink,
+            AccentColor::Purple,
+            AccentColor::Slate,
+        ] {
+            let Rgb { r, g, b } = accent.base();
+            let channel = |v: u8| f64::from(v) / 255.0;
+            assert_eq!(
+                AccentColor::nearest(channel(r), channel(g), channel(b)),
+                accent
+            );
+        }
+    }
+
+    #[test]
+    fn a_portal_colour_maps_to_a_libadwaita_accent() {
+        // KDE's default Breeze highlight, #3daee9, is a blue.
+        assert_eq!(
+            AccentColor::nearest(
+                0x3d as f64 / 255.0,
+                0xae as f64 / 255.0,
+                0xe9 as f64 / 255.0
+            ),
+            AccentColor::Blue
+        );
+        assert_eq!(AccentColor::nearest(0.5, 0.5, 0.5), AccentColor::Slate);
+        assert_eq!(AccentColor::nearest(0.9, 0.1, 0.1), AccentColor::Red);
     }
 
     #[test]

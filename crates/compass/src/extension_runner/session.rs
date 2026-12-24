@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use compass_worker_host::Worker;
+use compass_worker_host::ai_service::AiService;
 use compass_worker_host::application_service::ApplicationService;
 use compass_worker_host::browser_service::BrowserService;
 use compass_worker_host::clipboard_service::ClipboardService;
@@ -166,6 +167,8 @@ pub(super) fn serve(
     );
     let host_commands = HostCommandService::new(&*broker);
     router = router.with(&host_commands);
+    let ai = AiService::new();
+    router = router.with(&ai);
     let mut session = Session::new(worker, session_id.as_str(), router);
     if let Some(view) = &view {
         view.attach(session.events());
@@ -249,6 +252,24 @@ pub(super) fn serve(
                     }
                 }
             }
+            Turn::Deferred { method, deferral } if method.starts_with("AI/") => {
+                match ai.take(&deferral) {
+                    Some(call) => crate::extension_ai::dispatch(
+                        call,
+                        deferral,
+                        Arc::new(session.events()),
+                        ai.cancels(),
+                    ),
+                    None => {
+                        if let Err(err) =
+                            session.fail_deferred(&deferral, "the AI request was lost")
+                        {
+                            tracing::warn!(command = title, error = %err, "could not refuse an AI request");
+                            break;
+                        }
+                    }
+                }
+            }
             Turn::Deferred { method, deferral } => {
                 // Otherwise only an alert defers. A view shows it and the launcher
                 // answers; a command with no view has nowhere to show it, and
@@ -273,6 +294,7 @@ pub(super) fn serve(
         }
     }
     activity.stop();
+    ai.cancels().cancel_all();
     OAUTH.abandon(&session_id);
     if let Some(view) = view {
         view.end(ended);

@@ -1,0 +1,1 @@
+The launcher now follows the desktop's accent colour and Large Text setting live, including inside the Flatpak, and maps any desktop's accent to the nearest libadwaita one. A theme you picked keeps its own colours.

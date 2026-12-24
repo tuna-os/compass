@@ -40,6 +40,8 @@ pub struct AppFlags {
     pub accent: crate::accent::AccentColor,
     /// The desktop's interface font size in points, when one was reported (#396).
     pub font_size: Option<f32>,
+    /// `org.gnome.desktop.interface text-scaling-factor`, when reported.
+    pub text_scale: Option<f32>,
     /// The navigation chord scheme, from `launcher.keybinding`.
     pub keybinding: compass_core::keybinding::Scheme,
     /// Whether the selection wraps, from `launcher.wrap_navigation`.
@@ -163,6 +165,9 @@ pub struct AppFlags {
     /// Mirrors `appearance_link`: `None` is a test or a desktop without a
     /// Settings portal.
     pub typography_link: Option<crate::typography::TypographyLink>,
+    /// Live updates to the accent and text scaling, when something is
+    /// feeding them. `None` is a test or a desktop without a Settings portal.
+    pub interface_link: Option<crate::interface::InterfaceLink>,
     /// `compass.json` as it is read again after each change on disk, when
     /// something is watching it. `None` in tests.
     pub config_link: Option<crate::config_link::ConfigLink>,
@@ -231,6 +236,7 @@ impl Default for AppFlags {
             deny: compass_core::extension_deny::ExtensionDeny::default(),
             accent: crate::accent::AccentColor::default(),
             font_size: None,
+            text_scale: None,
             link: None,
             exit_on_engine_disconnect: false,
             start_hidden: false,
@@ -242,6 +248,7 @@ impl Default for AppFlags {
             appearance_link: None,
             font_family: None,
             typography_link: None,
+            interface_link: None,
             config_link: None,
         }
     }
@@ -264,12 +271,9 @@ impl LauncherApp {
         app.app_index.apply_root_config(&flags.root_config);
         app.app_index.set_deny(flags.deny);
         app.accent = flags.accent;
-        // 11 pt is GNOME's default and the size these geometry values were
-        // designed against; clamp so an extreme setting cannot break layout.
-        app.font_scale = flags
-            .font_size
-            .map(|points| (points / 11.0).clamp(0.75, 1.5))
-            .unwrap_or(1.0);
+        app.font_points = flags.font_size;
+        app.text_scale = flags.text_scale;
+        app.font_scale = crate::interface::font_scale(app.font_points, app.text_scale);
         app.root_config = flags.root_config;
         app.search_history = flags
             .search_history_path
@@ -324,6 +328,7 @@ impl LauncherApp {
         app.view.appearance_link = flags.appearance_link;
         app.view.font_family = flags.font_family;
         app.view.typography_link = flags.typography_link;
+        app.view.interface_link = flags.interface_link;
         app.config_link = flags.config_link;
     }
 }

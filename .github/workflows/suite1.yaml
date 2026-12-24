@@ -68,8 +68,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y gnome-keyring dbus libxkbcommon-dev
 
-      - name: Cache cargo
-        uses: actions/cache@v4.3.0
+      - name: Restore cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v4.3.0
         with:
           path: |
             ~/.cargo/registry
@@ -110,6 +111,16 @@ jobs:
           path: /tmp/suite1/report.json
           retention-days: 14
           if-no-files-found: warn
+
+      - name: Save cargo cache
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: suite1-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
 
   # The gate names the Flatpak: extensions that shell out are exactly what a
   # sandbox breaks. This builds it the one way the repository defines, installs

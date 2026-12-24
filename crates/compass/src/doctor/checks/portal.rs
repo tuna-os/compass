@@ -173,6 +173,11 @@ pub async fn global_shortcuts<B: BusProbe>(env: &Env, flatpak: bool, bus: &B) ->
         DoctorStatus::Warn
     };
     let command = compass_core::hotkey_guide::toggle_command(flatpak);
+    let tuna = if super::desktop::is_tuna_env(env) {
+        format!(". On Tuna Desktop, {}", super::desktop::TUNA_HINT)
+    } else {
+        String::new()
+    };
     match bus
         .property(
             PORTAL_BUS_NAME,
@@ -194,7 +199,7 @@ pub async fn global_shortcuts<B: BusProbe>(env: &Env, flatpak: bool, bus: &B) ->
                 "{GLOBAL_SHORTCUTS_INTERFACE} is not implemented by the running portal backend, \
                  so Compass cannot bind its hotkey. GNOME provides it from 48 onwards \
                  (xdg-desktop-portal-gnome) and KDE Plasma from 6 (xdg-desktop-portal-kde). \
-                 Until then, bind a key to `{command}` in your desktop's keyboard settings"
+                 Until then, bind a key to `{command}` in your desktop's keyboard settings{tuna}"
             ),
         ),
         Err(err) => check(

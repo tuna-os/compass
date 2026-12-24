@@ -72,6 +72,9 @@ pub struct Capabilities {
     /// File search.
     #[serde(rename = "fileSearch")]
     pub file_search: bool,
+    /// A local AI endpoint, configured and turned on (#531).
+    #[serde(default)]
+    pub ai: bool,
 }
 
 /// Everything the worker needs to start a command.
@@ -373,7 +376,7 @@ mod tests {
         let declared = members_of("struct", "Capabilities");
         assert_eq!(
             declared.len(),
-            4,
+            5,
             "parsed {declared:?} from {FIG}, which is not the shape this test expects"
         );
 

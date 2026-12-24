@@ -49,6 +49,10 @@ const MAY_BE_LINUX_BOUND: &[&str] = &[
     // MPRIS is a session-bus protocol; the C++ has a Windows media backend
     // beside this one for the same reason.
     "compass-media",
+    // GNOME Shell's SearchProvider2 is a session-bus interface, the same
+    // kind of Linux mechanism as MPRIS; other platforms would have their
+    // own crate for their own search surface.
+    "compass-search-provider",
     // The worker host sets cgroup memory limits through the system bus
     // (logind/systemd); PLAN.md assigns cgroups v2 to this crate, and
     // cgroups are the Linux mechanism the way MPRIS is the Linux protocol —
@@ -80,6 +84,7 @@ const LINUX_ONLY_CRATES: &[&str] = &[
     // one of these and the sweep would not see the edge.
     "compass-power",
     "compass-media",
+    "compass-search-provider",
     "compass-worker-host",
     "compass-input-server",
     // The direct ones, in case a shared crate reaches past our wrappers.

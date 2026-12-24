@@ -18,6 +18,7 @@
 //! no tile mode and falls back to cropping, and hyprpaper has no centre mode
 //! and sends an empty one.
 
+use crate::process_start::push_after_options;
 use std::path::Path;
 
 /// How a wallpaper is fitted to the screen.
@@ -206,11 +207,15 @@ pub fn cinnamon_commands(request: &WallpaperRequest) -> Vec<Command> {
 /// place in this family where passing `file://` would silently set nothing.
 #[must_use]
 pub fn mate_commands(request: &WallpaperRequest) -> Vec<Command> {
+    let mut filename_args = vec![
+        "set".to_owned(),
+        MATE_SCHEMA.to_owned(),
+        "picture-filename".to_owned(),
+    ];
+    push_after_options(&mut filename_args, &request.path);
+    let filename_args: Vec<_> = filename_args.iter().map(String::as_str).collect();
     vec![
-        Command::required(
-            "gsettings",
-            &["set", MATE_SCHEMA, "picture-filename", &request.path],
-        ),
+        Command::required("gsettings", &filename_args),
         Command::required(
             "gsettings",
             &[
@@ -238,10 +243,9 @@ pub fn swww_command(binary: &str, request: &WallpaperRequest) -> Command {
         swww_resize_mode(request.fit).to_owned(),
     ];
     if let Some(screen) = &request.screen {
-        args.push("--outputs".to_owned());
-        args.push(screen.clone());
+        args.push(format!("--outputs={screen}"));
     }
-    args.push(request.path.clone());
+    push_after_options(&mut args, &request.path);
 
     Command {
         program: binary.to_owned(),
@@ -267,13 +271,11 @@ pub fn hyprpaper_spec(request: &WallpaperRequest) -> String {
 /// The hyprpaper command.
 #[must_use]
 pub fn hyprpaper_command(request: &WallpaperRequest) -> Command {
+    let mut args = vec!["hyprpaper".to_owned(), "wallpaper".to_owned()];
+    push_after_options(&mut args, &hyprpaper_spec(request));
     Command {
         program: "hyprctl".to_owned(),
-        args: vec![
-            "hyprpaper".to_owned(),
-            "wallpaper".to_owned(),
-            hyprpaper_spec(request),
-        ],
+        args,
         may_fail: false,
     }
 }

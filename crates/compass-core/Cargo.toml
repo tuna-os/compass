@@ -41,7 +41,9 @@ xkeysym = "0.2"
 # The calculator's time limit counts the evaluating thread's CPU time (`calculator`); already in
 # the tree for the Wayland crates.
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1", default-features = false, features = ["std", "time"] }
+# The calculator's time limit counts the evaluating thread's CPU time (`calculator`); already in
+# the tree for the Wayland crates. `file_read` also uses its non-blocking open.
+rustix = { version = "1.1", default-features = false, features = ["std", "time", "fs"] }
 
 [dev-dependencies]
 compass-testkit.workspace = true

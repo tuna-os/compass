@@ -345,6 +345,9 @@ pub fn start(
     let writable = vec![
         support_dir(data_dir, command),
         assets_dir(data_dir, command),
+        // What the store shipped with the extension is the author's, and it
+        // is no more a program for the host to run than what the worker wrote.
+        command.extension_dir.clone(),
     ];
     let handle = tokio::runtime::Handle::try_current().ok();
     let started = view
@@ -447,7 +450,9 @@ impl std::fmt::Debug for Launcher {
 
 /// `opts.capabilities`, as `ExtensionCommandRuntime` fills it: no browser
 /// is ever connected (ADR-0008); windows where a backend lists them; the
-/// wallpaper where a backend sets it; files where the indexer runs.
+/// wallpaper where a backend sets it; files where the indexer runs; AI where
+/// the person turned it on and set an endpoint (#531), whether or not the
+/// server is up, as Raycast answers for a plan that includes AI.
 /// Blocking: it may probe the compositor and the wallpaper daemons once.
 fn capabilities(
     shell: bool,
@@ -467,6 +472,7 @@ fn capabilities(
         file_search: files.is_some_and(|files| {
             crate::extension_files::EngineFiles::new(Arc::clone(files)).is_available()
         }),
+        ai: crate::ai::settings().available(),
     }
 }
 

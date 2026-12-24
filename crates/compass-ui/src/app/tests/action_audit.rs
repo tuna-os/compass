@@ -238,6 +238,7 @@ fn fixture() -> World {
             keywords: Vec::new(),
         }]),
         records_settings: true,
+        agent: Some("claude".into()),
         ..TestBackend::default()
     });
     let clipboard = Arc::new(FakeClipboard {
@@ -307,6 +308,7 @@ fn fixture() -> World {
         app.refresh_scripts_task(),
         app.refresh_rhai_scripts_task(),
         app.refresh_update_task(),
+        app.refresh_agent_task(),
         app.window_capabilities_task(),
         app.exchange_rates_task(),
     ]);
@@ -385,7 +387,9 @@ impl World {
             page,
             query: app.query.clone(),
             error: app.error.clone(),
-            confirm: app.confirm.is_some() || app.power_confirm.is_some(),
+            confirm: app.confirm.is_some()
+                || app.power_confirm.is_some()
+                || app.agent_confirm.is_some(),
             hud: app.hud_content().map(|hud| hud.text.clone()),
             closing: app.closing,
             panel: app.panel.as_ref().map(|panel| format!("{panel:?}")),
@@ -936,7 +940,10 @@ fn every_control_in_the_settings_view_does_something() {
         found.len() > tabs.len(),
         "the grid found too little: {found:?}"
     );
-    let rows: Vec<Row> = found
+    // Which controls the grid hits depends on text metrics, so the order it
+    // finds them in differs between machines; the inventory lists them by
+    // page, then by name.
+    let mut rows: Vec<(usize, Row)> = found
         .into_iter()
         .map(|(row, label, message)| {
             let item = format!("{message:?}");
@@ -960,13 +967,18 @@ fn every_control_in_the_settings_view_does_something() {
             };
             let mut world = settings_at(from);
             let effects = world.run(|app| app.update(message));
-            Row {
-                item: format!("{label} › {item}"),
-                effect: describe(&effects),
-                test: TEST,
-            }
+            (
+                row,
+                Row {
+                    item: format!("{label} › {item}"),
+                    effect: describe(&effects),
+                    test: TEST,
+                },
+            )
         })
         .collect();
+    rows.sort_by(|(a, x), (b, y)| a.cmp(b).then_with(|| x.item.cmp(&y.item)));
+    let rows: Vec<Row> = rows.into_iter().map(|(_, row)| row).collect();
     assert_none_dead(&rows);
     check_inventory("settings", &rows);
 }

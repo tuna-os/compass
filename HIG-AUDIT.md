@@ -5,7 +5,7 @@
 ## Inventory
 - UI definitions: none `.ui`/`.blp` — Iced code in `crates/compass-ui/src/{app,design,typography,preset,root_list,action_panel}.rs`
 - `packaging/flatpak/com.vicinae.Vicinae.{yaml,metainfo.xml,desktop}` present
-- `gsettings` via portal `org.gnome.desktop.interface font-name` + `org.freedesktop.appearance color-scheme`, not a `.gschema.xml`
+- Desktop settings via `org.freedesktop.portal.Settings` (live), `gsettings` as the fallback: `org.freedesktop.appearance color-scheme` and `accent-color` (mapped to the nearest libadwaita accent as `adw_accent_color_nearest_from_rgba` does), `org.gnome.desktop.interface font-name`, `accent-color` and `text-scaling-factor`. No `.gschema.xml`
 
 ## Findings by category (12)
 
@@ -31,6 +31,7 @@
 - No icon-only `DrawingArea` — every icon container has `text(initial)` fallback with `title`/`comment` labels via `self.font()`. Iced `a11y` via `wgpu` not `Atk`, but `text` labels are present for screen readers. No `tooltip-text` missing.
 
 ### 7. Color — 0
+- The accent follows the desktop only in the default (Adwaita) theme; a chosen theme keeps its own colours.
 - No hard-coded hex `#…` in `compass-ui` — all via `design::Palette` + `theme::Theme::palette()` + `appearance::Appearance::Light/Dark` (Adwaita light/dark). `grep -rnE '#[0-9a-f]{3,8}' crates/compass-ui` returns no matches.
 
 ### 8. Dialogs — 0

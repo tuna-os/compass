@@ -89,6 +89,9 @@ pub fn substring_match(text: &str, query: &str) -> SubstringMatch {
     let lower_text = text.to_lowercase();
     let lower_query = query.to_lowercase();
     let bytes = lower_text.as_bytes();
+    // A match starts with the query's first character, so stepping over that
+    // character keeps `from` on a boundary; one byte could land inside it.
+    let step = lower_query.chars().next().map_or(1, char::len_utf8);
     let mut has_inner = false;
     let mut from = 0usize;
 
@@ -101,7 +104,7 @@ pub fn substring_match(text: &str, query: &str) -> SubstringMatch {
             return SubstringMatch::TokenStart;
         }
         has_inner = true;
-        from = at + 1;
+        from = at + step;
     }
 
     if has_inner {

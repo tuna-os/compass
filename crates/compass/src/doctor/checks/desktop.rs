@@ -47,6 +47,26 @@ pub fn is_gnome(env: &Env) -> bool {
         .any(|name| name.eq_ignore_ascii_case("GNOME"))
 }
 
+/// Whether the environment names Tuna Desktop (`XDG_CURRENT_DESKTOP=Tuna:GNOME`).
+#[must_use]
+pub fn is_tuna_env(env: &Env) -> bool {
+    compass_platform_linux::tuna::desktop_is_tuna(env.get("XDG_CURRENT_DESKTOP"))
+}
+
+/// Whether this is a Tuna session: named by the environment or by an owner of
+/// Tuna's bus name. Checked before GNOME, since Tuna says `Tuna:GNOME`.
+pub async fn is_tuna<B: BusProbe>(env: &Env, bus: &B) -> bool {
+    is_tuna_env(env)
+        || bus
+            .name_has_owner(compass_platform_linux::tuna::SHELL_BUS_NAME)
+            .await
+            .unwrap_or(false)
+}
+
+/// What Tuna sessions are told instead of "install the extension".
+pub const TUNA_HINT: &str = "no Shell extension is needed on Tuna Desktop: access is granted in Tuna's prompt, \
+     and Compass uses its own backend for anything Tuna does not offer or you decline";
+
 /// KWin's bus name, which its scripting interface and virtual desktops are
 /// reached at.
 pub const KWIN_BUS_NAME: &str = compass_platform_linux::compositor::kwin::KWIN_SERVICE;
@@ -135,6 +155,10 @@ pub fn wlroots_compositor(env: &Env) -> Option<compass_core::hotkey_guide::Compo
 /// Which desktop this is, and GNOME Shell's version when it will tell us.
 pub async fn desktop_environment<B: BusProbe>(env: &Env, bus: &B) -> DoctorCheck {
     const NAME: &str = "desktop.environment";
+
+    if is_tuna(env, bus).await {
+        return check(NAME, DoctorStatus::Ok, format!("Tuna Desktop: {TUNA_HINT}"));
+    }
 
     if !is_gnome(env)
         && let Some(compositor) = wlroots_compositor(env)
@@ -227,6 +251,9 @@ pub async fn desktop_environment<B: BusProbe>(env: &Env, bus: &B) -> DoctorCheck
 pub async fn shell_extension<B: BusProbe>(env: &Env, bus: &B) -> DoctorCheck {
     const NAME: &str = "gnome.shell-extension";
 
+    if is_tuna(env, bus).await {
+        return tuna_windows(bus).await;
+    }
     if !is_gnome(env) {
         return check(
             NAME,
@@ -298,6 +325,37 @@ pub async fn shell_extension<B: BusProbe>(env: &Env, bus: &B) -> DoctorCheck {
     }
 }
 
+/// Tuna serves the extension's Windows contract itself, so the same probe
+/// answers whether windows work; when it does not, the advice is not to
+/// install an extension.
+async fn tuna_windows<B: BusProbe>(bus: &B) -> DoctorCheck {
+    const NAME: &str = "gnome.shell-extension";
+
+    match bus
+        .property(
+            GNOME_SHELL_BUS_NAME,
+            EXTENSION_OBJECT_PATH,
+            EXTENSION_INTERFACE,
+            "Version",
+        )
+        .await
+    {
+        Ok(Some(version)) => check(
+            NAME,
+            DoctorStatus::Ok,
+            format!("Tuna Desktop serves the window contract (v{version}); {TUNA_HINT}"),
+        ),
+        _ => check(
+            NAME,
+            DoctorStatus::Warn,
+            format!(
+                "Tuna Desktop is not serving {EXTENSION_INTERFACE} on {GNOME_SHELL_BUS_NAME} \
+                 (yet), so window switching is unavailable; {TUNA_HINT}"
+            ),
+        ),
+    }
+}
+
 async fn absent_extension<B: BusProbe>(bus: &B) -> DoctorCheck {
     const NAME: &str = "gnome.shell-extension";
 
@@ -348,6 +406,65 @@ mod tests {
     use super::*;
     use crate::doctor::bus::FakeBus;
     use crate::doctor::checks::tests::detail;
+
+    // ----- Tuna -------------------------------------------------------------
+
+    fn tuna_env() -> Env {
+        Env::from_pairs([("XDG_CURRENT_DESKTOP", "Tuna:GNOME")])
+    }
+
+    #[tokio::test]
+    async fn tuna_is_detected_by_name_or_by_bus_owner_before_gnome() {
+        assert!(is_tuna(&tuna_env(), &FakeBus::new()).await);
+        assert!(is_tuna(&gnome_env(), &FakeBus::new().with_name("org.tuna.Shell")).await);
+        assert!(!is_tuna(&gnome_env(), &FakeBus::new()).await);
+        assert!(
+            !is_tuna(
+                &Env::from_pairs([("XDG_CURRENT_DESKTOP", "KDE")]),
+                &FakeBus::new()
+            )
+            .await
+        );
+    }
+
+    #[tokio::test]
+    async fn tuna_needs_no_extension_and_says_so() {
+        let c = desktop_environment(&tuna_env(), &shell_bus("51.0")).await;
+        assert_eq!(c.status, DoctorStatus::Ok);
+        assert!(detail(&c).contains("no Shell extension is needed"));
+        assert!(detail(&c).contains("prompt"));
+
+        let c = shell_extension(&tuna_env(), &FakeBus::new()).await;
+        assert!(!detail(&c).contains("Install compass@tunaos.org"));
+        assert!(detail(&c).contains("no Shell extension is needed"));
+    }
+
+    #[tokio::test]
+    async fn tuna_serving_the_windows_contract_passes() {
+        let bus = FakeBus::new().with_property(
+            GNOME_SHELL_BUS_NAME,
+            EXTENSION_OBJECT_PATH,
+            EXTENSION_INTERFACE,
+            "Version",
+            "4",
+        );
+        let c = shell_extension(&tuna_env(), &bus).await;
+        assert_eq!(c.status, DoctorStatus::Ok);
+    }
+
+    #[tokio::test]
+    async fn gnome_without_tuna_still_gets_the_extension_advice() {
+        let bus = FakeBus::new().with_name(GNOME_SHELL_BUS_NAME);
+        let c = shell_extension(&gnome_env(), &bus).await;
+        assert!(detail(&c).contains("Install compass@tunaos.org"));
+    }
+
+    #[tokio::test]
+    async fn kde_is_not_tuna() {
+        let env = Env::from_pairs([("XDG_CURRENT_DESKTOP", "KDE")]);
+        let c = desktop_environment(&env, &FakeBus::new()).await;
+        assert!(detail(&c).contains("KDE Plasma"));
+    }
 
     // ----- desktop.environment --------------------------------------------
 

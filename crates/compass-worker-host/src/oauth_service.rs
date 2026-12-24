@@ -226,6 +226,26 @@ impl AuthorizeRequest {
     }
 }
 
+/// Whether `url` is a page a browser shows: `https`, or `http` to this
+/// computer (a provider some extensions run locally). Anything else would be
+/// opened by whichever program owns its scheme, which is not a sign-in page.
+#[must_use]
+pub fn is_web_url(url: &str) -> bool {
+    let Ok(url) = url::Url::parse(url) else {
+        return false;
+    };
+    match url.scheme() {
+        "https" => url.host().is_some(),
+        "http" => match url.host() {
+            Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            None => false,
+        },
+        _ => false,
+    }
+}
+
 /// The value of `key` in `url`'s query, decoded.
 #[must_use]
 pub fn query_value(url: &str, key: &str) -> Option<String> {
@@ -339,6 +359,10 @@ impl<A: Authorizer> tsapi::Service for AuthorizeService<A> {
                 "The authorization URL has no state parameter, so Compass cannot match the \
                  provider's redirect to it",
             )),
+            Some(request) if !is_web_url(&request.url) => Some(tsapi::reply_error(
+                id,
+                "The authorization URL must be an https address (or http on this computer)",
+            )),
             Some(_) => None,
         }
     }
@@ -348,6 +372,9 @@ impl<A: Authorizer> tsapi::Service for AuthorizeService<A> {
             return None;
         }
         let request = AuthorizeRequest::from_call(call)?;
+        if !is_web_url(&request.url) {
+            return None;
+        }
         let deferral = tsapi::Deferral::for_call(call)?;
         self.authorizer.authorize(request, &deferral);
         Some(deferral)
@@ -410,6 +437,35 @@ mod authorize_tests {
         let answer = service.handle(&call).expect("answered now");
         assert!(answer.contains("no state parameter"), "{answer}");
         assert!(recorded.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_authorize_url_that_is_not_a_web_page_is_refused() {
+        let recorded = Recorded::default();
+        let service = AuthorizeService::new(&recorded);
+        for url in [
+            "raycast://extensions/owner/name/command?state=x",
+            "compass://launch/provider/entrypoint?state=x",
+            "file:///tmp/x.html?state=x",
+            "http://example.com/authorize?state=x",
+        ] {
+            let call = call(serde_json::json!({
+                "client": {"name": "X", "description": ""},
+                "url": url,
+            }));
+            let answer = service.handle(&call).expect("answered now");
+            assert!(answer.contains("https"), "{url}: {answer}");
+            assert_eq!(service.defer(&call), None, "{url}");
+        }
+        assert!(recorded.0.lock().unwrap().is_empty());
+        for url in [
+            "https://example.com/authorize?state=x",
+            "http://localhost:8080/authorize?state=x",
+            "http://127.0.0.1:8080/authorize?state=x",
+            "http://[::1]:8080/authorize?state=x",
+        ] {
+            assert!(is_web_url(url), "{url}");
+        }
     }
 
     #[test]

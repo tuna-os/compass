@@ -16,15 +16,28 @@
 //! sandboxed. They have no application Exec to expand or fall back to.
 
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::fs::File;
 use std::path::Path;
 
 use ashpd::flatpak::Development;
+use compass_core::process_start::arg_after_options;
 use compass_platform::{AppLauncher, LaunchError, LaunchFuture, LaunchMethod};
 use compass_portals::OpenOutcome;
 use compass_xdg::DesktopEntry;
 use tokio::process::Command as TokioCommand;
 use tracing::{debug, info, warn};
+
+/// Names the variable the launcher added to its own environment to select a
+/// renderer it can run, one of [`RENDERER_FALLBACKS`]. Applications it starts
+/// are not given either of them: the choice is the launcher's, not the person's.
+pub const RENDERER_FALLBACK_ENV: &str = "COMPASS_RENDERER_FALLBACK";
+
+/// Every variable, and its value, the launcher can add to select a renderer.
+/// [`RENDERER_FALLBACK_ENV`] is inherited, so it can hold anything: nothing
+/// outside this list is taken from an application because of it.
+pub const RENDERER_FALLBACKS: [(&str, &str); 2] =
+    [("WGPU_BACKEND", "gl"), ("ICED_BACKEND", "tiny-skia")];
 
 /// Launches applications the way a Linux desktop expects.
 #[derive(Debug, Clone, Copy, Default)]
@@ -193,12 +206,19 @@ fn log_host_command(argv: &[String]) {
 #[must_use]
 pub fn host_command(program: &str) -> std::process::Command {
     if is_flatpak() {
-        let mut command = std::process::Command::new("flatpak-spawn");
-        command.args(["--host", program]);
-        command
+        flatpak_command_after_options(program)
     } else {
         std::process::Command::new(program)
     }
+}
+
+/// `flatpak-spawn --host` followed by a program whose name may come from
+/// outside the app, after the end of options when it looks like one.
+fn flatpak_command_after_options(program: &str) -> std::process::Command {
+    let mut command = std::process::Command::new("flatpak-spawn");
+    command.arg("--host");
+    arg_after_options(&mut command, program);
+    command
 }
 
 /// Check if we're running inside a Flatpak.
@@ -272,6 +292,7 @@ async fn launch_direct(exec: &[String]) -> Result<(), LaunchError> {
     cmd.stdin(std::process::Stdio::null());
     cmd.stdout(std::process::Stdio::null());
     cmd.stderr(std::process::Stdio::null());
+    remove_renderer_fallback(cmd.as_std_mut(), |name| std::env::var_os(name));
 
     debug!(?cmd, "Running direct");
 
@@ -280,9 +301,96 @@ async fn launch_direct(exec: &[String]) -> Result<(), LaunchError> {
         .map_err(|e| LaunchError::DirectFailed(e.to_string()))
 }
 
+/// Takes the launcher's own renderer choice out of the environment `command`
+/// starts with, given this process's own as `env`. A variable that does not
+/// hold the value the launcher gives it is the person's, and stays.
+fn remove_renderer_fallback(
+    command: &mut std::process::Command,
+    env: impl Fn(&str) -> Option<OsString>,
+) {
+    let Some(added) = env(RENDERER_FALLBACK_ENV) else {
+        return;
+    };
+    command.env_remove(RENDERER_FALLBACK_ENV);
+    for (name, value) in RENDERER_FALLBACKS {
+        if added == name && env(name).is_some_and(|current| current == value) {
+            command.env_remove(name);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The variables an application loses when the launcher has `env`.
+    fn removed_from_application(env: &[(&str, &str)]) -> Vec<String> {
+        let mut command = host_command("app");
+        remove_renderer_fallback(&mut command, |asked| {
+            let (_, value) = env.iter().find(|(name, _)| *name == asked)?;
+            Some(value.into())
+        });
+        command
+            .get_envs()
+            .map(|(name, value)| {
+                assert_eq!(value, None, "{name:?} was set, not removed");
+                name.to_string_lossy().into_owned()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_application_is_not_given_the_launchers_renderer() {
+        for (name, value) in RENDERER_FALLBACKS {
+            assert_eq!(
+                removed_from_application(&[(RENDERER_FALLBACK_ENV, name), (name, value)]),
+                [RENDERER_FALLBACK_ENV, name]
+            );
+        }
+    }
+
+    #[test]
+    fn an_unexpected_fallback_marker_takes_no_other_variable_from_the_application() {
+        for marker in ["PATH", "HOME", "", "WGPU_BACKEND=gl", "wgpu_backend", "A=B"] {
+            assert_eq!(
+                removed_from_application(&[
+                    (RENDERER_FALLBACK_ENV, marker),
+                    ("PATH", "/usr/bin"),
+                    ("HOME", "/home/u"),
+                    ("WGPU_BACKEND", "gl"),
+                    ("ICED_BACKEND", "tiny-skia"),
+                ]),
+                [RENDERER_FALLBACK_ENV],
+                "{marker:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_renderer_the_person_chose_reaches_the_application() {
+        for (name, value) in [("WGPU_BACKEND", "vulkan"), ("ICED_BACKEND", "wgpu")] {
+            assert!(removed_from_application(&[(name, value)]).is_empty());
+            // Even when a marker was inherited along with it.
+            assert_eq!(
+                removed_from_application(&[(RENDERER_FALLBACK_ENV, name), (name, value)]),
+                [RENDERER_FALLBACK_ENV]
+            );
+        }
+    }
+
+    #[test]
+    fn a_host_program_that_looks_like_an_option_is_after_the_separator() {
+        for value in compass_core::process_start::HOSTILE_VALUES {
+            let command = flatpak_command_after_options(value);
+            let args: Vec<_> = command
+                .get_args()
+                .map(|arg| arg.to_string_lossy())
+                .collect();
+            assert_eq!(args[0].as_ref(), "--host");
+            assert_eq!(args[1].as_ref(), "--");
+            assert_eq!(args[2].as_ref(), *value);
+        }
+    }
 
     #[test]
     fn desktop_links_use_native_uri_dispatch_not_exec_or_a_shell() {

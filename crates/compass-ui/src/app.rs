@@ -49,6 +49,9 @@ use crate::resident::{EngineLink, UiCommand, UiOutcome};
 use crate::scroll::scrollable;
 
 mod a11y;
+mod agent;
+mod ai_models;
+mod ai_search;
 mod apps;
 mod calculator;
 mod clipboard;
@@ -231,6 +234,9 @@ pub enum RootRow {
     RhaiScript(usize),
     /// A fallback offered for the query, under "Use "…" with...".
     Fallback(Fallback),
+    /// A result from a `SearchProvider2` provider, indexed into
+    /// `LauncherApp::provider_results` as `(group_index, result_index)`.
+    SearchProvider(usize, usize),
     /// A newer Compass release, held in `LauncherApp::update`.
     Update,
 }
@@ -304,6 +310,10 @@ enum Page {
     NowPlaying(crate::media_page::NowPlayingPage),
     /// Script Permissions.
     Grants(crate::grants_page::GrantsPage),
+    /// AI Models.
+    AiModels(crate::ai_models_page::AiModelsPage),
+    /// AI Search.
+    AiSearch(crate::ai_search_page::AiSearchPage),
     /// Search Tray.
     Tray(crate::tray_page::TrayPage),
     /// Browse Apps, Set Default Browser or Set Default Terminal.
@@ -384,6 +394,13 @@ pub struct LauncherApp {
     backend: Option<Arc<dyn crate::backend::ApplicationBackend>>,
     search_generation: u64,
     search_task: Option<iced::task::Handle>,
+    provider_search_task: Option<iced::task::Handle>,
+    /// External `SearchProvider2` results for the current query, grouped by provider.
+    provider_results: Vec<crate::backend::SearchProviderGroup>,
+    /// Icon files named by `SearchProvider2` results, read through the bounded reader.
+    provider_file_icons: std::collections::HashMap<String, Option<crate::icons::IconArt>>,
+    /// Discovered `SearchProvider2` providers, loaded for the settings view.
+    search_providers: Vec<crate::backend::SearchProviderSummary>,
     /// The engine answered the root search a moment ago, and assistive
     /// technology is not told until it has stood for [`RESULTS_SETTLE`]:
     /// answers that arrive close together would each change the announced
@@ -414,6 +431,9 @@ pub struct LauncherApp {
     rhai_icons: std::collections::HashMap<String, crate::extension_page::RowIcon>,
     /// Each script command's icon, as the engine resolved it, by script id.
     script_icons: std::collections::HashMap<String, compass_core::image_url::ImageUrl>,
+    /// Tray items' own icon files, read through the bounded reader by item
+    /// key; `None` when the file is not an ordinary file or is too large.
+    tray_icons: std::collections::HashMap<String, (String, Option<crate::icons::IconArt>)>,
     /// Root rows' `ImageURL`s resolved to what is drawn, by URL, warmed
     /// from `update`; `None` is a miss (or a remote image not yet here).
     url_glyphs: std::collections::HashMap<String, Option<crate::icons::Glyph>>,
@@ -517,6 +537,10 @@ pub struct LauncherApp {
     /// relative to GNOME's 11 pt default, so an unset size keeps today's sizes.
     accent: crate::accent::AccentColor,
     font_scale: f32,
+    /// The interface font size and text scaling factor `font_scale` is made
+    /// from, kept so a live change to one recomputes it with the other.
+    font_points: Option<f32>,
+    text_scale: Option<f32>,
     /// Whether a rule separates the field from the results. See
     /// [`crate::preset::Preset::field_rule`].
     field_rule: bool,
@@ -610,6 +634,11 @@ pub struct LauncherApp {
     extension_subtitles: std::collections::HashMap<String, String>,
     /// A newer Compass release, as the engine last said.
     update: Option<crate::backend::UpdateOffer>,
+    /// The default coding agent, as the engine last said; `None` hides the
+    /// agent commands and the "Ask `<agent>`" fallback.
+    agent: Option<&'static compass_core::agents::Agent>,
+    /// An agent run waiting on the person's permission.
+    agent_confirm: Option<crate::message::AgentPending>,
     /// Whether the application under the root panel runs, by its key.
     app_runtime: Option<(String, crate::backend::AppRuntimeInfo)>,
     /// The HUD shown after an action hides the launcher (`crate::hud`).
@@ -751,6 +780,8 @@ impl LauncherApp {
             power_confirm: None,
             confirm: None,
             link_confirm: None,
+            agent: None,
+            agent_confirm: None,
             parked_clipboard: None,
             open_with_return: None,
             file_mime: None,
@@ -765,6 +796,10 @@ impl LauncherApp {
             backend: None,
             search_generation: 0,
             search_task: None,
+            provider_search_task: None,
+            provider_results: Vec::new(),
+            provider_file_icons: std::collections::HashMap::new(),
+            search_providers: Vec::new(),
             results_settling: false,
             link: None,
             exit_on_engine_disconnect: false,
@@ -779,6 +814,7 @@ impl LauncherApp {
             provider_scope: None,
             rhai_icons: std::collections::HashMap::new(),
             script_icons: std::collections::HashMap::new(),
+            tray_icons: std::collections::HashMap::new(),
             url_glyphs: std::collections::HashMap::new(),
             remote_files: std::collections::HashMap::new(),
             remote_requested: std::collections::BTreeSet::new(),
@@ -829,6 +865,8 @@ impl LauncherApp {
             geometry: design::GEOMETRY,
             accent: crate::accent::AccentColor::default(),
             font_scale: 1.0,
+            font_points: None,
+            text_scale: None,
             field_rule: false,
             tint: false,
             subtitles: true,
@@ -893,6 +931,7 @@ impl LauncherApp {
             | RootRow::Script(_)
             | RootRow::RhaiScript(_)
             | RootRow::Fallback(_)
+            | RootRow::SearchProvider(_, _)
             | RootRow::Calculator
             | RootRow::Update => None,
         }
@@ -981,6 +1020,7 @@ impl LauncherApp {
             | Message::BackdropPressed => self.lifecycle_message(message),
             Message::AppearanceChanged(_)
             | Message::TypographyChanged(_)
+            | Message::InterfaceChanged(_)
             | Message::ThemePreview(_)
             | Message::ThemeCommit
             | Message::ThemeCancel => self.appearance_message(message),
@@ -988,6 +1028,7 @@ impl LauncherApp {
             Message::QueryChanged(_)
             | Message::ClockTick
             | Message::SearchCompleted { .. }
+            | Message::ProviderSearchCompleted { .. }
             | Message::ResultsSettled(_)
             | Message::ResultSelected(_)
             | Message::ResultClicked(_)
@@ -995,6 +1036,7 @@ impl LauncherApp {
             | Message::LaunchSelected
             | Message::Launched(_)
             | Message::CatalogGeneration(_) => self.search_message(message),
+            Message::SearchProvidersLoaded(result) => self.search_providers_loaded(result),
             Message::RootItemEdited(result) => self.root_item_edited(result),
             Message::Dismiss => self.conceal(),
             Message::ShortcutActivated(_) => Task::none(),
@@ -1098,6 +1140,9 @@ impl LauncherApp {
             Message::UpdateStatusLoaded(_) | Message::UpdateSkipped(..) => {
                 self.release_check_message(message)
             }
+            Message::AgentLoaded(_)
+            | Message::AgentRan(..)
+            | Message::AgentConfirmAnswered { .. } => self.agent_message(message),
             Message::LaunchFetched(_)
             | Message::ExtensionSubtitlesLoaded(_)
             | Message::PreferencesOpened { .. } => self.launch_message(message),
@@ -1140,6 +1185,16 @@ impl LauncherApp {
             | Message::GrantsQueryChanged(_)
             | Message::GrantSelected(_)
             | Message::GrantRevoked(_) => self.grants_message(message),
+            Message::AiModelsLoaded(_)
+            | Message::AiModelsQueryChanged(_)
+            | Message::AiModelSelected(_)
+            | Message::AiDefaultModelSet(_) => self.ai_models_message(message),
+            Message::AiSearchQueryChanged(_)
+            | Message::AiSearchAnswered { .. }
+            | Message::AiSearchSelected(_)
+            | Message::AiSearchSourceOpened(_)
+            | Message::AiSearchIndexDeleted(_)
+            | Message::AiSearchIndexRebuilt(_) => self.ai_search_message(message),
             Message::TrayItemsLoaded(_)
             | Message::TrayMenuLoaded { .. }
             | Message::TrayQueryChanged(_)
@@ -1194,6 +1249,9 @@ impl LauncherApp {
                     return task;
                 }
                 if let Some(task) = self.back_from_alias_form() {
+                    return task;
+                }
+                if let Some(task) = self.back_from_agent_prompt() {
                     return task;
                 }
                 if let Some(task) = self.back_to_settings() {

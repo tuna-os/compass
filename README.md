@@ -91,7 +91,9 @@ Compass draws as a layer surface, not as a window. On GNOME it uses portals and 
 or dark mode live. X11 is not a target.
 
 **Nothing phones home.** Compass has no telemetry and no news feed. It checks this repository's
-GitHub releases for updates, and you can turn that check off.
+GitHub releases for updates, and you can turn that check off. The few other requests it makes on
+its own, such as a website's icon for a link you copied, are listed with their switches under
+[Privacy](docs/getting-started.md#privacy).
 
 **Tested where it runs.** The Rust port covers 152 of 152 feature rows in the
 [parity ledger](docs/rust-engine/PARITY.md) (`python3 scripts/ci/parity-score.py`). A Bluefin VM
@@ -102,15 +104,20 @@ tier boots GNOME, installs the Flatpak and drives the real launcher on every nig
 
 ### Flatpak (recommended)
 
-Compass is published in the TunaOS Flatpak remote:
+Compass is published on [FlatPark](https://flatpark.org/apps/org.tunaos.compass). Its runtime
+comes from Flathub, so add both remotes:
 
 ```sh
-flatpak remote-add --if-not-exists tuna-os https://tunaos.org/flatpak/tuna-os.flatpakrepo
-flatpak install tuna-os org.tunaos.compass
+flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak remote-add --if-not-exists flatpark https://dl.flatpark.org/flatpark.flatpakrepo
+flatpak install flatpark org.tunaos.compass
 ```
 
+TunaOS no longer uses its old `tuna-os` remote (`tunaos.org/flatpak`). If you installed Compass
+from it, install it again from FlatPark (`flatpak install --reinstall flatpark org.tunaos.compass`).
+
 TunaOS images install Compass for you on the Wayland desktops (GNOME, KDE, COSMIC, niri and
-Tuna Desktop; not XFCE or Pantheon, which start X11 sessions), from this remote, on the first
+Tuna Desktop; not XFCE or Pantheon, which start X11 sessions), from FlatPark, on the first
 start with a network. The declaration is `[flatpak_preinstall]` in
 [tuna-os/tunaOS](https://github.com/tuna-os/tunaOS).
 
@@ -200,7 +207,7 @@ Quick start:
 
 ```sh
 make dev                 # build and run the launcher
-make check-rust          # what Rust CI runs: fmt, clippy -D warnings, tests
+make check-rust          # fmt, clippy -D warnings, tests (CI runs more: docs/DEVELOPMENT.md)
 just bench-compare       # the Compass-versus-Vicinae benchmarks
 ```
 
