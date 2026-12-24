@@ -4,6 +4,8 @@
 //! Each page's body is drawn by that page's module; this module lays them
 //! out in the card and holds the row and heading helpers they share.
 
+mod ai;
+mod hints;
 use super::icons::shortcut_url;
 use super::{
     Alignment, AppItem, Border, Color, Element, Fallback, LauncherApp, Length, Message, Padding,
@@ -177,6 +179,7 @@ impl LauncherApp {
     #[allow(clippy::too_many_lines)]
     pub(super) fn search_field(&self) -> (&str, &str, Option<OnInput>) {
         match &self.page {
+            Page::Ai(_) => ("Ask Compass to do something…", "", None),
             Page::Root => (
                 self.provider_scope
                     .as_ref()
@@ -509,6 +512,8 @@ impl LauncherApp {
             self.store_body(page)
         } else if let Page::StoreDetail(page) = &self.page {
             self.store_detail_body(page)
+        } else if let Page::Ai(page) = &self.page {
+            self.ai_body(page)
         } else if let Page::Clipboard(page) = &self.page {
             self.clipboard_body(page)
         } else if let Some(err) = &self.error {
@@ -689,14 +694,13 @@ impl LauncherApp {
 
         // At the root the status bar stays on the card: the list scrolls in
         // what the card has left, rather than pushing the bar off its foot.
-        let root_footer = matches!(self.page, Page::Root)
-            && self.confirm.is_none()
-            && self.power_confirm.is_none();
+        let (root_footer, hint) = hints::root_state(self);
         let body: Element<Message> = if root_footer {
             let room = f32::from(geometry.card_max_height)
                 - 2.0 * f32::from(geometry.card_padding)
                 - f32::from(geometry.field_height)
                 - preview::FOOTER_HEIGHT
+                - hints::room(hint.is_some())
                 - if self.field_rule { 1.0 } else { 0.0 };
             container(body).max_height(room).into()
         } else {
@@ -724,6 +728,7 @@ impl LauncherApp {
         } else {
             column![field, body].width(Length::Fill)
         };
+        let card_content = hints::with_hint(self, card_content, hint);
         // The root search's status bar: the clock as its title, as
         // `scheduleNextClockTick` sets the navigation title, and on the
         // right what Enter does and how to reach the other actions, as

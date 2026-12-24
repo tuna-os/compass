@@ -228,6 +228,12 @@ ADR-0022 §1 chose the route; these are the crates under it. All are MIT OR Apac
 | A text field's characters, as a screen reader moves through them | `unicode-segmentation` 1 (already in the tree under Iced's text stack) | **Used**: AccessKit wants each character's length, and a character is a grapheme cluster, not a byte or a `char`. |
 | Reading the tree back in a test, as Orca would | `atspi` 0.29's client proxies (dev only, already under `accesskit_unix`); `pyatspi` | **`atspi` used** (`compass-a11y-linux/tests/private_bus.rs`) under `dbus-run-session`, with the system's `at-spi-bus-launcher` and `at-spi2-registryd`. `pyatspi` would make a Rust test depend on Python bindings. |
 
+## Agent Client Protocol (2026-12-04)
+
+| Job | Candidate | Decision |
+| --- | --- | --- |
+| Driving a local agent CLI from the launcher | `agent-client-protocol` 5.6.1 with its `process` feature and schema crate | **Used** in `compass-acp::acp`. It owns spawning, JSON-RPC framing and the v1 request types; `opencode acp` is the first provider. Its `rust-version` is 1.88, under the workspace's 1.89. No hand-rolled framing. One connection per turn avoids a long-lived child and still resumes via `session/load`; the cost is one spawn per prompt. |
+
 ## Local AI (#531, 2026-12-15)
 
 | Need | Crate | Decision |

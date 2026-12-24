@@ -48,6 +48,24 @@ const SITES: &[Site] = &[
         why: "the first word of the desktop file is the program, not an option",
     },
     Site {
+        path: "crates/compass-platform-linux/src/host_programs.rs",
+        call: "Command::new(\"flatpak-spawn\")",
+        builder: None,
+        why: "the fixed host helper for ACP agents; program and args follow -- after --host, --env and --directory",
+    },
+    Site {
+        path: "crates/compass-platform/src/host_programs.rs",
+        call: "Command::new(&self.program);",
+        builder: None,
+        why: "the direct-spawn host boundary; command lines are parsed into program and args, with -- before the program in the Flatpak",
+    },
+    Site {
+        path: "crates/compass-platform/src/install.rs",
+        call: "Command::new(&self.program);",
+        builder: None,
+        why: "the plan is built by host_command(\"flatpak\") with a validated app id",
+    },
+    Site {
         path: "crates/compass-sandbox/src/bin/exec.rs",
         call: "Command::new(program).args(program_args).exec();",
         builder: Some("main"),

@@ -178,6 +178,8 @@ pub enum Message {
     WindowsQueryChanged(String),
     /// The engine answered a power or media command.
     BuiltinCommandDone(Result<(), String>),
+    /// A first-run hint in the root list was dismissed.
+    HintDismissed,
     /// Now Playing's players arrived.
     NowPlayingLoaded(Result<Vec<crate::backend::MediaPlayerRow>, String>),
     /// Now Playing's filter changed.
@@ -304,6 +306,8 @@ pub enum Message {
     DefaultAppsLoaded(Result<Vec<crate::backend::DefaultAppRow>, String>),
     /// A default picker's choice was written, or could not be.
     DefaultAppSet(Result<(), String>),
+    /// The AI conversation, when the person opted in.
+    Ai(crate::ai_page::AiMessage),
     /// The engine's catalog generation, asked on every summon: when it moved,
     /// applications or extensions were installed or removed.
     CatalogGeneration(Result<u64, String>),

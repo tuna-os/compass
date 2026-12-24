@@ -4251,3 +4251,21 @@ socket (`on_sway_with_a_hyprland_socket_windows_learn_their_pid_and_workspace`).
 7. **Flatpak.** Nothing beyond `--socket=wayland` is needed, and nothing can add more: a compositor
    that honours `wp_security_context_v1` may hide data-control and foreign-toplevel from a
    sandboxed client, and the features above then degrade as if the compositor lacked them.
+8. **AI mode.** Upstream Vicinae has no AI launcher mode. Compass adds an opt-in one: an ACP
+   agent installed on the host, using its own login, answers a prompt that contains only context
+   the person attached — a selected file's metadata or a clipboard excerpt requested with the
+   Clipboard chip; clipboard is never attached automatically. It proposes a reader app, a
+   wallpaper change, an itinerary, an already-installed app, a file search or a Settings page;
+   nothing runs until the person confirms that action. Threads are stored locally with 0600
+   permissions, and remote access, coding worktrees and a bundled model are out of scope. A turn
+   has a 60-second limit and can be cancelled from the prompt row.
+   The AI page detects installed host ACP CLIs (`opencode`, `claude-agent-acp`, `codex-acp`)
+   through `compass_platform::HostPrograms`, so the Flatpak build finds and starts them via
+   `flatpak-spawn --host` rather than the sandbox `PATH`; it also offers a custom command, keeps a
+   browsable thread list with deletion, and asks for consent before the first turn. Compass denies
+   every ACP permission request, passes a deny-all tool configuration to OpenCode, and states
+   plainly in the consent notice that other agents keep their own permissions and may run commands
+   on their own. The agent starts in a 0700 directory under the XDG state home, never in a shared
+   temporary directory, so project configuration cannot be planted by another local user.
+   Each suggestion kind has its own confirm question and runs only after the click; unknown kinds
+   and invalid calendar dates are refused, and Compass stores no agent credentials.

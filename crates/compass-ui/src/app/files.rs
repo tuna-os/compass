@@ -45,6 +45,9 @@ impl LauncherApp {
                 {
                     page.selected = position;
                     page.refresh_preview();
+                    self.last_file = page
+                        .selected_row()
+                        .map(|row| (row.path.clone(), row.name.clone()));
                 }
                 self.open_selected_file(false)
             }

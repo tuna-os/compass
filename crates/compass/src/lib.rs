@@ -318,6 +318,7 @@ fn run_on(cli: Cli, front_end: Option<FrontEnd>) -> Result<ExitCode> {
             favicon_service,
             close_on_focus_loss,
             launcher_hotkey,
+            ai_enabled,
         ) = match compass_core::Config::load() {
             Ok(config) => {
                 let appearance = config.launcher().appearance();
@@ -353,6 +354,7 @@ fn run_on(cli: Cli, front_end: Option<FrontEnd>) -> Result<ExitCode> {
                     compass_core::favicon::Service::from_config(config.favicon_service()),
                     config.launcher().close_on_focus_loss(),
                     config.launcher().hotkey().to_owned(),
+                    config.launcher().ai_enabled(),
                 )
             }
             Err(error) => {
@@ -379,6 +381,7 @@ fn run_on(cli: Cli, front_end: Option<FrontEnd>) -> Result<ExitCode> {
                     compass_core::favicon::Service::default(),
                     compass_core::config::DEFAULT_CLOSE_ON_FOCUS_LOSS,
                     compass_core::config::DEFAULT_HOTKEY.to_owned(),
+                    compass_core::config::DEFAULT_AI_ENABLED,
                 )
             }
         };
@@ -451,6 +454,9 @@ fn run_on(cli: Cli, front_end: Option<FrontEnd>) -> Result<ExitCode> {
             config_link,
             theme: theme_choice,
             launcher: std::sync::Arc::new(compass_platform_linux::LinuxLauncher),
+            installer: std::sync::Arc::new(compass_platform_linux::LinuxInstaller),
+            host_programs: std::sync::Arc::new(compass_platform_linux::LinuxHostPrograms),
+            ai_enabled,
             backend,
             clipboard,
             windows,
@@ -497,6 +503,9 @@ fn run_on(cli: Cli, front_end: Option<FrontEnd>) -> Result<ExitCode> {
             favicon_service,
             remote_icons: true,
             onboarding: onboarding_due(),
+            onboarding_hints: !compass_core::onboarding::disabled_by(
+                std::env::var_os(compass_core::onboarding::DISABLE_ENV).as_deref(),
+            ),
             ..compass_ui::AppFlags::default()
         };
 

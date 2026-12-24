@@ -361,7 +361,6 @@ sidebar page, so a control is audited without anyone naming it.
 | General › Changed("launcher.close_on_focus_loss", Bool(true)) | changes Settings; calls engine.settings_set | `every_control_in_the_settings_view_does_something` |
 | General › Changed("launcher.pop_to_root_on_close", Bool(true)) | changes Settings; calls engine.settings_set | `every_control_in_the_settings_view_does_something` |
 | General › Changed("launcher.quick_launch", Bool(false)) | changes Settings; calls engine.settings_set | `every_control_in_the_settings_view_does_something` |
-| General › LoginStartToggled(true) | calls engine.login; calls engine.login_changes | `every_control_in_the_settings_view_does_something` |
 | General › Record(Setting("launcher.hotkey")) | changes Settings | `every_control_in_the_settings_view_does_something` |
 | General › SidebarSelected(0) | changes Settings | `every_control_in_the_settings_view_does_something` |
 | General › SidebarSelected(1) | changes Settings | `every_control_in_the_settings_view_does_something` |

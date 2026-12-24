@@ -431,6 +431,18 @@ pub fn catalog() -> Vec<Setting> {
                 "Ask Compass's GitHub releases, at most every six hours, whether a newer version is out.",
             )
             .kind(Kind::Toggle, json!(crate::config::DEFAULT_CHECK_FOR_UPDATES)),
+        Setting::new("launcher.ai_enabled", core(General), "AI")
+            .label(
+                "Enable AI mode",
+                "Offer agent-backed conversations in the launcher. Selected file names and clipboard text are sent to the agent and its model provider.",
+            )
+            .kind(Kind::Toggle, json!(crate::config::DEFAULT_LAUNCHER_AI_ENABLED)),
+        Setting::new("launcher.ai_provider", core(General), "AI")
+            .label(
+                "AI agent command",
+                "The local ACP command Compass starts for AI turns. Leave as opencode to use the default agent.",
+            )
+            .kind(Kind::Text, json!(crate::config::DEFAULT_AI_PROVIDER)),
         Setting::new("launcher.clock.enabled", core(General), "Clock")
             .label("Show the clock", "The time, in the root search's status bar.")
             .kind(Kind::Toggle, json!(crate::config::DEFAULT_CLOCK_ENABLED)),

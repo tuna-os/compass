@@ -222,7 +222,7 @@ fn flatpak_command_after_options(program: &str) -> std::process::Command {
 }
 
 /// Check if we're running inside a Flatpak.
-fn is_flatpak() -> bool {
+pub(crate) fn is_flatpak() -> bool {
     Path::new("/.flatpak-info").exists()
 }
 

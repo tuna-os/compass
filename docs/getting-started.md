@@ -354,7 +354,7 @@ Compass reads theme files in the same format as Vicinae, so a Vicinae theme work
 
 ## Privacy
 
-Compass sends no telemetry. On its own, it makes three kinds of request:
+Compass sends no telemetry. On its own, it makes four kinds of request:
 
 - It asks Compass's GitHub releases whether a newer version is out, at most every six hours. Turn
   this off with **Check for updates** in Settings, or `launcher.check_for_updates` in the
@@ -374,6 +374,10 @@ Compass sends no telemetry. On its own, it makes three kinds of request:
   kept in `$XDG_CACHE_HOME/compass/images` and not asked for again. To stop it, set
   `"favicon_service": "none"` in `compass.json` and restart Compass; links then show a generic
   icon. `"google"` asks Google's favicon service instead.
+- If you turn on **Enable AI mode** (`launcher.ai_enabled`), a prompt you submit and any context
+  you attach — a selected file's name and path, or a clipboard excerpt — go to the ACP agent
+  command you configured (`launcher.ai_provider`) and its model provider. Clipboard is never
+  attached automatically, and the agent runs with its own permissions. This is off by default.
 
 Everything else happens only when you ask for it, such as browsing the Vicinae Store or the
 Raycast Store and installing an extension. What an installed extension does is up to it.

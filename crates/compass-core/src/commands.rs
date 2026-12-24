@@ -100,6 +100,8 @@ pub enum CommandKind {
     SearchTray,
     /// The settings view: every setting of `compass.json`, by page.
     OpenSettings,
+    /// The agent-backed AI conversation page.
+    AiChat,
     /// Open the default coding agent with a prompt ([`crate::agents`]): its
     /// desktop app, or its CLI in a terminal. Offered only once an agent is
     /// chosen and installed.
@@ -714,6 +716,7 @@ impl CommandKind {
             | Self::AiSearch
             | Self::SearchTray
             | Self::OpenSettings
+            | Self::AiChat
             | Self::Compass(_) => Tile::Accent,
             Self::NowPlaying
             | Self::Media(_)

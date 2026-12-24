@@ -29,6 +29,7 @@ has the full rules.
 | `compass-search` | Fuzzy matching: the matcher and the weighted-field searchable trait every list uses. |
 | `compass-xdg` | Desktop entries, MIME associations, XDG directories and terminals. |
 | `compass-ai` | The local AI client, off by default: talks to the OpenAI-compatible endpoint the user configures, refuses one that is not on this computer unless remote use is allowed, and keeps AI Search's passage index. |
+| `compass-acp` | The opt-in AI launcher mode's ACP adapter: one-turn conversations with a host agent CLI, answer parsing, `.ics` generation and versioned local thread storage. |
 
 ## Storage
 
