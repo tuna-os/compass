@@ -8,8 +8,8 @@
 //! All state lives on Rune's event thread. The engine's commands reach it from
 //! a thread of their own, through [`OverlayHandle::update`].
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use compass_ui::design::{Geometry, Palette, Rgb};
 use compass_ui::{AppFlags, EngineLink, RunError};
@@ -41,6 +41,9 @@ pub struct Launcher {
     geometry: Geometry,
     link: Option<EngineLink>,
     surface: Option<Box<dyn Surface>>,
+    /// Why the surface went, if that ends the process. [`run`] reads it once
+    /// the event loop, which owns the launcher, has returned.
+    fatal: Arc<Mutex<Option<String>>>,
 }
 
 /// What a surface calls once it has news of a show: whether a frame of it
@@ -124,6 +127,7 @@ impl Launcher {
                 .scaled_text(flags.text_scale.unwrap_or(1.0)),
             link: flags.link.clone(),
             surface: None,
+            fatal: Arc::default(),
         }
     }
 
@@ -152,6 +156,14 @@ impl Launcher {
 
     /// Decides about `event` and does what that calls for.
     pub fn handle(&mut self, event: Event) {
+        if let Event::Lost(reason) = &event
+            && self.link.is_none()
+        {
+            self.fatal
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get_or_insert_with(|| reason.clone());
+        }
         let was_visible = self.presence.is_visible();
         let actions = self.presence.on(event);
         // However it went, asked for or not.
@@ -294,9 +306,11 @@ fn color(rgb: Rgb) -> Color {
 ///
 /// [`RunError::Start`] when Rune's event loop cannot start, and
 /// [`RunError::Stopped`] when it fails under a running launcher, as when the
-/// connection to the compositor is lost.
+/// connection to the compositor is lost, or when a launcher without an engine
+/// loses its surface.
 pub fn run(flags: AppFlags) -> Result<(), RunError> {
     let launcher = Launcher::new(&flags);
+    let fatal = Arc::clone(&launcher.fatal);
     let overlay_spec = OverlaySpec::new(NAMESPACE, (0.0, 0.0), view)
         .options(OverlayOptions {
             placement: Some(OverlayPlacement::FullScreen),
@@ -343,7 +357,11 @@ pub fn run(flags: AppFlags) -> Result<(), RunError> {
         } else {
             RunError::Start(error)
         }
-    })
+    })?;
+    match fatal.lock().unwrap_or_else(PoisonError::into_inner).take() {
+        Some(reason) => Err(RunError::Stopped(reason)),
+        None => Ok(()),
+    }
 }
 
 /// Passes the engine's commands to the window, and its hanging up.

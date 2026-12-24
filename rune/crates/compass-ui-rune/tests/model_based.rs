@@ -335,6 +335,19 @@ fn escape_hides_a_driven_launcher_and_ends_an_undriven_one() {
     assert_eq!(undriven.on(Event::Escape), [Action::Quit]);
 }
 
+/// Nothing could show it again, and it would go on holding the launcher lease.
+#[test]
+fn an_undriven_launcher_that_loses_its_surface_ends() {
+    for presented in [false, true] {
+        let mut undriven = Presence::new(false, false);
+        assert_eq!(undriven.open(), [Action::Show(1)]);
+        if presented {
+            assert!(undriven.on(Event::Presented(1)).is_empty());
+        }
+        assert_eq!(undriven.on(Event::Lost("gone".to_owned())), [Action::Quit]);
+    }
+}
+
 #[test]
 fn only_a_launcher_that_belongs_to_its_engine_ends_with_it() {
     let mut child = Presence::new(true, true);

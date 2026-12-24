@@ -125,6 +125,8 @@ impl Presence {
             }
             // About a surface that has since been replaced or let go.
             Event::Presented(_) | Event::Hidden(_) => Vec::new(),
+            // Nothing could show it again.
+            Event::Lost(_) if !self.driven => vec![Action::Quit],
             Event::Lost(_) if self.surface == Surface::Closing => {
                 self.settle(Surface::Hidden, UiOutcome::Hidden)
             }
