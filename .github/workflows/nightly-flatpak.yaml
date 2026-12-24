@@ -3,6 +3,11 @@
 # bundles and publishes a prerelease. Stable stays on main: publish-flatpak.yaml
 # and auto-release.yaml are deliberately untouched.
 #
+# Prerequisite: `testing` must contain the Nightly Flatpak files added by this
+# PR (manifest, .desktop, .metainfo.xml and COMPASS_APP_ID in
+# install-rust-engine.sh), because the called workflow checks out `testing` for
+# both the scripts and the manifest. Do not enable the schedule before then.
+#
 # Creating a release with GITHUB_TOKEN does not trigger workflows, so this lane
 # cannot loop back into itself or into the stable publish lane.
 name: Nightly Flatpak
@@ -65,6 +70,9 @@ jobs:
           (cd dist && sha256sum "$NIGHTLY_ID"-*.flatpak) > dist/SHA256SUMS
           rm -rf dist/x86_64 dist/aarch64
           echo "tag=nightly-$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+          tested_sha="$(git ls-remote origin refs/heads/testing | cut -f1)"
+          test -n "$tested_sha"
+          echo "tested_sha=$tested_sha" >> "$GITHUB_OUTPUT"
           cat dist/SHA256SUMS
 
       - name: Upload the nightly bundles
@@ -79,7 +87,7 @@ jobs:
         uses: softprops/action-gh-release@v2.6.2  # zizmor: ignore[superfluous-actions] keep the nightly release identical to the stable lane
         with:
           tag_name: ${{ steps.nightly.outputs.tag }}
-          target_commitish: ${{ github.sha }}
+          target_commitish: ${{ steps.nightly.outputs.tested_sha }}
           name: Nightly ${{ steps.nightly.outputs.tag }}
           body: |
             Nightly Flatpak built from the `testing` branch. Unstable, and not
@@ -91,3 +99,17 @@ jobs:
           files: |
             dist/*.flatpak
             dist/SHA256SUMS
+
+      # Artifacts expire after three days; prune old prereleases so the
+      # releases page (and the git tag list) does not grow without bound.
+      - name: Keep the last 7 nightly releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq '.[] | select(.tag_name | startswith("nightly-")) | .tag_name' \
+            | tail -n +8 \
+            | while read -r tag; do
+                gh release delete "$tag" --yes --cleanup-tag
+              done
