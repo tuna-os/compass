@@ -71,8 +71,12 @@ def main():
         ledger = {
             k: {"verdict": o["verdict"], **({"why": first_line(o.get("detail"))}
                                             if not o["pass"] else {}),
-                **{env: previous[k][env] for env in ("flatpak", "also")
-                   if env in previous.get(k, {})}}
+                **{field: previous[k][field]
+                   for field in ("flatpak", "also", "network_dependent")
+                   if field in previous.get(k, {})},
+                **({"why": previous[k]["why"]}
+                   if o["pass"] and "also" in previous.get(k, {})
+                   and "why" in previous[k] else {})}
             for k, o in sorted(outcomes.items())
         }
         args.expected.write_text(json.dumps(ledger, indent=2, ensure_ascii=False) + "\n")
