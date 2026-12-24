@@ -46,8 +46,7 @@ pub(super) fn with_hint<'a>(
             ]
             .spacing(8)
             .align_y(Alignment::Center)
-            .padding(Padding::new(4.0).left(10).right(10))
-            .into(),
+            .padding(Padding::new(4.0).left(10).right(10)),
         );
     }
     card_content
