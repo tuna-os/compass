@@ -519,6 +519,7 @@ impl AppIndexBuilder {
             scan,
             hidden,
             window_capabilities: crate::window_switcher::Capabilities::default(),
+            agent: None,
         }
     }
 
@@ -741,6 +742,8 @@ pub struct AppIndex {
     /// What the compositor's window manager can do, which decides the
     /// window-management commands root search offers; none until told.
     window_capabilities: crate::window_switcher::Capabilities,
+    /// The default coding agent, when one is chosen and installed.
+    agent: Option<&'static crate::agents::Agent>,
 }
 
 /// One row of a root search over applications and commands.
@@ -807,12 +810,35 @@ pub struct ApplicationRootHit<'a> {
     pub entrypoint_id: &'a str,
 }
 
+/// Whether root search offers `kind` with `agent` the default coding agent:
+/// the agent commands only when there is one, every other command always.
+#[must_use]
+pub const fn command_offered_with_agent(
+    kind: crate::commands::CommandKind,
+    agent: Option<&'static crate::agents::Agent>,
+) -> bool {
+    use crate::commands::CommandKind;
+    !matches!(kind, CommandKind::AskAgent | CommandKind::OpenAgent) || agent.is_some()
+}
+
 impl AppIndex {
     /// Sets what the window manager can do: root search offers Switch
     /// Workspaces and the toggles only where the C++
     /// `WindowManagementExtension` registers them.
     pub fn set_window_capabilities(&mut self, caps: crate::window_switcher::Capabilities) {
         self.window_capabilities = caps;
+    }
+
+    /// Sets the default coding agent: root search offers Ask Agent and Open
+    /// Agent only while there is one ([`crate::agents`]).
+    pub fn set_agent(&mut self, agent: Option<&'static crate::agents::Agent>) {
+        self.agent = agent;
+    }
+
+    /// What [`Self::set_agent`] last set.
+    #[must_use]
+    pub const fn agent(&self) -> Option<&'static crate::agents::Agent> {
+        self.agent
     }
 
     /// What [`Self::set_window_capabilities`] last set.
@@ -972,7 +998,7 @@ impl AppIndex {
                             crate::window_switcher::command_offered(
                                 command.kind,
                                 self.window_capabilities,
-                            )
+                            ) && command_offered_with_agent(command.kind, self.agent)
                         })
                         .map(|command| RootHit::Command {
                             command,

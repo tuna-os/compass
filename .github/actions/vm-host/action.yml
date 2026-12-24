@@ -17,7 +17,7 @@ inputs:
       change behaviour without a commit of ours. Bump deliberately; when corral
       cuts a release containing vmtest, this should become that tag.
     required: false
-    default: 81529beffa1d108dd18fbc116c0afb90f0a5c630
+    default: ebd468a5a796483b00ce9eeb62c12f47471c1ab2
 
 runs:
   using: composite
@@ -86,7 +86,9 @@ runs:
 
     - uses: actions/setup-go@v5.6.0  # zizmor: ignore[unpinned-uses] locked in .github/workflows/actions.lock because vm-tier.yaml calls this action as $/
       with:
-        go-version: '1.26'
+        # At least the `go` line in the pinned corral's go.mod, or the install
+        # below refuses to build it.
+        go-version: '1.27.5'
 
     - name: Install corral
       shell: bash

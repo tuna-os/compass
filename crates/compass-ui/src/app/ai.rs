@@ -2,7 +2,7 @@
 
 use super::{LauncherApp, Message, Page, Task};
 use crate::ai_page::{AI_PROMPT, AiMessage, AiPage};
-use compass_ai::{AiEvent, ContextChip, Provider, SuggestionKind, ThreadStore};
+use compass_acp::{AiEvent, ContextChip, Provider, SuggestionKind, ThreadStore};
 
 /// Whole sentences shown for outcomes and failures.
 const STORE_FAILED: &str = "Conversations could not be opened.";
@@ -44,17 +44,13 @@ impl LauncherApp {
             }
         };
         let mut page = AiPage::new(store);
-        page.set_providers(self.configured_provider().command);
+        page.set_providers(self.configured_provider().command, &*self.host_programs);
         if let Some(file) = self.last_file.clone() {
             page.context = Some(file_chip(&file.0, &file.1));
         }
         page.refresh_threads();
         self.page = Page::Ai(page);
-        let tasks: Vec<Task<Message>> = vec![
-            self.ai_clipboard_task(),
-            iced::widget::operation::focus(AI_PROMPT),
-        ];
-        Task::batch(tasks)
+        iced::widget::operation::focus(AI_PROMPT)
     }
 
     /// Attaches the first clipboard row as an excerpt, never its file contents.
@@ -219,7 +215,7 @@ impl LauncherApp {
         if !page.consented {
             return Task::none();
         }
-        if let Err(error) = page.ensure_engine() {
+        if let Err(error) = page.ensure_engine(std::sync::Arc::clone(&self.host_programs)) {
             page.status = Some(error);
             return Task::none();
         }
@@ -252,7 +248,7 @@ impl LauncherApp {
             match event {
                 AiEvent::Answer { text, .. } => {
                     page.turns.push(crate::ai_page::ChatTurn {
-                        role: compass_ai::Role::Assistant,
+                        role: compass_acp::Role::Assistant,
                         text,
                     });
                 }
@@ -339,6 +335,18 @@ impl LauncherApp {
                             return Err(STORE_FAILED.to_owned());
                         };
                         let directory = home.join("compass").join("ai");
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::DirBuilderExt as _;
+                            std::fs::DirBuilder::new()
+                                .recursive(true)
+                                .mode(0o700)
+                                .create(&directory)
+                                .map_err(|error| {
+                                    format!("The calendar file could not be created: {error}")
+                                })?;
+                        }
+                        #[cfg(not(unix))]
                         std::fs::create_dir_all(&directory).map_err(|error| {
                             format!("The calendar file could not be created: {error}")
                         })?;
@@ -347,6 +355,24 @@ impl LauncherApp {
                             .map(|part| part.to_string_lossy().into_owned())
                             .unwrap_or_else(|| "event.ics".to_owned());
                         let path = directory.join(safe);
+                        #[cfg(unix)]
+                        {
+                            use std::io::Write as _;
+                            use std::os::unix::fs::OpenOptionsExt as _;
+                            let mut file = std::fs::OpenOptions::new()
+                                .write(true)
+                                .create(true)
+                                .truncate(true)
+                                .mode(0o600)
+                                .open(&path)
+                                .map_err(|error| {
+                                    format!("The calendar file could not be written: {error}")
+                                })?;
+                            file.write_all(ics.as_bytes()).map_err(|error| {
+                                format!("The calendar file could not be written: {error}")
+                            })?;
+                        }
+                        #[cfg(not(unix))]
                         std::fs::write(&path, ics).map_err(|error| {
                             format!("The calendar file could not be written: {error}")
                         })?;
@@ -424,7 +450,7 @@ pub(super) fn open_installed_app(app: &LauncherApp, app_id: &str) -> Option<Task
 mod tests {
     use super::*;
     use crate::app::test_support::task_messages;
-    use compass_ai::{Suggestion, SuggestionKind, Thread, ThreadStore};
+    use compass_acp::{Suggestion, SuggestionKind, Thread, ThreadStore};
     use compass_core::AppIndex;
     use std::path::PathBuf;
 
@@ -534,7 +560,10 @@ mod tests {
         let mut app = ai_app();
         let store = ThreadStore::with_root(std::env::temp_dir());
         let mut page = AiPage::new(store);
-        page.set_providers("compass-no-such-agent-on-path".to_owned());
+        page.set_providers(
+            "compass-no-such-agent-on-path".to_owned(),
+            &compass_platform::NullHostPrograms,
+        );
         page.consented = true;
         app.page = Page::Ai(page);
         let _ = app.update(Message::Ai(AiMessage::PromptChanged("hello".to_owned())));

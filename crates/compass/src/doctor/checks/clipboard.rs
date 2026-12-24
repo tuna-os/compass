@@ -4,8 +4,9 @@
 //! needs two things a bare compositor session may lack: a way to see what
 //! other applications copy (the data-control protocol, or on GNOME the Shell
 //! extension), and a keyring answering the Secret Service on the session bus,
-//! where the key that encrypts the history is kept. Without the second, the
-//! engine only logs a keyring error; this says what to install.
+//! where the key that encrypts the history is kept. Inside a Flatpak the
+//! keyring is reached through the Secret portal instead. Without a keyring, the
+//! engine only logs an error; this says what to install.
 //!
 //! When the engine runs it is asked what it actually does
 //! ([`ClipboardStatus`]); otherwise `clipboard.history` says what it would
@@ -17,6 +18,7 @@ use compass_clipboard::files::{PartKind, ReadError, Survey};
 use compass_ipc::{ClipboardBackend, ClipboardStatus, ClipboardStorage, DoctorCheck, DoctorStatus};
 
 use super::check;
+use super::portal::{PORTAL_BUS_NAME, PORTAL_OBJECT_PATH};
 use super::wlroots::WaylandFindings;
 use crate::clipboard_service::{Inspection, KEYRING_LABEL, KeyState};
 use crate::doctor::bus::BusProbe;
@@ -28,6 +30,8 @@ pub const SECRET_SERVICE_BUS_NAME: &str = "org.freedesktop.secrets";
 pub const DEFAULT_COLLECTION_PATH: &str = "/org/freedesktop/secrets/aliases/default";
 /// The collection interface, whose `Locked` says whether it is open.
 pub const COLLECTION_INTERFACE: &str = "org.freedesktop.Secret.Collection";
+/// The portal interface a sandboxed app gets its keyring secret through.
+pub const SECRET_PORTAL_INTERFACE: &str = "org.freedesktop.portal.Secret";
 
 /// What `clipboard.storage` and `clipboard.history` read.
 #[derive(Debug)]
@@ -104,7 +108,7 @@ fn running_history(status: &ClipboardStatus) -> (DoctorStatus, String) {
             )
         };
     };
-    if status.capturing && !status.monitoring {
+    if status.capturing && !status.monitoring && *backend != ClipboardBackend::Tuna {
         return (
             DoctorStatus::Warn,
             "Clipboard monitoring is paused, so nothing copied is recorded. Choose Resume \
@@ -166,12 +170,28 @@ fn running_history(status: &ClipboardStatus) -> (DoctorStatus, String) {
             "Clipboard history has not connected to the Compass GNOME Shell extension yet."
                 .to_owned(),
         ),
+        (ClipboardBackend::Tuna, _, _) => (
+            DoctorStatus::Ok,
+            "Clipboard history comes from Tuna Desktop's own history; Compass records no \
+             copies of its own while it does."
+                .to_owned(),
+        ),
     }
 }
 
+/// What is off without a keyring.
+const LOST: &str = "clipboard history, extension preferences and extension storage are off";
+
 /// `keyring`: whether a keyring answers, and is unlocked.
-pub async fn keyring<B: BusProbe>(env: &Env, bus: &B) -> DoctorCheck {
+///
+/// Inside a Flatpak the engine's key comes through the Secret portal, and the
+/// sandbox may not talk to the Secret Service, so the portal is asked instead.
+pub async fn keyring<B: BusProbe>(env: &Env, flatpak: bool, bus: &B) -> DoctorCheck {
     const NAME: &str = "keyring";
+    if flatpak {
+        let (status, detail) = secret_portal(bus).await;
+        return check(NAME, status, detail);
+    }
     let advice = match super::desktop::wlroots_compositor(env) {
         Some(compositor) => format!(
             "Install GNOME Keyring (or KeePassXC with its Secret Service integration on) and \
@@ -183,7 +203,6 @@ pub async fn keyring<B: BusProbe>(env: &Env, bus: &B) -> DoctorCheck {
                  integration on, and make sure it starts with your session"
             .to_owned(),
     };
-    let lost = "clipboard history, extension preferences and extension storage are off";
     let locked = bus
         .property(
             SECRET_SERVICE_BUS_NAME,
@@ -203,7 +222,7 @@ pub async fn keyring<B: BusProbe>(env: &Env, bus: &B) -> DoctorCheck {
             NAME,
             DoctorStatus::Warn,
             format!(
-                "the keyring is locked, so {lost} until it is unlocked. Logging in with a \
+                "the keyring is locked, so {LOST} until it is unlocked. Logging in with a \
                  password normally unlocks it; otherwise unlock it in your keyring manager"
             ),
         ),
@@ -213,20 +232,56 @@ pub async fn keyring<B: BusProbe>(env: &Env, bus: &B) -> DoctorCheck {
                 DoctorStatus::Warn,
                 format!(
                     "a keyring answers on the session bus but has no default collection, so \
-                     {lost} until one is created. Open your keyring manager and create a \
+                     {LOST} until one is created. Open your keyring manager and create a \
                      keyring named Login, or set one as the default"
                 ),
             ),
             _ => check(
                 NAME,
                 DoctorStatus::Warn,
-                format!("no keyring answers on the session bus, so {lost}. {advice}"),
+                format!("no keyring answers on the session bus, so {LOST}. {advice}"),
             ),
         },
         Err(err) => check(
             NAME,
             DoctorStatus::Warn,
-            format!("could not ask the session bus for a keyring ({err}), so {lost}. {advice}"),
+            format!("could not ask the session bus for a keyring ({err}), so {LOST}. {advice}"),
+        ),
+    }
+}
+
+/// The keyring as a sandboxed engine reaches it. The portal does not say
+/// whether the keyring behind it is unlocked; `clipboard.storage` does.
+async fn secret_portal<B: BusProbe>(bus: &B) -> (DoctorStatus, String) {
+    let version = bus
+        .property(
+            PORTAL_BUS_NAME,
+            PORTAL_OBJECT_PATH,
+            SECRET_PORTAL_INTERFACE,
+            "version",
+        )
+        .await;
+    match version {
+        Ok(Some(version)) => (
+            DoctorStatus::Ok,
+            format!(
+                "the Secret portal answers ({SECRET_PORTAL_INTERFACE} v{version}); inside the \
+                 Flatpak, Compass encrypts clipboard history and extension data through it"
+            ),
+        ),
+        Ok(None) => (
+            DoctorStatus::Warn,
+            format!(
+                "the Secret portal ({SECRET_PORTAL_INTERFACE}) is missing, so {LOST}. Install \
+                 xdg-desktop-portal and a keyring that provides the Secret portal, such as GNOME \
+                 Keyring, on the host, not in the Flatpak, then log in again"
+            ),
+        ),
+        Err(err) => (
+            DoctorStatus::Warn,
+            format!(
+                "could not ask the session bus for the Secret portal ({err}). Without it, {LOST}"
+            ),
         ),
     }
 }
@@ -438,7 +493,10 @@ mod tests {
             "Locked",
             "false",
         );
-        assert_eq!(keyring(&sway(), &unlocked).await.status, DoctorStatus::Ok);
+        assert_eq!(
+            keyring(&sway(), false, &unlocked).await.status,
+            DoctorStatus::Ok
+        );
         let locked = FakeBus::new().with_property(
             SECRET_SERVICE_BUS_NAME,
             DEFAULT_COLLECTION_PATH,
@@ -446,19 +504,64 @@ mod tests {
             "Locked",
             "true",
         );
-        let c = keyring(&sway(), &locked).await;
+        let c = keyring(&sway(), false, &locked).await;
         assert_eq!(c.status, DoctorStatus::Warn);
         assert!(detail(&c).contains("is locked"));
     }
 
     #[tokio::test]
     async fn no_keyring_on_sway_says_what_to_install_and_where_to_start_it() {
-        let c = keyring(&sway(), &FakeBus::new()).await;
+        let c = keyring(&sway(), false, &FakeBus::new()).await;
         assert_eq!(c.status, DoctorStatus::Warn);
         let d = detail(&c);
         assert!(d.contains("no keyring answers"), "{d}");
         assert!(d.contains("gnome-keyring-daemon"), "{d}");
         assert!(d.contains("~/.config/sway/config"), "{d}");
+    }
+
+    #[tokio::test]
+    async fn inside_a_flatpak_an_answering_secret_portal_passes() {
+        let bus = FakeBus::new().with_name(PORTAL_BUS_NAME).with_property(
+            PORTAL_BUS_NAME,
+            PORTAL_OBJECT_PATH,
+            SECRET_PORTAL_INTERFACE,
+            "version",
+            "1",
+        );
+        let c = keyring(&Env::empty(), true, &bus).await;
+        assert_eq!(c.status, DoctorStatus::Ok, "{}", detail(&c));
+        assert!(detail(&c).contains("Secret portal"), "{}", detail(&c));
+        // Outside the sandbox the portal is not what the engine asks.
+        let c = keyring(&Env::empty(), false, &bus).await;
+        assert_eq!(c.status, DoctorStatus::Warn);
+    }
+
+    #[tokio::test]
+    async fn inside_a_flatpak_a_missing_secret_portal_says_what_to_install_on_the_host() {
+        // A keyring on the bus does not help: the sandbox cannot reach it.
+        let bus = FakeBus::new().with_name(PORTAL_BUS_NAME).with_property(
+            SECRET_SERVICE_BUS_NAME,
+            DEFAULT_COLLECTION_PATH,
+            COLLECTION_INTERFACE,
+            "Locked",
+            "false",
+        );
+        let c = keyring(&Env::empty(), true, &bus).await;
+        assert_eq!(c.status, DoctorStatus::Warn);
+        let d = detail(&c);
+        assert!(d.contains("on the host"), "{d}");
+        assert!(d.contains("xdg-desktop-portal"), "{d}");
+        assert!(d.contains("GNOME Keyring"), "{d}");
+    }
+
+    #[tokio::test]
+    async fn inside_a_flatpak_an_unanswered_question_is_not_called_a_missing_portal() {
+        let c = keyring(&Env::empty(), true, &FakeBus::failing_queries("Timeout")).await;
+        assert_eq!(c.status, DoctorStatus::Warn);
+        let d = detail(&c);
+        assert!(d.contains("could not ask"), "{d}");
+        assert!(d.contains("Timeout"), "{d}");
+        assert!(!d.contains("Install"), "{d}");
     }
 
     #[test]
@@ -529,6 +632,14 @@ mod tests {
         };
         let c = clipboard_history(&sway(), None, Some(&closed));
         assert!(detail(&c).contains("see clipboard.storage"));
+
+        // Tuna is the backend only while it serves the history; Compass's
+        // own monitor is not recording then.
+        let tuna = engine(Some(ClipboardBackend::Tuna), true);
+        let c = clipboard_history(&gnome, None, Some(&tuna));
+        assert_eq!(c.status, DoctorStatus::Ok);
+        assert!(detail(&c).contains("Tuna Desktop"));
+        assert!(detail(&c).contains("records no copies"));
     }
 
     fn survey(database: bool) -> Survey {

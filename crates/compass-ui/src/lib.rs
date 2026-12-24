@@ -16,7 +16,9 @@ pub mod accent;
 pub mod accessibility;
 pub mod action_panel;
 pub mod adwaita;
+pub mod ai_models_page;
 pub mod ai_page;
+pub mod ai_search_page;
 pub mod app;
 pub mod appearance;
 pub mod apps_page;
@@ -51,6 +53,7 @@ pub mod preferences_page;
 pub mod preset;
 pub mod programs_page;
 pub mod remote_image;
+pub mod renderer;
 pub mod resident;
 pub mod root_list;
 pub mod script_page;
@@ -70,6 +73,7 @@ pub mod tray_page;
 pub mod typography;
 pub mod view_memory;
 pub(crate) mod view_state;
+pub mod watch_link;
 pub mod windows_page;
 pub mod workspaces_page;
 
@@ -77,6 +81,7 @@ pub use app::{AppFlags, ClockSettings, Dismissal, LauncherApp, next_selection};
 pub use appearance::{AppearanceLink, AppearanceSender};
 pub use interface::{InterfaceChange, InterfaceLink, InterfaceSender};
 pub use typography::{TypographyLink, TypographySender};
+pub use watch_link::{WatchLink, WatchSender};
 
 /// Opens the launcher window and runs until it closes.
 ///

@@ -48,8 +48,8 @@ pub mod wlroots;
 
 pub use a11y::{A11Y_BUS_NAME, A11Y_OBJECT_PATH, A11Y_STATUS_INTERFACE, screen_reader};
 pub use clipboard::{
-    COLLECTION_INTERFACE, ClipboardFacts, DEFAULT_COLLECTION_PATH, SECRET_SERVICE_BUS_NAME,
-    clipboard_history, clipboard_storage, keyring,
+    COLLECTION_INTERFACE, ClipboardFacts, DEFAULT_COLLECTION_PATH, SECRET_PORTAL_INTERFACE,
+    SECRET_SERVICE_BUS_NAME, clipboard_history, clipboard_storage, keyring,
 };
 pub use config::{ConfigFacts, config_file};
 pub use desktop::{

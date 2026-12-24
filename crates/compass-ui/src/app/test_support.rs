@@ -549,6 +549,7 @@ impl crate::backend::ClipboardBackend for FakeClipboard {
             Ok(crate::backend::ClipboardMonitoring {
                 supported: true,
                 enabled: state.unwrap_or(true),
+                notice: None,
             })
         })
     }

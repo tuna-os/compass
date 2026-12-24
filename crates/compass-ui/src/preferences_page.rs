@@ -68,6 +68,8 @@ pub enum Purpose {
     ClipboardKeywords,
     /// A root item's alias; `command_id` is the item's entrypoint id.
     Alias,
+    /// Ask Agent's prompt; `command_id` is the command's id.
+    AgentPrompt,
 }
 
 impl Purpose {
@@ -87,6 +89,7 @@ impl Purpose {
             Self::SnippetArguments { paste: true } => "Enter: paste    Esc: back",
             Self::SnippetForm { .. } => "Ctrl+Enter: save    Esc: back",
             Self::ScriptArguments | Self::MediaArguments => "Enter: run    Esc: cancel",
+            Self::AgentPrompt => "Enter: ask    Esc: back",
             Self::CreateExtension => "Enter: create extension    Esc: back",
         }
     }

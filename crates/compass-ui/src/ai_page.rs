@@ -4,11 +4,13 @@
 //! The engine never sees file contents. A [`ContextChip`] is the only thing
 //! that leaves Compass, and every action waits for its own confirmation.
 
-use compass_ai::{
+use compass_acp::{
     AiEngine, ContextChip, Provider, Role, Suggestion, SuggestionKind, Thread, ThreadId,
     ThreadStore,
 };
 use compass_core::commands::{BuiltinCommand, CommandKind};
+use compass_platform::HostPrograms;
+use std::sync::Arc;
 
 /// The root-search row that opens the assistant; dispatched by its command kind.
 pub const AI_COMMAND: BuiltinCommand = BuiltinCommand {
@@ -140,12 +142,12 @@ impl AiPage {
     }
 
     /// Offer the configured command and every detected agent, with the
-    /// configured one selected.
-    pub fn set_providers(&mut self, configured: String) {
+    /// configured one selected. Duplicate commands are listed once.
+    pub fn set_providers(&mut self, configured: String, host: &dyn HostPrograms) {
         let selected = Provider::new(configured);
         let mut providers = vec![selected.clone()];
-        for provider in Provider::detect_all() {
-            if provider != selected {
+        for provider in Provider::detect_all(host) {
+            if provider != selected && !providers.contains(&provider) {
                 providers.push(provider);
             }
         }
@@ -200,18 +202,18 @@ impl AiPage {
     }
 
     /// Create the engine on the first turn, never before and never for a
-    /// command that is not on PATH.
-    pub fn ensure_engine(&mut self) -> Result<(), String> {
+    /// command that is not on the host.
+    pub fn ensure_engine(&mut self, host: Arc<dyn HostPrograms>) -> Result<(), String> {
         if self.engine.is_some() {
             return Ok(());
         }
-        if !self.provider.is_available() {
+        if !self.provider.is_available(&*host) {
             return Err(format!(
                 "{} is not installed or is not on PATH.",
                 self.provider.name()
             ));
         }
-        match AiEngine::new(self.provider.clone(), self.store.clone()) {
+        match AiEngine::new(self.provider.clone(), host, self.store.clone()) {
             Ok(engine) => {
                 self.engine = Some(engine);
                 Ok(())

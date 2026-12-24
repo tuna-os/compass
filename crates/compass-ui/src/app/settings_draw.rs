@@ -673,7 +673,7 @@ impl LauncherApp {
         let id = provider.id.clone();
         let header = self.settings_row(
             provider.title.clone(),
-            format!("{} · {} items", provider.provenance, provider.items.len()),
+            provider.subtitle(),
             self.settings_ring(
                 page,
                 &Control::ProviderSwitch(provider.id.clone()),

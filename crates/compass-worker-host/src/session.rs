@@ -724,6 +724,22 @@ impl SessionEvents {
             .map(drop)
     }
 
+    /// Sends the extension `payload`, an event built with
+    /// [`crate::tsapi::event`] (an `AI/askData` piece of an answer), from any
+    /// thread.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkerError`] if the worker's pipe is gone.
+    pub fn send_event(&self, payload: &str) -> Result<(), WorkerError> {
+        self.writer
+            .request(
+                crate::rpc::manager::MESSAGE_EXTENSION,
+                serde_json::json!({ "session_id": self.session_id, "payload": payload }),
+            )
+            .map(drop)
+    }
+
     /// `UI/viewPoped`: the host popped the extension's top view (the person
     /// pressed Escape on a pushed view), so its navigation pops too and it
     /// renders the view beneath.

@@ -59,6 +59,43 @@ impl DaemonBackend {
         })
     }
 
+    pub(super) fn default_agent(&self) -> BackendFuture<'_, Option<String>> {
+        Box::pin(async move {
+            match self
+                .ask(Request::DefaultAgent, "Reading the default agent")
+                .await?
+            {
+                compass_ipc::Response::DefaultAgent { agent } => Ok(agent.map(|agent| agent.id)),
+                other => Err(format!("Unexpected answer from the engine: {other:?}")),
+            }
+        })
+    }
+
+    pub(super) fn run_agent(
+        &self,
+        prompt: Option<String>,
+        consent: compass_ui::backend::AgentConsent,
+    ) -> BackendFuture<'_, compass_ui::backend::AgentRun> {
+        use compass_ui::backend::{AgentConsent, AgentRun};
+        let consent = match consent {
+            AgentConsent::Remembered => compass_ipc::AgentConsent::Remembered,
+            AgentConsent::Once => compass_ipc::AgentConsent::Once,
+            AgentConsent::Always => compass_ipc::AgentConsent::Always,
+        };
+        Box::pin(async move {
+            match self
+                .ask(Request::RunAgent { prompt, consent }, "Opening the agent")
+                .await?
+            {
+                compass_ipc::Response::Ack => Ok(AgentRun::Started),
+                compass_ipc::Response::AgentConsentNeeded { name, program } => {
+                    Ok(AgentRun::ConsentNeeded { name, program })
+                }
+                other => Err(format!("Unexpected answer from the engine: {other:?}")),
+            }
+        })
+    }
+
     pub(super) fn list_scripts(
         &self,
     ) -> BackendFuture<'_, Vec<compass_core::script_scan::ScriptItem>> {

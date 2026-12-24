@@ -48,7 +48,7 @@ The launcher is graphical and this repository is usually worked on without a com
 
 Read [`docs/rust-engine/RENDER-HARNESSES.md`](docs/rust-engine/RENDER-HARNESSES.md) before you reach for any rung, and especially before you let a cheap one answer an expensive one's question. `make design` serves the browser surrogate for design work.
 
-`make check-rust` runs what Rust CI runs: formatting, Clippy and the workspace tests.
+`make check-rust` runs formatting, Clippy and the workspace tests. Rust CI also runs the testing coverage rule below, rustdoc with warnings denied and the release SLA budgets; [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md#rust-ci-checks) has the commands.
 
 ### Rigorous testing
 

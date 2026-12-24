@@ -4,8 +4,10 @@ use crate::acp::{self, Provider};
 use crate::catalog;
 use crate::store::ThreadStore;
 use crate::{ContextChip, Thread, ThreadId};
+use compass_platform::HostPrograms;
 use serde::Deserialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tokio::sync::mpsc as async_mpsc;
 
 /// What the person asked the agent to do, as a clickable action.
@@ -120,14 +122,20 @@ pub struct AiEngine {
     commands: async_mpsc::UnboundedSender<Command>,
     events: async_mpsc::UnboundedReceiver<AiEvent>,
     provider: Provider,
+    host: Arc<dyn HostPrograms>,
 }
 
 impl AiEngine {
-    /// Start the engine with an explicit provider.
-    pub fn new(provider: Provider, store: ThreadStore) -> Result<Self, EngineError> {
+    /// Start the engine with an explicit provider and host boundary.
+    pub fn new(
+        provider: Provider,
+        host: Arc<dyn HostPrograms>,
+        store: ThreadStore,
+    ) -> Result<Self, EngineError> {
         let (command_tx, mut command_rx) = async_mpsc::unbounded_channel();
         let (event_tx, event_rx) = async_mpsc::unbounded_channel();
         let thread_provider = provider.clone();
+        let thread_host = Arc::clone(&host);
 
         std::thread::Builder::new()
             .name("compass-ai".to_owned())
@@ -162,10 +170,11 @@ impl AiEngine {
                                 Some(Command::Prompt { thread, text, context }) => {
                                     let id = thread.id.clone();
                                     let provider = thread_provider.clone();
+                                    let host = Arc::clone(&thread_host);
                                     let store = store.clone();
                                     let events = event_tx.clone();
                                     let handle = tasks.spawn(async move {
-                                        run_prompt(provider, store, events, thread, text, context)
+                                        run_prompt(provider, host, store, events, thread, text, context)
                                             .await
                                     });
                                     running.insert(id, handle);
@@ -186,6 +195,7 @@ impl AiEngine {
             commands: command_tx,
             events: event_rx,
             provider,
+            host,
         })
     }
 
@@ -193,6 +203,12 @@ impl AiEngine {
     #[must_use]
     pub fn provider(&self) -> &Provider {
         &self.provider
+    }
+
+    /// The host boundary this engine uses.
+    #[must_use]
+    pub fn host(&self) -> &dyn HostPrograms {
+        &*self.host
     }
 
     /// Queue a turn.
@@ -220,8 +236,90 @@ impl AiEngine {
     }
 }
 
+/// Private working directory for an agent turn.
+///
+/// Agent CLIs load project configuration from their cwd and its ancestors, so
+/// this directory must never be under a shared temporary directory. The final
+/// component is created 0700 with `create` rather than `create_dir_all`, so a
+/// directory prepared by another user is never adopted.
+fn agent_cwd(state_home: &Path) -> Result<PathBuf, String> {
+    let parent = state_home.join("compass").join("ai");
+    std::fs::create_dir_all(&parent)
+        .map_err(|error| format!("The agent workspace could not be created: {error}"))?;
+    let parent_meta = std::fs::metadata(&parent)
+        .map_err(|error| format!("The agent workspace could not be read: {error}"))?;
+    if !is_safe_parent(&parent_meta) {
+        return Err("The agent workspace is not private to this user.".to_owned());
+    }
+    let dir = parent.join("session");
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    match builder.create(&dir) {
+        Ok(()) => Ok(dir),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            let meta = std::fs::metadata(&dir)
+                .map_err(|error| format!("The agent workspace could not be read: {error}"))?;
+            if !meta.is_dir() || !is_private_owned(&meta) {
+                return Err("The agent workspace is not private to this user.".to_owned());
+            }
+            Ok(dir)
+        }
+        Err(error) => Err(format!("The agent workspace could not be created: {error}")),
+    }
+}
+
+fn default_agent_cwd() -> Result<PathBuf, String> {
+    let home = compass_xdg::brand::state_home()
+        .ok_or_else(|| "The agent workspace has no XDG state directory.".to_owned())?;
+    agent_cwd(&home)
+}
+
+#[cfg(unix)]
+fn self_uid() -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata("/proc/self").ok().map(|meta| meta.uid())
+}
+
+#[cfg(unix)]
+fn is_owned(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    self_uid() == Some(meta.uid())
+}
+
+#[cfg(not(unix))]
+fn is_owned(_meta: &std::fs::Metadata) -> bool {
+    false
+}
+
+#[cfg(unix)]
+fn is_safe_parent(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    is_owned(meta) && meta.mode() & 0o022 == 0
+}
+
+#[cfg(not(unix))]
+fn is_safe_parent(_meta: &std::fs::Metadata) -> bool {
+    false
+}
+
+#[cfg(unix)]
+fn is_private_owned(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    is_owned(meta) && meta.mode() & 0o077 == 0
+}
+
+#[cfg(not(unix))]
+fn is_private_owned(_meta: &std::fs::Metadata) -> bool {
+    false
+}
+
 async fn run_prompt(
     provider: Provider,
+    host: Arc<dyn HostPrograms>,
     store: ThreadStore,
     events: async_mpsc::UnboundedSender<AiEvent>,
     mut thread: Thread,
@@ -230,16 +328,20 @@ async fn run_prompt(
 ) -> ThreadId {
     let id = thread.id.clone();
     let prompt = build_prompt(&text, context.as_ref());
-    let cwd = std::env::temp_dir().join("compass-ai-session");
-    let _ = std::fs::create_dir_all(&cwd);
-    let result = acp::run_turn(
-        &provider,
-        &cwd,
-        instructions(),
-        &prompt,
-        thread.session_id.as_deref(),
-    )
-    .await;
+    let result = match default_agent_cwd() {
+        Ok(cwd) => {
+            acp::run_turn(
+                &provider,
+                &*host,
+                &cwd,
+                instructions(),
+                &prompt,
+                thread.session_id.as_deref(),
+            )
+            .await
+        }
+        Err(error) => Err(acp::AcpError::Command(error)),
+    };
 
     match result {
         Ok((answer, session_id)) => {
@@ -364,7 +466,11 @@ const SUPPORTED_KINDS: [&str; 6] = [
     "open_settings",
 ];
 
-fn parse_answer(answer: &str, thread: &Thread) -> Result<Suggestion, String> {
+/// Parse an agent's reply into the one action it proposes.
+///
+/// Returns the parsed suggestion or a sentence safe to show in the UI. The
+/// thread supplies the selected file path for reader and wallpaper actions.
+pub fn parse_answer(answer: &str, thread: &Thread) -> Result<Suggestion, String> {
     let start = answer
         .find('{')
         .ok_or("The agent did not return a suggestion.")?;
@@ -417,6 +523,11 @@ fn parse_answer(answer: &str, thread: &Thread) -> Result<Suggestion, String> {
             when,
             events,
         } => {
+            if !valid_ics_datetime(&when)
+                || events.iter().any(|event| !valid_ics_datetime(&event.start))
+            {
+                return Err("The agent suggested an invalid date.".to_owned());
+            }
             let file_name = "compass-itinerary.ics".to_owned();
             let ics = make_ics(&summary, &when, &events);
             Ok(Suggestion {
@@ -474,6 +585,17 @@ fn ics_escape(text: &str) -> String {
         .replace(',', "\\,")
         .replace(';', "\\;")
         .replace('\n', "\\n")
+}
+
+/// An RFC 5545 DATE-TIME in UTC or floating form, nothing else.
+fn valid_ics_datetime(value: &str) -> bool {
+    let core = value.strip_suffix('Z').unwrap_or(value);
+    core.len() == 15
+        && core.as_bytes()[8] == b'T'
+        && core
+            .bytes()
+            .enumerate()
+            .all(|(index, byte)| index == 8 || byte.is_ascii_digit())
 }
 
 fn make_ics(summary: &str, when: &str, events: &[CalendarEvent]) -> String {
@@ -534,7 +656,7 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
 
 #[cfg(test)]
 mod tests {
-    use super::{AgentReply, CalendarEvent, Thread, make_ics, parse_answer};
+    use super::{AgentReply, CalendarEvent, Thread, ThreadId, make_ics, parse_answer};
     use crate::{Role, Turn};
 
     fn thread_with_file() -> Thread {
@@ -590,6 +712,14 @@ mod tests {
         };
         assert!(ics.contains("SUMMARY:Trip"));
         assert!(ics.contains("SUMMARY:Museum"));
+    }
+
+    #[test]
+    fn an_invalid_calendar_date_is_refused() {
+        let answer = "{\"kind\":\"calendar\",\"title\":\"Trip\",\"detail\":\"x\",\"summary\":\"Trip\",\"when\":\"20261205T090000Z\\rSUMMARY:injected\",\"events\":[]}";
+        assert!(parse_answer(answer, &thread_with_file()).is_err());
+        let answer = "{\"kind\":\"calendar\",\"title\":\"Trip\",\"detail\":\"x\",\"summary\":\"Trip\",\"when\":\"20261205T090000Z\",\"events\":[{\"title\":\"x\",\"start\":\"tomorrow\"}]}";
+        assert!(parse_answer(answer, &thread_with_file()).is_err());
     }
 
     #[test]
@@ -677,5 +807,32 @@ mod tests {
         let thread = Thread::new("AI conversation");
         let answer = "{\"kind\":\"delete_everything\",\"title\":\"No\",\"detail\":\"no\"}";
         assert!(parse_answer(answer, &thread).is_err());
+    }
+
+    #[test]
+    fn the_agent_cwd_is_private_and_not_in_temp_dir() {
+        let cwd = super::default_agent_cwd().expect("private agent cwd");
+        assert!(
+            !cwd.starts_with(std::env::temp_dir()),
+            "an agent must not load project config from a shared temp directory"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(std::fs::metadata(&cwd).unwrap().mode() & 0o077, 0);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_agent_cwd_refuses_a_directory_other_users_can_write_to() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = std::env::temp_dir().join(format!("compass-ai-cwd-{}", ThreadId::new().0));
+        let ai = root.join("compass").join("ai");
+        std::fs::create_dir_all(&ai).unwrap();
+        std::fs::set_permissions(&ai, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let result = super::agent_cwd(&root);
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(result.is_err(), "a writable ancestor must not be accepted");
     }
 }

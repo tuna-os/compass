@@ -166,6 +166,9 @@ async fn apply_live(state: &Arc<RwLock<EngineState>>, config: &Config, key: &str
                     config.provider_preferences(crate::clipboard_service::PROVIDER_ID),
                 ));
         }
+        if key == "clipboard.backend" {
+            crate::clipboard_service::apply_config(&state.clipboard.control, config);
+        }
         if key.contains(&format!(".{}.", crate::programs::ENTRYPOINT)) {
             state.scripts.run_program_default =
                 crate::programs::default_action(config.entrypoint_preferences(
@@ -249,6 +252,7 @@ pub async fn apply_all(state: &Arc<RwLock<EngineState>>, config: &Config) {
     for key in [
         "launcher.max_results",
         "providers.clipboard.",
+        "clipboard.backend",
         "providers.files.",
         &format!(".{}.", crate::programs::ENTRYPOINT),
         "tray.enabled",
@@ -260,7 +264,9 @@ pub async fn apply_all(state: &Arc<RwLock<EngineState>>, config: &Config) {
     state.read().await.stores.sync.request();
     let deny = compass_core::extension_deny::ExtensionDeny::new(&config.extensions().deny_rules());
     let mut state = state.write().await;
-    state.search.index.apply_root_config(&config.root_config());
+    let root_config = config.root_config();
+    state.search.index.apply_root_config(&root_config);
+    state.search_providers.set_root_config(root_config);
     // #401: a new deny entry takes effect on the next search or install.
     state.search.index.set_deny(deny.clone());
     state.stores.set_deny(deny);
@@ -283,12 +289,10 @@ async fn set_provider_enabled(
         Ok(config) => config,
         Err(response) => return response,
     };
-    state
-        .write()
-        .await
-        .search
-        .index
-        .apply_root_config(&config.root_config());
+    let mut state = state.write().await;
+    let root_config = config.root_config();
+    state.search.index.apply_root_config(&root_config);
+    state.search_providers.set_root_config(root_config);
     Response::Ack
 }
 

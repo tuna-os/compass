@@ -1,5 +1,61 @@
 {
   "$defs": {
+    "AiConfig": {
+      "additionalProperties": false,
+      "description": "The `ai` section: the local model server AI features use (#531).\n\nEverything AI is off by default and Compass ships and downloads no model:\nthe person points it at a server they run (llama.cpp, Ollama, Lemonade, LM\nStudio), on this computer. `compass-ai` enforces the locality; this only\nstores the choices.",
+      "properties": {
+        "allow_remote": {
+          "default": false,
+          "description": "Allow an endpoint that is not on this computer. This sends your queries\noff this computer. Off by default.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "default_agent": {
+          "description": "The coding agent AI features hand work to, by its registry id\n(`agents`, `claude`, `codex`, `omp`, ...). None by default. On Tuna\nDesktop, GSettings `org.tuna.shell default-agent` is used instead.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "default_model": {
+          "description": "The model to use when a request names none, by the server's id\n(`qwen3:8b`). The server's first model when unset.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "enabled": {
+          "default": false,
+          "description": "Whether AI features are on: the `AI` extension API and the AI Models\ncommand. Off by default.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "endpoint": {
+          "description": "The OpenAI-compatible server to use: an `http://` URL on this computer\n(`http://127.0.0.1:8080`, `http://localhost:11434`) or a unix socket\n(`unix:/run/user/1000/llama.sock`). The API is under `/v1` unless the\nURL has a path of its own.",
+          "examples": [
+            "http://127.0.0.1:8080",
+            "http://localhost:11434",
+            "unix:/run/user/1000/llama.sock"
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "search_folders": {
+          "description": "The folders AI Search reads (#483), and the only ones: it never reads\nthe clipboard history or window titles. `~` is the home folder. None\nby default, which leaves AI Search with nothing to search.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "AppearanceConfig": {
       "additionalProperties": false,
       "description": "The `launcher.appearance` section: the color scheme, the theme and how results look.",
@@ -66,6 +122,45 @@
         }
       },
       "type": "object"
+    },
+    "ClipboardConfig": {
+      "additionalProperties": false,
+      "description": "The `clipboard` section: which history Clipboard History shows.",
+      "properties": {
+        "backend": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClipboardHistorySource"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "automatic",
+          "description": "Where clipboard history comes from: `automatic`, `desktop` or `compass`."
+        }
+      },
+      "type": "object"
+    },
+    "ClipboardHistorySource": {
+      "description": "Which clipboard history Clipboard History shows.\n\n`compass-core` keeps the setting only; finding the desktop's history and\ndeciding is the engine's (Tuna Desktop's `org.tuna.Shell.ClipboardHistory1`\nis the one such desktop today).",
+      "oneOf": [
+        {
+          "const": "automatic",
+          "description": "The desktop's history where it offers one, is on and has let Compass\nread it; Compass's own otherwise.",
+          "type": "string"
+        },
+        {
+          "const": "desktop",
+          "description": "Prefer the desktop's history whenever it can be read.",
+          "type": "string"
+        },
+        {
+          "const": "compass",
+          "description": "Always Compass's own history, and never ask the desktop.",
+          "type": "string"
+        }
+      ]
     },
     "ClockConfig": {
       "additionalProperties": false,
@@ -429,6 +524,14 @@
         "string",
         "null"
       ]
+    },
+    "ai": {
+      "$ref": "#/$defs/AiConfig",
+      "description": "The local model server AI features use; off by default."
+    },
+    "clipboard": {
+      "$ref": "#/$defs/ClipboardConfig",
+      "description": "Which clipboard history Clipboard History shows."
     },
     "extensions": {
       "$ref": "#/$defs/ExtensionsConfig",

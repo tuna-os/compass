@@ -44,6 +44,9 @@ impl LauncherApp {
                 if let Some(task) = self.submit_alias_form() {
                     return task;
                 }
+                if let Some(task) = self.submit_agent_prompt() {
+                    return task;
+                }
                 if let Some(task) = self.submit_shortcut_form() {
                     return task;
                 }
@@ -158,6 +161,7 @@ impl LauncherApp {
                 | crate::preferences_page::Purpose::GlyphKeywords
                 | crate::preferences_page::Purpose::ClipboardKeywords
                 | crate::preferences_page::Purpose::Alias
+                | crate::preferences_page::Purpose::AgentPrompt
                 | crate::preferences_page::Purpose::CreateExtension => page.title.clone(),
             })
             .font(self.font())

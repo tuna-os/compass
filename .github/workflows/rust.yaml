@@ -37,14 +37,9 @@ jobs:
     # still finishes.
     timeout-minutes: 45
 
-    # §8.8 gives this job an 8 minute budget and names `sccache` +
-    # `cargo-nextest` as what keeps it honest. sccache caches compilation
-    # keyed on preprocessed input, so a PR that touches one crate stops
-    # rebuilding the dependency graph behind it; the GHA backend keeps that
-    # cache across runs without a self-hosted store.
-    env:
-      SCCACHE_GHA_ENABLED: "true"
-      RUSTC_WRAPPER: sccache
+    # §8.8 gives this job an 8 minute budget and names `cargo-nextest` and the
+    # `target` cache below as what keeps it honest. sccache's GHA backend is
+    # gone: it wrote one Actions cache entry per artifact (#558).
 
     steps:
       - name: Checkout code
@@ -68,9 +63,6 @@ jobs:
       - name: Install the xkbcommon headers
         run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev
 
-      - name: Set up sccache
-        uses: mozilla-actions/sccache-action@v0.0.11
-
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2.87.22
         with:
@@ -84,15 +76,16 @@ jobs:
           cargo fmt --version
           cargo clippy --version
 
-      - name: Cache cargo
-        uses: actions/cache@v5.1.0
+      - name: Restore cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v5.1.0
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
-          restore-keys: cargo-${{ runner.os }}-
+          key: rust-dev-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: rust-dev-${{ runner.os }}-
 
       - name: Check formatting
         run: cargo fmt --all -- --check
@@ -161,13 +154,15 @@ jobs:
       - name: Doctests
         run: cargo test --workspace --doc
 
-      # Without this the claim "we use sccache" is unverifiable: a wrapper that
-      # is silently missing, or a cache that never hits, looks exactly like one
-      # that works. The hit rate is the number to read when this job's runtime
-      # drifts back up.
-      - name: sccache statistics
-        if: always()
-        run: sccache --show-stats
+      - name: Save cargo cache
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: rust-dev-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
 
   # Coverage is evidence, not a gate: the report goes up as an artifact so a
   # coverage-gap finding can cite a reproducible run at this revision. No
@@ -182,12 +177,9 @@ jobs:
     name: Coverage (lcov)
     runs-on: ubuntu-24.04
     # An instrumented build of the whole workspace from a cold cache exceeded
-    # 45 minutes; share the same sccache and target cache as the check job and
+    # 45 minutes; share the target cache with the check job and
     # keep a cold-build margin.
     timeout-minutes: 90
-    env:
-      SCCACHE_GHA_ENABLED: "true"
-      RUSTC_WRAPPER: sccache
     steps:
       - uses: actions/checkout@v5.1.0
         with:
@@ -197,16 +189,14 @@ jobs:
       - name: Install the xkbcommon headers
         run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev
 
-      - name: Set up sccache
-        uses: mozilla-actions/sccache-action@v0.0.11
-
       - name: Install cargo-llvm-cov and cargo-nextest
         uses: taiki-e/install-action@v2.87.22
         with:
           tool: cargo-llvm-cov nextest
 
-      - name: Cache cargo
-        uses: actions/cache@v5.1.0
+      - name: Restore cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v5.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -231,6 +221,16 @@ jobs:
           name: lcov
           path: lcov.info
           if-no-files-found: error
+
+      - name: Save cargo cache
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: coverage-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
 
   # `rust-version` in Cargo.toml is a promise, and an unenforced promise rots.
   #
@@ -274,8 +274,9 @@ jobs:
           rustup toolchain install "$MSRV" --profile minimal --no-self-update
           rustup run "$MSRV" rustc --version
 
-      - name: Cache cargo
-        uses: actions/cache@v5.1.0
+      - name: Restore cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v5.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -291,6 +292,16 @@ jobs:
           rustup run "$MSRV" \
             cargo build --release --locked -p compass
 
+      - name: Save cargo cache
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: msrv-${{ runner.os }}-${{ steps.msrv.outputs.version }}-${{ hashFiles('**/Cargo.lock') }}
+
   # PHASE 4'S SEAM. The gate (PLAN §6) asks that compass-extension-api compile
   # and pass its tests with compass-worker-host removed from the dependency
   # graph: the cheap mechanical proof that the Rhai tier can bind to the same
@@ -305,8 +316,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Cache cargo
-        uses: actions/cache@v5.1.0
+      - name: Restore cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v5.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -317,6 +329,15 @@ jobs:
       - name: Build and test the crate alone
         run: ./scripts/ci/extension-api-seam.sh
 
+      - name: Save cargo cache
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: seam-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+
   crypto-parity:
     name: The two clipboard crypto implementations interoperate
     runs-on: ubuntu-24.04
@@ -325,15 +346,16 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Cache cargo
-        uses: actions/cache@v5.1.0
+      - name: Restore cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v5.1.0
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: crypto-parity-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: crypto-parity-${{ runner.os }}-
+          key: rust-dev-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: rust-dev-${{ runner.os }}-
 
       # Same trick as scorer-parity, for the same reason: vicinae::crypto is a
       # standalone static library whose only Linux dependency is OpenSSL, so
@@ -375,6 +397,7 @@ jobs:
           echo 'CORRECT implementations differ on every call. Each engine decrypts'
           echo "what the other wrote instead, which is what interchangeable means."
 
+
   scorer-parity:
     name: The two scorers agree on the corpus
     runs-on: ubuntu-24.04
@@ -383,15 +406,16 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Cache cargo
-        uses: actions/cache@v5.1.0
+      - name: Restore cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v5.1.0
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: scorer-parity-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: scorer-parity-${{ runner.os }}-
+          key: rust-dev-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: rust-dev-${{ runner.os }}-
 
       # No CMake, no Qt, no server, no display. vicinae::fuzzy is a header-only
       # INTERFACE library, which is the entire reason this tier-1 job can diff
@@ -423,6 +447,7 @@ jobs:
           echo 'parity Phase 1 gates on, and is not the same thing — that needs'
           echo 'a ranked-output path in the C++ engine (PLAN.md §8.1a rung 2).'
 
+
   # The one job that runs the REAL extension runtime against the Rust host.
   #
   # Everything else in this file tests the host against itself or against a
@@ -449,15 +474,16 @@ jobs:
       - name: Install the xkbcommon headers
         run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev
 
-      - name: Cache cargo
-        uses: actions/cache@v5.1.0
+      - name: Restore cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v5.1.0
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: runtime-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: runtime-${{ runner.os }}-
+          key: rust-dev-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: rust-dev-${{ runner.os }}-
 
       - name: Build the extension runtime
         run: ./scripts/build-extension-runtime.sh
@@ -506,6 +532,7 @@ jobs:
           node ../../src/typescript/api/dist/bin.js build -o /tmp/browser-tabs-build
           npm test
 
+
   # Suite 4 (the SLA benches), the per-commit idle RSS and the regression gate
   # that judges both live in perf.yaml, which also runs on a schedule so the
   # gate's baseline fills without rerunning everything here.
@@ -517,10 +544,6 @@ jobs:
     # compile, not the test.
     timeout-minutes: 20
 
-    env:
-      SCCACHE_GHA_ENABLED: "true"
-      RUSTC_WRAPPER: sccache
-
     steps:
       - uses: actions/checkout@v5.1.0
         with:
@@ -531,11 +554,9 @@ jobs:
       - name: Install the xkbcommon headers
         run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev
 
-      - name: Set up sccache
-        uses: mozilla-actions/sccache-action@v0.0.11
-
-      - name: Cache cargo
-        uses: actions/cache@v5.1.0
+      - name: Restore cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v5.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -576,6 +597,16 @@ jobs:
           PAINT_EXPECT_BACKEND: tiny-skia
         run: cargo test --locked -p compass-ui --test paint -- --nocapture
 
+      - name: Save cargo cache
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: paint-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+
   suite0-selftest:
     name: "Suite 0: the parity harness runs at all"
     runs-on: ubuntu-24.04
@@ -585,10 +616,6 @@ jobs:
     # took past 20 minutes and killed the harness before it ran a query.
     # Keep the same budget as the other cold-build jobs.
     timeout-minutes: 45
-
-    env:
-      SCCACHE_GHA_ENABLED: "true"
-      RUSTC_WRAPPER: sccache
 
     steps:
       - uses: actions/checkout@v5.1.0
@@ -600,11 +627,9 @@ jobs:
       - name: Install the xkbcommon headers
         run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev
 
-      - name: Set up sccache
-        uses: mozilla-actions/sccache-action@v0.0.11
-
-      - name: Cache cargo
-        uses: actions/cache@v5.1.0
+      - name: Restore cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v5.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -640,3 +665,13 @@ jobs:
             --selftest \
             --cpp target/release/compass \
             --rust target/release/compass | tee "$GITHUB_STEP_SUMMARY"
+
+      - name: Save cargo cache
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: suite0-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}

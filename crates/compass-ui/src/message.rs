@@ -27,6 +27,17 @@ pub struct LinkCommand {
     pub query: Option<String>,
 }
 
+/// An agent run waiting on the person's permission.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentPending {
+    /// The prompt it would open with.
+    pub prompt: Option<String>,
+    /// The agent's name.
+    pub name: String,
+    /// What would run on the host.
+    pub program: String,
+}
+
 /// Messages that the launcher application can handle.
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -49,6 +60,16 @@ pub enum Message {
         /// Stable application keys, in backend ranking order, or a failure.
         result: Result<Vec<String>, String>,
     },
+    /// External `SearchProvider2` results arrived for `generation`: all those
+    /// so far, with more to ask for while providers are still answering.
+    ProviderSearchCompleted {
+        /// Generation captured when the debounced request started.
+        generation: u64,
+        /// Grouped results from enabled providers, or a failure.
+        result: Result<crate::backend::SearchProviderResults, String>,
+    },
+    /// Discovered `SearchProvider2` providers loaded for the settings view.
+    SearchProvidersLoaded(Result<Vec<crate::backend::SearchProviderSummary>, String>),
     /// A result was selected (by keyboard navigation).
     ResultSelected(usize),
     /// A root row was clicked, by position: select it and do what Enter on
@@ -296,6 +317,31 @@ pub enum Message {
     GrantSelected(usize),
     /// A revoke was done, with the list after it, or could not be.
     GrantRevoked(Result<Vec<crate::backend::ScriptGrant>, String>),
+    /// AI Models' answer from the local model server.
+    AiModelsLoaded(Result<crate::backend::AiModels, String>),
+    /// AI Models' filter changed.
+    AiModelsQueryChanged(String),
+    /// A model row was clicked, by position in the shown list.
+    AiModelSelected(usize),
+    /// The default model was kept, by its id, or could not be.
+    AiDefaultModelSet(Result<String, String>),
+    /// AI Search's question changed; nothing is asked until Enter.
+    AiSearchQueryChanged(String),
+    /// The engine's answer to AI Search question `generation`.
+    AiSearchAnswered {
+        /// Which question it answers; an older one is dropped.
+        generation: u64,
+        /// The answer and its sources, or why there are none.
+        result: Result<crate::backend::AiSearchAnswer, String>,
+    },
+    /// A source row was clicked, by position.
+    AiSearchSelected(usize),
+    /// A source was opened, or could not be.
+    AiSearchSourceOpened(Result<(), String>),
+    /// The AI Search index was deleted, or could not be.
+    AiSearchIndexDeleted(Result<(), String>),
+    /// The AI Search index was built again, or could not be.
+    AiSearchIndexRebuilt(Result<(), String>),
     /// The uninstall dialog was answered: `true` uninstalls.
     StoreConfirmAnswered(bool),
     /// Whether a link's command may run without asking. The check carries
@@ -359,6 +405,16 @@ pub enum Message {
     ExtensionSubtitlesLoaded(Result<Vec<(String, String)>, String>),
     /// The engine's answer to whether a newer Compass release is out.
     UpdateStatusLoaded(Result<Option<crate::backend::UpdateOffer>, String>),
+    /// The default coding agent's id, or none, as the engine said.
+    AgentLoaded(Result<Option<String>, String>),
+    /// Opening the agent with this prompt came to this.
+    AgentRan(Option<String>, Result<crate::backend::AgentRun, String>),
+    /// The agent's permission question was answered with Allow Once, or
+    /// Always Allow when `remember`.
+    AgentConfirmAnswered {
+        /// Whether to keep the grant.
+        remember: bool,
+    },
     /// "Skip this version" finished for the tag.
     UpdateSkipped(String, Result<(), String>),
     /// A command's preferences form arrived, to edit without running it.

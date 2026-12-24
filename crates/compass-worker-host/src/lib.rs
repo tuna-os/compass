@@ -517,6 +517,7 @@ mod reader_tests {
     }
 }
 
+pub mod ai_service;
 /// The JSON-RPC 2.0 envelope the worker speaks inside each frame.
 ///
 /// # Read from the generator, not from the plan

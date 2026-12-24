@@ -136,6 +136,7 @@ impl LauncherApp {
                     self.refresh_rhai_scripts_task(),
                     self.refresh_subtitles_task(),
                     self.refresh_update_task(),
+                    self.refresh_agent_task(),
                     self.catalog_task(),
                     self.window_capabilities_task(),
                     self.apply_dmenu_size(),
@@ -250,6 +251,7 @@ impl LauncherApp {
         // A link's question least of all: whoever sent the link chose the
         // command, and Enter is its "Allow Once".
         self.link_confirm = None;
+        self.agent_confirm = None;
         let dismissed = self.cancel_dmenu();
         let closing = Task::batch([dismissed, self.close_extension_view()]);
         // A summon starts at the root, whatever view was open when it hid.

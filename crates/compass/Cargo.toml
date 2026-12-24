@@ -23,6 +23,8 @@ workspace = true
 
 [dependencies]
 compass-core.workspace = true
+# The local-AI client (#531): `AI.ask` and the AI Models command.
+compass-ai = { path = "../compass-ai" }
 compass-db = { path = "../compass-db" }
 compass-ipc.workspace = true
 notify.workspace = true
@@ -30,6 +32,8 @@ compass-portals.workspace = true
 compass-media = { path = "../compass-media" }
 compass-power = { path = "../compass-power" }
 compass-search-provider = { path = "../compass-search-provider" }
+# Fuzzy matching over Tuna Desktop's clipboard history previews.
+compass-search.workspace = true
 futures-util.workspace = true
 compass-ui.workspace = true
 compass-platform.workspace = true

@@ -82,7 +82,7 @@ impl LauncherApp {
 
         let mut body = column![input, chips].spacing(10).width(Length::Fill);
 
-        body = body.push(agent_row(page, palette, font));
+        body = body.push(agent_row(page, &*self.host_programs, palette, font));
         if !page.consented {
             body = body.push(consent_notice(palette, font));
         }
@@ -136,7 +136,12 @@ impl LauncherApp {
     }
 }
 
-fn agent_row<'a>(page: &'a AiPage, palette: Palette, font: iced::Font) -> Element<'a, Message> {
+fn agent_row<'a>(
+    page: &'a AiPage,
+    host: &dyn compass_platform::HostPrograms,
+    palette: Palette,
+    font: iced::Font,
+) -> Element<'a, Message> {
     let mut agents = row![
         text("Agent")
             .font(font)
@@ -146,7 +151,7 @@ fn agent_row<'a>(page: &'a AiPage, palette: Palette, font: iced::Font) -> Elemen
     .spacing(6)
     .align_y(iced::Alignment::Center);
     for provider in &page.providers {
-        let label = if provider.is_available() {
+        let label = if provider.is_available(host) {
             provider.name().to_owned()
         } else {
             format!("{} (unavailable)", provider.name())
@@ -165,10 +170,10 @@ fn agent_row<'a>(page: &'a AiPage, palette: Palette, font: iced::Font) -> Elemen
 fn consent_notice(palette: Palette, font: iced::Font) -> Element<'static, Message> {
     container(
         column![
-            text("The agent runs locally with its own permissions.")
+            text("The agent runs with its own permissions and may run commands on its own.")
                 .font(font)
                 .size(12),
-            text("Compass denies ACP tool requests but cannot change the agent's own settings.")
+            text("Selected file names and clipboard text are sent to the agent and its model provider.")
                 .font(font)
                 .size(12),
             soft_button(
@@ -299,7 +304,7 @@ fn chip(
 
 fn result_card<'a>(
     page: &'a AiPage,
-    suggestion: &'a compass_ai::Suggestion,
+    suggestion: &'a compass_acp::Suggestion,
     palette: Palette,
     font: iced::Font,
 ) -> Element<'a, Message> {

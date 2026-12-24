@@ -1,6 +1,6 @@
 //! Cancellation check, gated like the fake-agent smoke test.
 
-use compass_ai::{AiEngine, AiEvent, Provider, Thread, ThreadStore};
+use compass_acp::{AiEngine, AiEvent, Provider, Thread, ThreadStore};
 use std::time::{Duration, Instant};
 
 #[test]
@@ -15,7 +15,8 @@ fn cancelling_a_stalled_turn_returns_an_event() {
         "python3 {}/tests/fake_acp.py",
         env!("CARGO_MANIFEST_DIR")
     ));
-    let mut engine = AiEngine::new(provider, ThreadStore::with_root(root.clone())).unwrap();
+    let host = std::sync::Arc::new(compass_platform::NullHostPrograms);
+    let mut engine = AiEngine::new(provider, host, ThreadStore::with_root(root.clone())).unwrap();
     let thread = Thread::new("A stalled turn");
     let id = thread.id.clone();
 

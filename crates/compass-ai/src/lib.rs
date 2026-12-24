@@ -1,172 +1,104 @@
+//! Compass's local-AI foundation (#531, the base of #483).
+//!
+//! The rules the owner approved on compass#483 are what shape this crate:
+//!
+//! * **Off by default, everywhere.** [`Settings::default`] is disabled, and
+//!   [`Settings::client`] refuses to build a [`Client`] until the person turns
+//!   AI on and names an endpoint.
+//! * **Compass ships and downloads no model.** There is no download path in
+//!   here: the only thing this crate talks to is the endpoint the person
+//!   configured, a llama.cpp, Ollama, Lemonade or LM Studio server speaking the
+//!   OpenAI-compatible API.
+//! * **Local only, enforced in code.** An endpoint is a unix socket or an HTTP
+//!   URL on this computer. [`locality`] refuses a literal non-loopback address
+//!   before anything is sent, and every connection the client opens goes
+//!   through [`locality::GuardedResolver`], which resolves the host and refuses
+//!   it unless every address is loopback. So a host name that resolves
+//!   elsewhere, or starts to, is refused at the moment of connecting, not at
+//!   the moment of configuring. Proxies and redirects are off for the same
+//!   reason: either would carry a query off the computer.
+//! * **Remote needs its own switch.** [`Reach::RemoteAllowed`] comes only from
+//!   [`Settings::allow_remote`], the setting worded
+//!   [`REMOTE_WARNING`].
+//!
+//! * **No agent unless chosen.** [`Settings::default_agent`] is `None` until
+//!   the person picks one; on Tuna Desktop the choice is the shell's
+//!   (`org.tuna.shell default-agent`, see [`agent`]).
+//!
+//! The client is deliberately general — [`Client::models`] and
+//! [`Client::chat`] over a list of [`ChatMessage`]s — and the AI search
+//! provider (#483, [`search`]) asks its questions through it rather than
+//! through a client of its own.
+//!
+//! It is blocking, like the rest of the engine's HTTP (`ureq`): run it on a
+//! worker thread or tokio's blocking pool, never on an input or frame path.
+
 #![deny(missing_docs)]
 
-//! Agent-backed AI conversations for the Compass launcher.
-//!
-//! A turn sends only the context the person selected — a file's metadata or
-//! clipboard text — to an ACP agent over one connection. The agent's reply is
-//! parsed into one of three suggestions. Nothing is installed, written or
-//! changed here: the UI confirms each action before carrying it out.
-//!
-//! Each turn uses a fresh connection and resumes the stored ACP session id when
-//! the agent supports `session/load`. That keeps process lifecycle out of the
-//! crate; the cost is one spawn per turn.
+pub mod agent;
+mod client;
+mod endpoint;
+pub mod locality;
+mod openai;
+pub mod search;
+mod settings;
+pub mod sse;
+#[cfg(unix)]
+mod unix;
 
-mod acp;
-mod catalog;
-mod engine;
-mod store;
+pub use agent::Agent;
+pub use client::{CancelFlag, Client, choose_model};
+pub use endpoint::{Endpoint, EndpointError};
+pub use locality::{LocalityError, Reach};
+pub use openai::{
+    ChatMessage, ChatRequest, Creativity, ModelInfo, is_raycast_model_id, parse_models,
+    temperature_for,
+};
+pub use settings::{REMOTE_WARNING, Settings, Status, probe};
 
-pub use acp::{AcpError, Provider, TURN_TIMEOUT, run_turn};
-pub use catalog::ReaderApp;
-pub use engine::{AiEngine, AiEvent, Command, Suggestion, SuggestionKind};
-pub use store::{StoreError, ThreadStore};
-
-use serde::{Deserialize, Serialize};
-
-/// One AI conversation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Thread {
-    /// Local id used by the launcher.
-    pub id: ThreadId,
-    /// ACP session id, when the agent has one.
-    pub session_id: Option<String>,
-    /// Short title shown in the thread list.
-    pub title: String,
-    /// Messages in order.
-    pub turns: Vec<Turn>,
-}
-
-impl Thread {
-    /// Start a thread with no messages.
-    #[must_use]
-    pub fn new(title: impl Into<String>) -> Self {
-        Self {
-            id: ThreadId::new(),
-            session_id: None,
-            title: title.into(),
-            turns: Vec::new(),
-        }
-    }
-}
-
-/// Local identifier of a conversation.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct ThreadId(pub String);
-
-impl ThreadId {
-    /// Make an id from the current time. One thread per launcher summon is
-    /// plenty, so no counter or dependency is needed.
-    #[must_use]
-    pub fn new() -> Self {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |duration| duration.as_nanos());
-        Self(format!("{nanos:x}"))
-    }
-}
-
-impl Default for ThreadId {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Who wrote a message.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Role {
-    /// What the person typed.
-    User,
-    /// What the agent answered.
-    Assistant,
-}
-
-/// One message in a conversation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Turn {
-    /// Author of the message.
-    pub role: Role,
-    /// Text shown in the chat.
-    pub text: String,
-    /// Milliseconds since the Unix epoch.
-    pub created_at: u64,
-    /// File selected for this turn, when there was one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub path: Option<std::path::PathBuf>,
-}
-
-impl Turn {
-    /// Make a message with the current time.
-    #[must_use]
-    pub fn new(role: Role, text: impl Into<String>) -> Self {
-        Self::with_path(role, text, None)
-    }
-
-    /// Make a message that remembers the file it was about.
-    #[must_use]
-    pub fn with_path(
-        role: Role,
-        text: impl Into<String>,
-        path: Option<std::path::PathBuf>,
-    ) -> Self {
-        Self {
-            role,
-            text: text.into(),
-            created_at: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |duration| duration.as_millis() as u64),
-            path,
-        }
-    }
-}
-
-/// The only data that leaves Compass for a turn.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ContextChip {
-    /// A file selected in the launcher.
-    File {
-        /// Display name.
-        name: String,
-        /// Full path.
-        path: std::path::PathBuf,
-        /// File metadata that fits in one line.
-        metadata: String,
+/// Everything that can stop an AI request, each a sentence a person can act on.
+#[derive(Debug, thiserror::Error)]
+pub enum AiError {
+    /// AI is off in the settings, which is the default.
+    #[error(
+        "AI is turned off. Turn it on in Compass's settings, under Advanced, to use a local model."
+    )]
+    Disabled,
+    /// AI is on but no endpoint is set.
+    #[error("No AI endpoint is set. Set one in Compass's settings, under Advanced.")]
+    NoEndpoint,
+    /// The endpoint is not one Compass can use.
+    #[error(transparent)]
+    Endpoint(#[from] EndpointError),
+    /// The endpoint is not on this computer and the remote opt-in is off.
+    #[error(transparent)]
+    NotLocal(#[from] LocalityError),
+    /// No model was asked for, none is the default, and the server lists none.
+    #[error("The AI endpoint has no models. Load one in your model server first.")]
+    NoModel,
+    /// The server answered with an error status.
+    #[error("The AI endpoint answered {status}: {message}")]
+    Status {
+        /// The HTTP status.
+        status: u16,
+        /// What it said, or the reason phrase.
+        message: String,
     },
-    /// Text selected in clipboard history.
-    Clipboard {
-        /// Bounded excerpt.
-        excerpt: String,
-        /// Whether the excerpt was cut short.
-        truncated: bool,
-    },
-}
-
-impl ContextChip {
-    /// Maximum clipboard characters sent in a prompt.
-    pub const MAX_CLIPBOARD_CHARS: usize = 4096;
-
-    /// Build a clipboard chip, cutting the text to the limit.
-    #[must_use]
-    pub fn clipboard(text: &str) -> Self {
-        if text.chars().count() <= Self::MAX_CLIPBOARD_CHARS {
-            Self::Clipboard {
-                excerpt: text.to_owned(),
-                truncated: false,
-            }
-        } else {
-            let excerpt: String = text.chars().take(Self::MAX_CLIPBOARD_CHARS).collect();
-            Self::Clipboard {
-                excerpt,
-                truncated: true,
-            }
-        }
-    }
-
-    /// Short text for the chip in the UI.
-    #[must_use]
-    pub fn label(&self) -> String {
-        match self {
-            Self::File { name, .. } => name.clone(),
-            Self::Clipboard { .. } => "Clipboard".to_owned(),
-        }
-    }
+    /// The server's answer was not what the OpenAI API describes.
+    #[error("The AI endpoint sent something Compass could not read: {0}")]
+    Protocol(String),
+    /// The request was cancelled by its caller.
+    #[error("The AI request was cancelled")]
+    Cancelled,
+    /// The endpoint could not be reached.
+    #[error("Could not reach the AI endpoint: {0}")]
+    Transport(String),
+    /// AI Search has no folders to read; it reads only the ones picked.
+    #[error(
+        "AI Search reads only the folders you pick. Add them in Compass's settings, under Advanced."
+    )]
+    NoFolders,
+    /// The AI Search index could not be opened, read or written.
+    #[error("The AI Search index could not be used: {0}")]
+    Index(String),
 }

@@ -114,7 +114,7 @@ impl Associations {
 /// Reproduces `getMimeLikeConfigPaths`: for each of `$XDG_CONFIG_HOME`, each
 /// `$XDG_CONFIG_DIRS`, `$XDG_DATA_HOME/applications` and each
 /// `$XDG_DATA_DIRS/applications`, the desktop-prefixed names first (lower-cased
-/// `$XDG_CURRENT_DESKTOP` entries, e.g. `gnome-mimeapps.list`) and then the
+/// [`crate::xdg_dirs::current_desktops`] entries, e.g. `gnome-mimeapps.list`) and then the
 /// bare name.
 ///
 /// Takes its inputs rather than reading the environment so that it can be
@@ -128,9 +128,9 @@ pub fn search_paths_for(
     desktops: &[String],
 ) -> Vec<PathBuf> {
     const FILE: &str = "mimeapps.list";
-    let prefixed: Vec<String> = desktops
+    let prefixed: Vec<String> = crate::xdg_dirs::file_prefixes(desktops)
         .iter()
-        .map(|desktop| format!("{}-{FILE}", desktop.to_lowercase()))
+        .map(|desktop| format!("{desktop}-{FILE}"))
         .collect();
 
     let mut paths = Vec::new();

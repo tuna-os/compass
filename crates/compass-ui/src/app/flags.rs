@@ -30,6 +30,9 @@ pub struct AppFlags {
     /// How to install an app suggested by the AI assistant. Injected for the
     /// same reason as [`Self::launcher`]; tests use the null installer.
     pub installer: Arc<dyn compass_platform::AppInstaller>,
+    /// How to detect and start a program on the host. Injected for the same
+    /// reason as [`Self::launcher`]; tests use the direct-spawn implementation.
+    pub host_programs: Arc<dyn compass_platform::HostPrograms>,
     /// Whether the person opted in to the AI assistant.
     pub ai_enabled: bool,
     /// Shared ranking/history service when attached to an engine.
@@ -239,6 +242,7 @@ impl Default for AppFlags {
             // exists to end. `compass` sets this explicitly.
             launcher: Arc::new(NullLauncher),
             installer: Arc::new(compass_platform::NullInstaller),
+            host_programs: Arc::new(compass_platform::NullHostPrograms),
             ai_enabled: false,
             backend: None,
             clipboard: None,
@@ -278,6 +282,7 @@ impl LauncherApp {
         let app = self;
         app.launcher = flags.launcher;
         app.installer = flags.installer;
+        app.host_programs = flags.host_programs;
         app.ai_enabled = flags.ai_enabled;
         app.onboarding_hints = flags.onboarding_hints;
         app.backend = flags.backend;

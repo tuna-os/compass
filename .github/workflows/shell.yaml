@@ -188,6 +188,16 @@ jobs:
       - name: A receipt cannot claim a capability it did not prove
         run: python3 scripts/vmtest/receipt-selftest.py
 
+      # The GNOME OS guest's Flathub setup: retries, FAILURE and UNCOVERED
+      # lines, and runtime-before-Characters order, against stub flatpak.
+      - name: The GNOME OS guest retries and records failed installs
+        run: python3 scripts/vmtest/gnomeos-flathub-selftest.py
+
+      # Suite 5's smoke, against a stub `compass`: a package that reports
+      # `commit unknown` or another package's provenance must fail it (#543).
+      - name: The packaging smoke refuses a build that cannot name its commit
+        run: python3 scripts/packaging/smoke-selftest.py
+
       # The same, for Tier 2's readiness waits: the real spike against stub
       # compositor, client and bus.
       - name: The headless spike bounds its probes and notices a dead compositor
@@ -197,3 +207,17 @@ jobs:
       # checked on every PR rather than first at 04:00 on main.
       - name: The release decision still counts what ships
         run: python3 scripts/ci/release-due.py --selftest
+
+      # What cargo-deny.yaml's node-pin job counts as behind: checked on every
+      # PR rather than first on the nightly schedule.
+      - name: The Node pin check still tells a security release from a plain one
+        run: python3 scripts/ci/node-pin.py --selftest
+
+      # The rules above are worth nothing if no workflow runs the check, which
+      # is how the pin went stale (#461).
+      - name: The Node pin check is still wired into CI
+        run: python3 scripts/ci/node-pin-wiring-selftest.py
+
+      # The weekly unreleased-fix check must include the private advisory route.
+      - name: Harden-titled security fixes are counted
+        run: python3 scripts/ci/unreleased-security-fixes-selftest.py

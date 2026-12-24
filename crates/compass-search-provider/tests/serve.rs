@@ -44,6 +44,7 @@ fn info() -> ProviderInfo {
         bus_name: "org.tunaos.compass.SearchProviderTest".to_owned(),
         object_path: "/org/tunaos/compass/SearchProvider".to_owned(),
         version: 2,
+        default_disabled: false,
     }
 }
 

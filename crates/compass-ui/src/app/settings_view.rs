@@ -8,7 +8,9 @@
 use iced::keyboard::{Key, Modifiers, key::Named};
 
 use super::{Direction, LauncherApp, Message, Page, Task, chord_direction, focus_search};
-use crate::settings_page::{Control, RecordTarget, SettingsMessage, SettingsPage, providers_of};
+use crate::settings_page::{
+    Control, RecordTarget, SettingsMessage, SettingsPage, providers_of_with_search,
+};
 use crate::shortcut_recorder::{Outcome as RecorderOutcome, ShortcutRecorder};
 use compass_core::root_items::RootEdit;
 use compass_core::settings_catalog::{self, Kind, Setting};
@@ -92,7 +94,8 @@ impl LauncherApp {
             },
             None => (compass_core::Config::default(), None),
         };
-        let providers = providers_of(&self.app_index, &self.root_config);
+        let providers =
+            providers_of_with_search(&self.app_index, &self.root_config, &self.search_providers);
         let themes = crate::theme::Theme::ALL
             .iter()
             .copied()
@@ -105,14 +108,50 @@ impl LauncherApp {
         self.panel = None;
         let _ = self.close_extension_view();
         self.page = Page::Settings(Box::new(page));
-        let login_start = match self.backend.clone() {
-            Some(backend) => Task::perform(
-                async move { backend.login_start(None).await },
-                Message::LoginStartAnswered,
-            ),
-            None => Task::none(),
+        let (login_start, search_providers) = match self.backend.clone() {
+            Some(backend) => {
+                let sp_backend = std::sync::Arc::clone(&backend);
+                (
+                    Task::perform(
+                        async move { backend.login_start(None).await },
+                        Message::LoginStartAnswered,
+                    ),
+                    Task::perform(
+                        async move { sp_backend.list_search_providers().await },
+                        Message::SearchProvidersLoaded,
+                    ),
+                )
+            }
+            None => (Task::none(), Task::none()),
         };
-        Task::batch([focus_search(), shown_page_changed(), login_start])
+        Task::batch([
+            focus_search(),
+            shown_page_changed(),
+            login_start,
+            search_providers,
+        ])
+    }
+
+    /// Updates the open settings page once the engine reports discovered
+    /// `SearchProvider2` providers.
+    pub(super) fn search_providers_loaded(
+        &mut self,
+        result: Result<Vec<crate::backend::SearchProviderSummary>, String>,
+    ) -> Task<Message> {
+        match result {
+            Ok(list) => {
+                self.search_providers = list;
+                if let Page::Settings(page) = &mut self.page {
+                    page.set_providers(providers_of_with_search(
+                        &self.app_index,
+                        &self.root_config,
+                        &self.search_providers,
+                    ));
+                }
+            }
+            Err(error) => tracing::debug!(%error, "could not list search providers"),
+        }
+        Task::none()
     }
 
     /// Moves the settings page aside while an extension command's
@@ -495,6 +534,9 @@ impl LauncherApp {
             SettingsMessage::ProviderToggled(provider, enabled) => {
                 if let Page::Settings(page) = &mut self.page {
                     page.set_provider_enabled(&provider, enabled);
+                }
+                if let Some(sp) = self.search_providers.iter_mut().find(|p| p.id == provider) {
+                    sp.enabled = enabled;
                 }
                 compass_core::root_items::set_provider_enabled(
                     &mut self.root_config,

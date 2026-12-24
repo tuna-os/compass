@@ -18,6 +18,8 @@ on:
       - deny.toml
       - "**/package-lock.json"
       - .github/workflows/cargo-deny.yaml
+      - packaging/appimage/build-appimage.sh
+      - scripts/ci/node-pin.py
   pull_request:
     paths: *paths
   schedule:
@@ -75,3 +77,17 @@ jobs:
       - name: npm audit
         working-directory: ${{ matrix.dir }}
         run: npm audit --package-lock-only --audit-level=high
+
+  node-pin:
+    name: Node pin (AppImage)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # As for the advisory legs: a Node security release published tonight
+    # reports on a pull request and fails on main and on the schedule.
+    continue-on-error: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - name: The AppImage's Node is not behind a Node security release
+        run: python3 scripts/ci/node-pin.py

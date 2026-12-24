@@ -233,21 +233,32 @@ pub fn is_conversion(question: &str) -> bool {
 /// The C++ copies `answer.text`, and Numen keeps the unit apart from it
 /// (`answer.unit`), so `100 usd to eur` copies `88.07` rather than the row's
 /// `88.07 EUR`. fend prints one string, so the value is read back out of it:
-/// its `approx. ` is dropped, and a unit after a lone number goes. An answer
-/// that is not a number and a unit (`2 days, 3 hours`, a date, `true`) is
-/// copied as shown.
+/// its `approx. ` is dropped, and a unit after a lone number goes, with any
+/// power it has (`m^2`). An answer that is not a number and a unit (`true`, a
+/// date), or that has a further number, signed or not (`2 days, 3 hours`,
+/// `1 + i`), is copied as shown.
 #[must_use]
 pub fn copied_value(answer: &str) -> String {
     let shown = answer.trim();
     let value = shown.strip_prefix("approx. ").unwrap_or(shown);
     match value.split_once(' ') {
         Some((number, unit))
-            if number.parse::<f64>().is_ok() && !unit.chars().any(|c| c.is_ascii_digit()) =>
+            if number.parse::<f64>().is_ok()
+                && !unit.split_whitespace().any(continues_the_value) =>
         {
             number.to_owned()
         }
         _ => value.to_owned(),
     }
+}
+
+/// Whether `word`, found after an answer's first number, is more of its value
+/// rather than its unit: a number (`3`, `-3`, `.5`, `2i`), or a sign standing
+/// alone, which joins on a part that may have no digit (`1 + i`).
+fn continues_the_value(word: &str) -> bool {
+    let unsigned = word.strip_prefix(['+', '-', '\u{2212}']).unwrap_or(word);
+    let digits = unsigned.strip_prefix('.').unwrap_or(unsigned);
+    unsigned.is_empty() || digits.starts_with(|c: char| c.is_ascii_digit())
 }
 
 #[cfg(test)]
@@ -263,6 +274,42 @@ mod tests {
         assert_eq!(copied_value("4"), "4");
         assert_eq!(copied_value("2 days, 3 hours"), "2 days, 3 hours");
         assert_eq!(copied_value("true"), "true");
+    }
+
+    #[test]
+    fn copying_an_answer_drops_a_unit_with_a_power() {
+        assert_eq!(copied_value("0.4645152 m^2"), "0.4645152");
+        assert_eq!(copied_value("6 m^3"), "6");
+        assert_eq!(copied_value("approx. 53.8195520835 ft^2"), "53.8195520835");
+        assert_eq!(copied_value("5 s^-2"), "5");
+        assert_eq!(copied_value("5 m / s^2"), "5");
+        assert_eq!(copied_value("approx. 1.4142135624 m^0.5"), "1.4142135624");
+    }
+
+    #[test]
+    fn copying_an_answer_with_a_further_number_copies_it_whole() {
+        for answer in [
+            "2 days, 3 hours",
+            "2 days, -3 hours",
+            "2 days, +3 hours",
+            "2 days, \u{2212}3 hours",
+            "2 days, .5 hours",
+            "2 days, -.5 hours",
+            "1 + 2i",
+            "1 + 2.5i",
+            "1 1/2",
+        ] {
+            assert_eq!(copied_value(answer), answer);
+        }
+    }
+
+    #[test]
+    fn copying_a_complex_answer_keeps_a_lone_imaginary_unit() {
+        for (question, shown) in [("1+i*1", "1 + i"), ("1-i", "1 - i")] {
+            let answer = compute(question).expect("fend answers it").answer;
+            assert_eq!(answer, shown);
+            assert_eq!(copied_value(&answer), shown);
+        }
     }
 
     #[test]

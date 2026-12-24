@@ -60,7 +60,7 @@ impl EngineWallpaper {
     }
 
     fn is_activatable(&self, backend: Backend) -> bool {
-        let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+        let desktop = compass_xdg::xdg_dirs::current_desktops().join(":");
         let gdm = std::env::var("GDMSESSION").unwrap_or_default();
         match backend {
             Backend::Hyprpaper => {

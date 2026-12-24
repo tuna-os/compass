@@ -4,6 +4,6 @@
 # is the workspace's `CARGO_PKG_VERSION`.
 
 release:
-  tag: "v0.30.0"
-  rev: "e1e53efc130d4d4bf921ad1b6291ccf94f37fafc"
-  short_rev: "e1e53efc1"
+  tag: "v0.31.0"
+  rev: "39612c99624de1c497d77bac28bd61d6af9fc9d7"
+  short_rev: "39612c996"

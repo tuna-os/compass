@@ -349,6 +349,67 @@ pub fn search_path(flatpak: bool, path: Option<&str>, home: Option<&Path>) -> St
     dirs.join(":")
 }
 
+/// Where a coding agent's CLI is looked for: [`search_path`], then
+/// `~/.local/bin`, where several agents' own installers put them.
+#[must_use]
+pub fn agent_search_path(flatpak: bool, path: Option<&str>, home: Option<&Path>) -> String {
+    let mut dirs = search_path(flatpak, path, home);
+    if let Some(home) = home {
+        dirs.push(':');
+        dirs.push_str(&home.join(".local/bin").to_string_lossy());
+    }
+    dirs
+}
+
+/// The first `program` in the `:`-separated `search_path` that
+/// `is_executable` accepts, as an absolute path.
+#[must_use]
+pub fn find_in_path(
+    program: &str,
+    search_path: &str,
+    is_executable: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    if program.is_empty() || program.contains('/') {
+        return None;
+    }
+    search_path
+        .split(':')
+        .filter(|dir| dir.starts_with('/'))
+        .map(|dir| Path::new(dir).join(program))
+        .find(|candidate| is_executable(candidate))
+}
+
+/// `program` on the host, as an absolute path: looked up in
+/// [`agent_search_path`] directly outside the Flatpak, and with
+/// `command -v` on the host inside it, where the host's directories are out
+/// of sight. Blocking; `None` when it is not installed.
+#[must_use]
+pub fn find_on_host(program: &str) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let flatpak = Path::new("/.flatpak-info").exists();
+    let path = std::env::var("PATH").ok();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let search = agent_search_path(flatpak, path.as_deref(), home.as_deref());
+    if !flatpak {
+        return find_in_path(program, &search, |candidate| {
+            std::fs::metadata(candidate)
+                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        });
+    }
+    if program.is_empty() || program.contains('/') || program.starts_with('-') {
+        return None;
+    }
+    let output = compass_platform_linux::host_command("env")
+        .arg(format!("PATH={search}"))
+        .args(["sh", "-c", "command -v \"$1\"", "sh", program])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let found = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    (output.status.success() && found.starts_with('/')).then(|| PathBuf::from(found))
+}
+
 /// The question the person is asked.
 #[must_use]
 pub fn consent_prompt(title: &str, program: &str) -> compass_ipc::ExtensionAlert {
@@ -656,6 +717,36 @@ mod tests {
             Runner::direct(path),
             Manifest::shipped(),
         )
+    }
+
+    #[test]
+    fn an_agent_cli_is_found_by_its_plain_name_in_the_first_directory_that_has_it() {
+        let has = |dirs: &'static [&'static str]| {
+            move |path: &Path| dirs.iter().any(|dir| path == Path::new(dir))
+        };
+        let search = "/usr/bin:relative:/home/u/.local/bin";
+        assert_eq!(
+            find_in_path("claude", search, has(&["/home/u/.local/bin/claude"])),
+            Some(PathBuf::from("/home/u/.local/bin/claude"))
+        );
+        assert_eq!(
+            find_in_path(
+                "claude",
+                search,
+                has(&["/usr/bin/claude", "/home/u/.local/bin/claude"])
+            ),
+            Some(PathBuf::from("/usr/bin/claude"))
+        );
+        assert_eq!(
+            find_in_path("claude", search, has(&["relative/claude"])),
+            None
+        );
+        assert_eq!(find_in_path("../claude", search, |_| true), None);
+        assert_eq!(find_in_path("", search, |_| true), None);
+        assert!(
+            agent_search_path(true, None, Some(Path::new("/home/u")))
+                .ends_with(":/home/u/.local/bin")
+        );
     }
 
     #[test]

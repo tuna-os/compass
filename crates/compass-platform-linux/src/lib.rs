@@ -14,12 +14,17 @@
 
 pub mod compositor;
 pub mod dir_watcher;
+pub mod gnome_search;
+mod host_programs;
 mod install;
 pub mod keyboard;
 mod launch;
 mod login_start;
 pub mod tuna;
 
+pub use host_programs::LinuxHostPrograms;
 pub use install::LinuxInstaller;
-pub use launch::{LinuxLauncher, host_command, run_command};
+pub use launch::{
+    LinuxLauncher, RENDERER_FALLBACK_ENV, RENDERER_FALLBACKS, host_command, run_command,
+};
 pub use login_start::{DIALOG_TIMEOUT as LOGIN_START_DIALOG_TIMEOUT, LinuxLoginStart};

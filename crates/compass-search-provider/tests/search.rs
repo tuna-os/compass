@@ -7,9 +7,13 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use compass_search_provider::{Icon, ProviderInfo, SearchProviders, terms};
+use compass_search_provider::{Icon, ProviderAnswer, ProviderInfo, SearchProviders, terms};
+use futures_util::StreamExt;
 use support::bus;
 use zbus::zvariant::{OwnedValue, Value};
+
+/// Longer than any test runs.
+const NEVER: Duration = Duration::from_secs(3600);
 
 struct Mock {
     hits: Vec<&'static str>,
@@ -51,15 +55,17 @@ impl Mock {
             .collect()
     }
 
-    fn activate_result(&self, id: String, terms: Vec<String>, _timestamp: u32) {
+    async fn activate_result(&self, id: String, terms: Vec<String>, _timestamp: u32) {
         self.calls
             .lock()
             .unwrap()
             .push(format!("activate {id} {terms:?}"));
+        tokio::time::sleep(self.delay).await;
     }
 
-    fn launch_search(&self, terms: Vec<String>, _timestamp: u32) {
+    async fn launch_search(&self, terms: Vec<String>, _timestamp: u32) {
         self.calls.lock().unwrap().push(format!("launch {terms:?}"));
+        tokio::time::sleep(self.delay).await;
     }
 }
 
@@ -70,6 +76,7 @@ fn info(id: &str, bus_name: &str) -> ProviderInfo {
         bus_name: bus_name.to_owned(),
         object_path: "/mock/SearchProvider".to_owned(),
         version: 2,
+        default_disabled: false,
     }
 }
 
@@ -191,4 +198,104 @@ async fn results_are_capped_activated_and_narrowed() {
         calls.contains(&r#"launch ["my", "doc"]"#.to_owned()),
         "{calls:?}"
     );
+}
+
+#[tokio::test]
+async fn search_with_previous_uses_subsearch_on_refinement() {
+    let Some(bus) = bus::start_or_skip("search_with_previous_uses_subsearch_on_refinement") else {
+        return;
+    };
+    let calls = serve(
+        bus.address(),
+        "org.mock.Fast",
+        vec!["a", "b", "c"],
+        Duration::ZERO,
+    )
+    .await;
+    let provider = info("fast", "org.mock.Fast");
+    let client = client(bus.address()).await.with_max_results(2);
+
+    let first = client
+        .search_with_previous(
+            std::slice::from_ref(&provider),
+            &terms("doc"),
+            &HashMap::new(),
+        )
+        .await;
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].1, ["a", "b", "c"]);
+
+    let mut previous = HashMap::new();
+    previous.insert(first[0].0.provider.id.clone(), first[0].1.clone());
+    let second = client
+        .search_with_previous(&[provider], &terms("doc report"), &previous)
+        .await;
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0].1, ["a"]);
+    assert_eq!(second[0].0.results.len(), 1);
+    assert_eq!(calls.lock().unwrap().len(), 1, "second call used subsearch");
+}
+
+/// An answer is yielded without waiting for a provider that never gives one.
+/// The timeout is as long as that provider's delay, so nothing but the other
+/// provider's own answer can end the wait.
+#[tokio::test]
+async fn an_answer_arrives_while_a_provider_that_never_answers_is_still_asked() {
+    let Some(bus) =
+        bus::start_or_skip("an_answer_arrives_while_a_provider_that_never_answers_is_still_asked")
+    else {
+        return;
+    };
+    serve(bus.address(), "org.mock.Never", vec!["a"], NEVER).await;
+    serve(bus.address(), "org.mock.Fast", vec!["b"], Duration::ZERO).await;
+    let providers = [
+        info("never", "org.mock.Never"),
+        info("fast", "org.mock.Fast"),
+        info("gone", "org.mock.NotRunning"),
+    ];
+    let client = client(bus.address()).await.with_timeout(NEVER);
+    let (q, previous) = (terms("doc"), HashMap::new());
+
+    let answers = client.search_stream(&providers, &q, &previous).take(2);
+    let mut answers = tokio::time::timeout(Duration::from_secs(30), answers.collect::<Vec<_>>())
+        .await
+        .expect("the answers waited for the provider that never gives one");
+    answers.sort_by_key(|(position, _)| *position);
+
+    let [
+        (1, ProviderAnswer::Results { results, ids }),
+        (2, ProviderAnswer::Unknown),
+    ] = answers.as_slice()
+    else {
+        panic!("{answers:?}");
+    };
+    assert_eq!(results.provider.id, "fast");
+    assert_eq!(results.results[0].name, "Doc b");
+    assert_eq!(ids, &["b"]);
+}
+
+/// An application that takes longer to start than a search may take has still
+/// been asked to open the result: only a refusal is a failure.
+#[tokio::test]
+async fn opening_an_app_slower_than_the_search_timeout_is_not_a_failure() {
+    let Some(bus) =
+        bus::start_or_skip("opening_an_app_slower_than_the_search_timeout_is_not_a_failure")
+    else {
+        return;
+    };
+    let calls = serve(bus.address(), "org.mock.Slow", vec!["a"], NEVER).await;
+    let slow = info("slow", "org.mock.Slow");
+    let client = client(bus.address()).await;
+    let q = terms("doc");
+
+    client.activate(&slow, "a", &q, 0).await.unwrap();
+    client.launch_search(&slow, &q, 0).await.unwrap();
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [r#"activate a ["doc"]"#, r#"launch ["doc"]"#]
+    );
+
+    let gone = info("gone", "org.mock.NotRunning");
+    let refused = client.activate(&gone, "a", &q, 0).await.unwrap_err();
+    assert!(refused.is_service_unknown(), "{refused}");
 }

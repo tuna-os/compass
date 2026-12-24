@@ -1,8 +1,10 @@
 //! One-turn ACP conversations.
 //!
-//! We open a connection per turn and deny every tool permission the agent
-//! asks for. That keeps the child's authority with the agent's own CLI login
-//! while Compass decides what, if anything, to do with the answer.
+//! We open a connection per turn and answer every ACP permission request with
+//! `Cancelled`. For known providers we also pass a deny-all tool configuration
+//! in the child's environment: a permission answer alone does not stop an agent
+//! whose own default policy allows tools without asking. A custom command keeps
+//! its own permissions, which the UI's consent notice states plainly.
 
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{
@@ -10,11 +12,20 @@ use agent_client_protocol::v1::schema::{
     RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
     SessionNotification, SessionUpdate, TextContent,
 };
-use agent_client_protocol::{AcpAgent, Agent};
+use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent};
+use compass_platform::HostPrograms;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+/// The commands with a stable ACP mode that Compass knows how to restrict.
+const KNOWN_COMMANDS: [&str; 3] = ["opencode acp", "claude-agent-acp", "codex-acp"];
+
+/// OpenCode's deny-all permission rule, passed as inline config.
+const OPENCODE_DENY_ALL: &str =
+    r#"{"permissions":[{"action":"*","resource":"*","effect":"deny"}]}"#;
 
 /// An agent command that speaks ACP.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,26 +56,67 @@ impl Provider {
     /// The list is deliberately small: these are the commands with a stable
     /// ACP mode. A custom command can still be entered in settings.
     #[must_use]
-    pub fn detect_all() -> Vec<Self> {
-        ["opencode acp", "claude-agent-acp", "codex-acp"]
+    pub fn detect_all(host: &dyn HostPrograms) -> Vec<Self> {
+        KNOWN_COMMANDS
             .into_iter()
             .map(Self::new)
-            .filter(Self::is_available)
+            .filter(|provider| provider.is_available(host))
             .collect()
     }
 
     /// Name shown for this provider in the UI.
     #[must_use]
-    pub fn name(&self) -> &str {
-        self.command.split_whitespace().next().unwrap_or("agent")
+    pub fn name(&self) -> String {
+        self.parsed_command()
+            .ok()
+            .map(|config| {
+                let name = config.command().to_string_lossy();
+                name.rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or("agent")
+                    .to_owned()
+            })
+            .unwrap_or_else(|| {
+                self.command
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("agent")
+                    .to_owned()
+            })
     }
 
-    /// Whether the program is on `PATH`.
+    /// Whether the program is installed on the host.
     #[must_use]
-    pub fn is_available(&self) -> bool {
-        let program = self.command.split_whitespace().next().unwrap_or("");
-        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-            .any(|dir| dir.join(program).is_file())
+    pub fn is_available(&self, host: &dyn HostPrograms) -> bool {
+        let Ok(config) = self.parsed_command() else {
+            return false;
+        };
+        let program = config.command().to_string_lossy();
+        let bare = program.rsplit(['/', '\\']).next().unwrap_or("");
+        host.has_program(bare)
+    }
+
+    fn parsed_command(&self) -> Result<AcpAgentConfig, AcpError> {
+        AcpAgent::from_str(&self.command)
+            .map(AcpAgent::into_config)
+            .map_err(|error| AcpError::Command(error.to_string()))
+    }
+}
+
+/// Environment that restricts a known provider's own tools.
+fn provider_env(provider: &Provider) -> BTreeMap<String, String> {
+    let Ok(config) = provider.parsed_command() else {
+        return BTreeMap::new();
+    };
+    let program = config.command().to_string_lossy();
+    let program = program.rsplit(['/', '\\']).next().unwrap_or("");
+    if program == "opencode" {
+        BTreeMap::from([(
+            "OPENCODE_CONFIG_CONTENT".to_owned(),
+            OPENCODE_DENY_ALL.to_owned(),
+        )])
+    } else {
+        BTreeMap::new()
     }
 }
 
@@ -99,6 +151,33 @@ fn text_of(block: &ContentBlock) -> Option<&str> {
     }
 }
 
+/// Build the process configuration the ACP SDK spawns, through the host
+/// boundary and with the provider's tool restrictions applied.
+fn agent_config(
+    provider: &Provider,
+    host: &dyn HostPrograms,
+    cwd: &Path,
+) -> Result<AcpAgentConfig, AcpError> {
+    let config = provider.parsed_command()?;
+    let mut env = config.environment().clone();
+    for (key, value) in provider_env(provider) {
+        env.insert(key, value);
+    }
+    let arguments = config.arguments().to_vec();
+    let spec = host.command(&config.command().to_string_lossy(), &arguments, &env, cwd);
+    let mut launch = AcpAgentConfig::new(spec.program);
+    for arg in &spec.args {
+        let arg = arg.to_str().ok_or_else(|| {
+            AcpError::Command("the agent command has a non-UTF-8 argument".to_owned())
+        })?;
+        launch = launch.arg(arg.to_owned());
+    }
+    for (key, value) in &spec.env {
+        launch = launch.env(key.clone(), value.clone());
+    }
+    Ok(launch)
+}
+
 async fn new_session_on(
     connection: &agent_client_protocol::v1::ConnectionTo<Agent>,
     cwd: PathBuf,
@@ -116,13 +195,13 @@ async fn new_session_on(
 /// Returns the answer and the ACP session id, if the agent gave one.
 pub async fn run_turn(
     provider: &Provider,
+    host: &dyn HostPrograms,
     cwd: &Path,
     instructions: &str,
     text: &str,
     session_id: Option<&str>,
 ) -> Result<(String, Option<String>), AcpError> {
-    let agent = AcpAgent::from_str(&provider.command)
-        .map_err(|error| AcpError::Command(error.to_string()))?;
+    let agent = AcpAgent::new(agent_config(provider, host, cwd)?);
 
     let answer = Arc::new(Mutex::new(String::new()));
     let chunks = Arc::clone(&answer);
@@ -197,4 +276,39 @@ pub async fn run_turn(
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone();
     Ok((answer, Some(session)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{OPENCODE_DENY_ALL, Provider, agent_config, provider_env};
+    use compass_platform::NullHostPrograms;
+    use std::path::Path;
+
+    #[test]
+    fn opencode_gets_a_deny_all_tool_configuration() {
+        let provider = Provider::opencode();
+        assert_eq!(
+            provider_env(&provider).get("OPENCODE_CONFIG_CONTENT"),
+            Some(&OPENCODE_DENY_ALL.to_owned())
+        );
+        let config =
+            agent_config(&provider, &NullHostPrograms, Path::new("/state/session")).unwrap();
+        assert_eq!(config.command(), Path::new("opencode"));
+        assert_eq!(config.arguments(), ["acp"]);
+        assert_eq!(
+            config.environment().get("OPENCODE_CONFIG_CONTENT"),
+            Some(&OPENCODE_DENY_ALL.to_owned())
+        );
+    }
+
+    #[test]
+    fn a_custom_command_gets_no_tool_configuration() {
+        let provider = Provider::new("my-agent --acp");
+        assert!(provider_env(&provider).is_empty());
+        let config =
+            agent_config(&provider, &NullHostPrograms, Path::new("/state/session")).unwrap();
+        assert_eq!(config.command(), Path::new("my-agent"));
+        assert_eq!(config.arguments(), ["--acp"]);
+        assert!(config.environment().is_empty());
+    }
 }

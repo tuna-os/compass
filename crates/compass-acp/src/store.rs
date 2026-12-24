@@ -48,6 +48,15 @@ impl ThreadStore {
             .join("compass")
             .join("ai")
             .join("threads");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt as _;
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&root)?;
+        }
+        #[cfg(not(unix))]
         std::fs::create_dir_all(&root)?;
         Ok(Self { root })
     }
@@ -115,6 +124,19 @@ impl ThreadStore {
         let path = self.path(&thread.id)?;
         let bytes = serde_json::to_vec_pretty(&StoredThread::V1(thread.clone()))?;
         let temp = path.with_extension("tmp");
+        #[cfg(unix)]
+        {
+            use std::io::Write as _;
+            use std::os::unix::fs::OpenOptionsExt as _;
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&temp)?;
+            file.write_all(&bytes)?;
+        }
+        #[cfg(not(unix))]
         std::fs::write(&temp, bytes)?;
         std::fs::rename(temp, path)?;
         Ok(())
@@ -146,6 +168,20 @@ mod tests {
         assert_eq!(loaded.title, thread.title);
         assert_eq!(loaded.turns[0].text, "I need a reader");
         assert_eq!(store.list().unwrap().len(), 1);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saved_threads_are_private_to_this_user() {
+        use std::os::unix::fs::MetadataExt;
+        let root = std::env::temp_dir().join(format!("compass-ai-store-{}", ThreadId::new().0));
+        std::fs::create_dir_all(&root).unwrap();
+        let store = ThreadStore::with_root(root.clone());
+        let thread = Thread::new("private");
+        store.save(&thread).unwrap();
+        let path = store.path(&thread.id).unwrap();
+        assert_eq!(std::fs::metadata(path).unwrap().mode() & 0o077, 0);
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -47,6 +47,56 @@ fn root_settings_use_upstream_ids_and_preserve_provider_preferences() {
 }
 
 #[test]
+fn the_clipboard_source_round_trips_and_unknown_values_are_automatic() {
+    use compass_core::ClipboardHistorySource;
+
+    assert_eq!(
+        parse("{}").clipboard().backend(),
+        ClipboardHistorySource::Automatic
+    );
+    for (written, expected) in [
+        ("automatic", ClipboardHistorySource::Automatic),
+        ("desktop", ClipboardHistorySource::Desktop),
+        ("compass", ClipboardHistorySource::Compass),
+    ] {
+        let config = parse(&format!(r#"{{"clipboard":{{"backend":"{written}"}}}}"#));
+        assert_eq!(config.clipboard().backend(), expected);
+        assert_eq!(expected.as_str(), written);
+        let back = serde_json::to_value(&config).unwrap();
+        assert_eq!(back["clipboard"]["backend"], written);
+    }
+
+    // A value from a newer build is not ours to interpret: the setting is
+    // automatic, and the file keeps what was written.
+    let (config, issues) =
+        Config::parse_checked(r#"{"clipboard":{"backend":"tuna"}}"#, Path::new("c.json")).unwrap();
+    assert_eq!(
+        config.clipboard().backend(),
+        ClipboardHistorySource::Automatic
+    );
+    assert!(issues.iter().any(|issue| issue.is_invalid_value()));
+    assert_eq!(
+        serde_json::to_value(&config).unwrap()["clipboard"]["backend"],
+        "tuna"
+    );
+
+    let mut config = parse("{}");
+    config
+        .clipboard_mut()
+        .set_backend(Some(ClipboardHistorySource::Compass));
+    assert_eq!(
+        config.clipboard().backend(),
+        ClipboardHistorySource::Compass
+    );
+    config.clipboard_mut().set_backend(None);
+    assert_eq!(
+        serde_json::to_value(&config).unwrap(),
+        serde_json::json!({}),
+        "removing the only key drops the section"
+    );
+}
+
+#[test]
 fn absent_root_settings_stay_absent_and_malformed_settings_are_rejected() {
     // The default file's favourites, Clipboard History by its C++ id, read
     // as the Compass command.
@@ -438,6 +488,40 @@ fn malformed_json_names_the_problem_and_where_it_is() {
     assert!(rendered.contains("/test/compass.json"), "{rendered}");
     assert!(rendered.contains("line 3"), "{rendered}");
     assert!(rendered.contains("expected value"), "{rendered}");
+}
+
+#[test]
+fn comments_and_trailing_commas_are_accepted() {
+    let config = parse(
+        "// Written by hand\n{\n  \"launcher\": {\n    /* a few\n       results */\n    \"max_results\": 2, // two\n    \"hotkey\": \"Super+//,}\",\n  },\n}\n",
+    );
+    assert_eq!(config.launcher().max_results(), 2);
+    assert_eq!(config.launcher().hotkey(), "Super+//,}");
+}
+
+#[test]
+fn a_file_of_only_comments_is_an_empty_file() {
+    assert_all_defaults(&parse("// nothing set yet\n/* or here */\n"));
+}
+
+#[test]
+fn an_error_after_a_comment_is_reported_where_it_is() {
+    let path = Path::new("/test/compass.json");
+    for (json, at) in [
+        ("// é\n{\n  /* é */ \"launcher\": nope\n}", (3, 25)),
+        ("/* one\n   two */\n{\"a\": 1,,}", (3, 9)),
+        ("{,}", (1, 2)),
+        ("{\"a\": [,]}", (1, 8)),
+        ("{'a': 1}", (1, 2)),
+        ("{\"a\": 1 \"b\": 2}", (1, 9)),
+        ("{\"a\": 1, /* never closed", (1, 10)),
+    ] {
+        let err = Config::parse(json, path).unwrap_err();
+        let ConfigError::Parse { line, column, .. } = err else {
+            panic!("expected a parse error for {json}, got {err:?}");
+        };
+        assert_eq!((line, column), at, "{json}");
+    }
 }
 
 #[test]
