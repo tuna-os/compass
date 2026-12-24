@@ -30,3 +30,19 @@ fn binary_version_matches_release_tag() {
         "workspace version must match the manifest.yaml release tag; bump both with scripts/bump_version.sh"
     );
 }
+
+/// The Rune workspace (ADR-0025) locks this crate by path, version included, so
+/// a bump that leaves its lockfile behind breaks every `--locked` build there.
+#[test]
+fn the_rune_lockfile_names_the_released_version() {
+    let lockfile = include_str!("../../../rune/Cargo.lock");
+    let expected = format!(
+        "name = \"compass\"\nversion = \"{}\"\n",
+        env!("CARGO_PKG_VERSION")
+    );
+    assert!(
+        lockfile.contains(&expected),
+        "rune/Cargo.lock does not lock compass at {}; run `cargo metadata` in rune/",
+        env!("CARGO_PKG_VERSION")
+    );
+}

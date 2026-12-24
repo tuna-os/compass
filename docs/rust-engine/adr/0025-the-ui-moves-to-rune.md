@@ -21,16 +21,16 @@ approach works, not a dependency.
 
 ## What `compass-ui` needs
 
-"Has it" means the code is in Rune at that revision. Nothing here has run in Compass yet; the last column says
-where it is proved.
+"Has it" means the code is in Rune at that revision. The last column says where it is proved. Step 2 has landed:
+its rows ran on headless Sway, with no patch to Rune.
 
 | Need | Iced today | Rune at `6e57ad77` | Proved in |
 |---|---|---|---|
-| Layer surface: `top` layer, no exclusive zone | `iced_layershell`, patched `layershellev` | Has it: `OverlaySpec::wayland_layer`, `exclusive_zone`. Runa's surfaces use it | Step 2, headless Sway |
-| Centred on the output | Empty anchor | **No centred placement**: an edge, a rectangle, the pointer, or `FullScreen`. A full-screen surface that takes the pointer only on the card (`OverlayInput::Regions`) gives the same result | Step 2 |
-| Exclusive keyboard | `KeyboardInteractivity::Exclusive` | Has it: `KeyPolicy::Exclusive` with `OverlayHandle::request_keys`. It gives the keys back if the event loop stalls for about 2 s; `release_keys_on_stall` turns that off | Step 2, typed text on Sway |
-| Resident window (ADR-0015) | `iced::daemon`; hiding destroys the surface | Has it: `App::windowless`, `OverlayHandle::show` and `hide` from any thread. Hiding destroys the surface here too | Step 2; show latency against PLAN.md §8 |
-| Click outside to close | A second, backdrop surface of our own | Has it: `OverlaySpec::outside` | Step 2 |
+| Layer surface: `top` layer, no exclusive zone | `iced_layershell`, patched `layershellev` | Has it: `OverlaySpec::wayland_layer`, `exclusive_zone`. A full-screen overlay ignores other surfaces' zones unless it asks for `ExclusiveZone::None` | Step 2, done: headless Sway |
+| Centred on the output | Empty anchor | **No centred placement**: an edge, a rectangle, the pointer, or `FullScreen`. A full-screen surface that takes the pointer only on the card (`OverlayInput::Regions`) gives the same result | Step 2, done |
+| Exclusive keyboard | `KeyboardInteractivity::Exclusive` | Has it: `KeyPolicy::Exclusive` with `OverlayHandle::request_keys`. It gives the keys back if the event loop stalls for about 2 s; `release_keys_on_stall` turns that off. We leave it on | Step 2, done: typed text on Sway |
+| Resident window (ADR-0015) | `iced::daemon`; hiding destroys the surface | Has it: `App::windowless`, `OverlayHandle::show` and `hide` from any thread. Hiding destroys the surface here too. `after_presented` and `after_hidden` say when the compositor has done it, so the engine is answered then | Step 2, done; show latency against PLAN.md §8 is not measured |
+| Click outside to close | A second, backdrop surface of our own | Has it: `OverlaySpec::outside` | Step 3; the step 2 window leaves clicks beside the card to what is under it |
 | GNOME, which has no layer-shell | `xdg_toplevel` through winit | Ordinary Rune windows. An overlay also falls back to a toplevel by itself; which of the two to use is open | t2 and t3, before step 4 |
 | Blur | `xdg_toplevel` only, through `compass-wayland-foreign` (ADR-0019) | Has it for layer surfaces and windows: `ext-background-effect-v1`, then KWin's older protocol. This closes a gap Iced has | Step 3 |
 | Shortcut inhibition while recording | Our own, on a shared connection | Has it for layer surfaces: `OverlayHandle::set_inhibit_shortcuts` | Step 3, the shortcut recorder |
@@ -83,7 +83,13 @@ So the obvious layout would break the default build, the MSRV (1.89) and the Fla
    `compass-ui` and Rune were compiled together this way on 1.99.1. The second lockfile needs two things:
    `winit-core` and its siblings held at the root's `0.31.0-beta.2`, because a fresh resolve picks a later beta
    that `iced_exdevtools` does not compile with, and `libc` at 0.2.191 or later, which Rune requires. The root's
-   `[patch.crates-io]` entries must be repeated there.
+   `[patch.crates-io]` entries must be repeated there. Starting that lockfile as a copy of the root's and running
+   `cargo update -p libc` gives both, and keeps every shared crate at the root's version.
+
+   The workspace is [`rune/`](../../../rune). `compass-ui-rune` is the front end, shared by every platform as
+   `compass-ui` is; `compass-rune` is the Linux binary, which passes it to `compass::main_with`. Because the second
+   lockfile names our own crates too, a change to a root crate's dependencies has to refresh both, and
+   `scripts/bump_version.sh` does so for a release.
 
 3. **One pinned revision, starting at `6e57ad77`.** Every Rune line names the same URL and full commit.
    Moving the pin is a pull request of its own.
@@ -125,9 +131,12 @@ of the three `unsafe` exceptions, go with it.
 - Two front ends exist for the length of the port. A change to a view that is already ported has to be made twice.
 - Rune is pre-release. Its API moves, crates.io has no release of it, and we carry any patch ourselves. The pin
   bounds that; it does not remove it.
-- CI gains a job for the Rune workspace in step 2, on its own toolchain.
-- `the_seam_holds` reads the manifests under `crates/`. The Rune workspace is outside it, so step 2 has to extend
-  the test or place the crate where it is seen.
+- CI has a job for the Rune workspace (`rune.yaml`), on its own toolchain. It runs for a change to any crate,
+  because the Rune launcher builds nearly all of them.
+- `the_seam_holds` reads the manifests of both workspaces.
+- Until step 3 ports `LauncherApp`'s state, the Rune window has its own: whether it is on screen, and the query. It
+  takes its colours and sizes at start and does not follow later changes to them, and it describes nothing to a
+  screen reader.
 
 ## What would change this
 

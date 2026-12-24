@@ -94,11 +94,15 @@ bump_version() {
     # Homebrew) fail loudly on a stale lock rather than shipping it.
     if command -v cargo >/dev/null 2>&1; then
         (cd "$repo_root" && cargo metadata --format-version=1 >/dev/null)
+        # The Rune workspace's lockfile names the same crates (ADR-0025). No
+        # release ships it, so failing to refresh it does not stop one.
+        (cd "$repo_root/rune" && cargo metadata --format-version=1 >/dev/null) ||
+            echo "warning: rune/Cargo.lock still names the old version" >&2
     else
         echo "warning: no cargo; Cargo.lock still names the old version" >&2
     fi
 
-    git add "$manifest" Cargo.toml Cargo.lock \
+    git add "$manifest" Cargo.toml Cargo.lock rune/Cargo.lock \
         packaging/nix/compass.nix packaging/nix/extension-runtime.nix \
         packaging/flatpak/org.tunaos.compass.metainfo.xml \
         packaging/arch/PKGBUILD packaging/homebrew/compass.rb

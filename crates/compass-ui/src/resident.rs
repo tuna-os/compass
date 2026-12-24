@@ -130,12 +130,15 @@ impl EngineLink {
         }
     }
 
-    /// Takes the receiver, leaving `None` behind.
+    /// Takes the receiver, leaving `None` behind, for a front end that reads the
+    /// commands itself instead of through [`Self::subscription`]. It answers
+    /// each command once, with [`Self::report`].
     ///
     /// A poisoned lock is treated as an empty slot rather than a panic: the
     /// only thing this lock guards is a one-shot handover, so there is no
     /// invariant left to violate.
-    fn take_commands(&self) -> Option<mpsc::UnboundedReceiver<UiCommand>> {
+    #[must_use]
+    pub fn take_commands(&self) -> Option<mpsc::UnboundedReceiver<UiCommand>> {
         self.commands.lock().ok()?.take()
     }
 }
@@ -170,6 +173,21 @@ fn command_events(
 mod tests {
     use super::*;
     use iced::futures::{StreamExt, executor::block_on};
+
+    #[test]
+    fn the_commands_go_to_the_first_taker_only() {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        let (outcomes, _reported) = mpsc::unbounded_channel();
+        let link = EngineLink::new(receiver, outcomes);
+        sender.send(UiCommand::Toggle).unwrap();
+
+        let mut commands = link.clone().take_commands().expect("nobody took them yet");
+        assert_eq!(commands.try_recv(), Ok(UiCommand::Toggle));
+        assert!(
+            link.take_commands().is_none(),
+            "a clone shares the receiver"
+        );
+    }
 
     #[test]
     fn disconnect_is_delivered_once_after_queued_commands() {

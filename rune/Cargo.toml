@@ -1,0 +1,63 @@
+# The launcher on Rune (ADR-0025, #608): a workspace of its own until Rune is
+# the default, because Cargo older than 1.99 rejects Rune's manifest even when
+# the feature that needs it is off. The root workspace excludes this directory.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+# Not released on its own: `compass-rune --version` is the `compass` crate's.
+version = "0.0.0"
+publish = false
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-only"
+repository = "https://github.com/tuna-os/compass"
+
+[workspace.dependencies]
+compass = { path = "../crates/compass", features = ["ui-rune"] }
+compass-ui = { path = "../crates/compass-ui" }
+compass-ui-rune = { path = "crates/compass-ui-rune" }
+compass-wayland = { path = "../crates/compass-wayland" }
+
+anyhow = "1"
+proptest = "1"
+tokio = { version = "1", features = ["sync"] }
+tracing = "0.1"
+
+# One pinned revision; moving it is a pull request of its own (ADR-0025 §3).
+# `accessibility` and `a11y-tree` stay out: Compass keeps its own tree (§5).
+[workspace.dependencies.rune]
+git = "https://github.com/anomalyco/rune"
+rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a"
+default-features = false
+features = [
+    "autohint",
+    "cpu-boot",
+    "embedded-fonts",
+    "full-runtime",
+    "jpeg",
+    "partial-damage",
+    "png",
+    "retained-paint",
+    "svg",
+    "svg-raster",
+    "svg-text",
+    "text-edit",
+    "text-full",
+    "text-selection",
+    "tt-hinting",
+]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+too_many_lines = "deny"
+
+# The root workspace's patches, repeated: `[patch]` is read only from the
+# workspace being built. See the root Cargo.toml for what they are for.
+[patch.crates-io]
+layershellev = { path = "../vendor/layershellev" }
+smithay-clipboard = { path = "../vendor/smithay-clipboard" }

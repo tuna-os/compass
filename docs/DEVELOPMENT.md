@@ -209,6 +209,12 @@ It also runs an advisory module-size report:
 1500 lines that is not in `scripts/architecture/allowlist.txt` (#330). It never fails the build.
 Split a new oversized file, or allowlist it with the issue that tracks the split.
 
+The launcher on Rune is a Cargo workspace of its own in `rune/`, on a newer toolchain
+([ADR-0025](rust-engine/adr/0025-the-ui-moves-to-rune.md)), so none of the above covers it. Run
+`cargo fmt`, `cargo clippy` and `cargo test` in that directory too when you change it. After changing
+a root crate's dependencies, run `cargo metadata >/dev/null` there to refresh `rune/Cargo.lock`.
+`.github/workflows/rune.yaml` checks all of this.
+
 ## Formatting and Linting
 
 Always run these before submitting a PR:

@@ -62,6 +62,11 @@ workflows:
         - 'actions/checkout@v4.4.0'
         - 'actions/download-artifact@v4.3.0'
         - 'softprops/action-gh-release@v2.6.2'
+    '.github/workflows/rune.yaml':
+        - 'actions/cache@v4.3.0'
+        - 'actions/checkout@v4.4.0'
+        - 'actions/upload-artifact@v4.6.2'
+        - 'mozilla-actions/sccache-action@v0.0.9'
     '.github/workflows/rust.yaml':
         - 'actions/cache@v5.1.0'
         - 'actions/checkout@v5.1.0'

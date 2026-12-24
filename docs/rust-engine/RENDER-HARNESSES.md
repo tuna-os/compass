@@ -365,6 +365,27 @@ reported `Opened` before the layer surface existed.
 It proves nothing about GNOME, and nothing about Hyprland or niri beyond what
 their shared protocols imply.
 
+### The same rung on Rune
+
+```sh
+(cd rune && cargo build --locked -p compass-rune)
+COMPASS_FRONT_END=rune scripts/wlroots/launcher-on-sway.sh rune/target/debug/compass-rune
+```
+
+The launcher drawn by Rune ([ADR-0025](./adr/0025-the-ui-moves-to-rune.md)) is
+a workspace of its own on Rust 1.99.1, and passes the same four gates in its own
+job (`.github/workflows/rune.yaml`). Two things differ:
+
+- **Its control.** It has no `xdg_toplevel` to be forced onto yet, so with
+  `COMPASS_LAYER_SHELL=0` it must refuse to start and say why.
+- **It needs a Vulkan driver.** Rune has no other way to draw a layer surface;
+  Mesa's software driver (`mesa-vulkan-drivers`) is enough.
+
+Below this rung are `rune/crates/compass-ui-rune/tests`: the show and hide
+decisions against a model, and the card on Rune's runtime without a display.
+They cover the window and its search field only. No view of `compass-ui` has
+been ported, so nothing here says that one looks right on Rune.
+
 ## The install journeys — t2, wlroots and the Arch package, per PR
 
 ```sh
