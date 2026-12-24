@@ -252,7 +252,7 @@ impl LauncherApp {
         let Some(entry) = page.selected_row() else {
             // With nothing listed, asking again is all there is to do.
             self.panel = Some(PanelState::new(vec![ask_again?]));
-            return Some(iced::widget::operation::focus(super::PANEL_INPUT));
+            return Some(crate::task::focus(super::PANEL_INPUT));
         };
         let mut main = vec![
             Action::new("Paste to active window")
@@ -306,7 +306,7 @@ impl LauncherApp {
         }
         sections.extend(ask_again);
         self.panel = Some(PanelState::new(sections));
-        Some(iced::widget::operation::focus(super::PANEL_INPUT))
+        Some(crate::task::focus(super::PANEL_INPUT))
     }
 
     /// Runs a clipboard panel action, if `id` is one.
@@ -1237,7 +1237,7 @@ mod tests {
         assert_eq!(app.query, "clipboard", "and the root query is where it was");
         // Leaving the view by hiding the window would also reset it, so the
         // state alone cannot tell "back" from "away": the task can.
-        let actions: Vec<_> = iced_winit::runtime::task::into_stream(back)
+        let actions: Vec<_> = iced_winit::runtime::task::into_stream(back.into_iced())
             .map(|stream| {
                 iced::futures::executor::block_on(iced::futures::StreamExt::collect::<Vec<_>>(
                     stream,

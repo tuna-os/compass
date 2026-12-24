@@ -71,7 +71,7 @@ impl LauncherApp {
                     .with_shortcut("enter"),
             ],
         }]));
-        Some(iced::widget::operation::focus(super::PANEL_INPUT))
+        Some(crate::task::focus(super::PANEL_INPUT))
     }
 
     /// Runs a Script Permissions panel action, if `id` is one.

@@ -31,8 +31,9 @@
 
 use std::sync::Arc;
 
+use crate::task::Task;
 use iced::{
-    Alignment, Border, Color, Element, Length, Padding, Task, Theme,
+    Alignment, Border, Color, Element, Length, Padding, Theme,
     widget::{
         Space, column, container, image, mouse_area, row, sensor, stack, svg, text, text_input,
     },
@@ -93,6 +94,7 @@ mod shortcuts;
 mod snippets;
 mod state_line;
 mod stores;
+mod task_adapter;
 mod themes;
 mod tray;
 mod view;
@@ -139,7 +141,7 @@ const RESULTS_SETTLE: std::time::Duration = std::time::Duration::from_millis(250
 /// closes it, so a summon is a brand new window with a brand new, unfocused
 /// field.
 fn focus_search() -> Task<Message> {
-    iced::widget::operation::focus(SEARCH_INPUT)
+    crate::task::focus(SEARCH_INPUT)
 }
 
 /// The line under a question saying which keys answer it, as the card shows
@@ -175,9 +177,9 @@ pub(crate) fn link_keys() -> &'static str {
 fn form_focus(page: &crate::preferences_page::PreferencesPage) -> Task<Message> {
     match page.focus {
         Some(index) if page.is_text(index) => {
-            iced::widget::operation::focus(crate::preferences_page::field_id(index))
+            crate::task::focus(crate::preferences_page::field_name(index))
         }
-        _ => iced::widget::operation::focus(crate::preferences_page::NO_FIELD),
+        _ => crate::task::focus(crate::preferences_page::NO_FIELD),
     }
 }
 
@@ -394,8 +396,8 @@ pub struct LauncherApp {
     launcher: Arc<dyn AppLauncher>,
     backend: Option<Arc<dyn crate::backend::ApplicationBackend>>,
     search_generation: u64,
-    search_task: Option<iced::task::Handle>,
-    provider_search_task: Option<iced::task::Handle>,
+    search_task: Option<crate::task::Handle>,
+    provider_search_task: Option<crate::task::Handle>,
     /// External `SearchProvider2` results for the current query, grouped by provider.
     provider_results: Vec<crate::backend::SearchProviderGroup>,
     /// Icon files named by `SearchProvider2` results, read through the bounded reader.

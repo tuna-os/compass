@@ -21,7 +21,7 @@ pub(super) fn copy_text(
     text: String,
 ) -> Task<Message> {
     let Some(backend) = backend else {
-        return iced::clipboard::write(text);
+        return crate::task::write_clipboard(text);
     };
     Task::perform(
         async move {
@@ -40,7 +40,7 @@ impl LauncherApp {
             Ok(()) => Task::none(),
             Err(reason) => {
                 tracing::warn!(%reason, "the engine could not copy; copying through the window");
-                iced::clipboard::write(text)
+                crate::task::write_clipboard(text)
             }
         }
     }
@@ -85,7 +85,7 @@ impl LauncherApp {
     pub(super) fn hud_tick(&mut self, now: std::time::Instant) -> Task<Message> {
         self.hud
             .tick(now)
-            .map_or_else(Task::none, iced::window::close)
+            .map_or_else(Task::none, |id| Task::Host(iced::window::close(id)))
     }
 
     /// Ticks while the HUD is up, so it closes on time.

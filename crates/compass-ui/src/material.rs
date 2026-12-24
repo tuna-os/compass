@@ -16,11 +16,11 @@
 
 use std::sync::{Mutex, OnceLock, PoisonError};
 
+use crate::task::Task;
 use compass_platform::raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle,
 };
 use compass_platform::{MaterialOutcome, MaterialRegion, WindowMaterial};
-use iced::Task;
 use iced::window;
 
 use crate::message::Message;
@@ -76,20 +76,22 @@ pub(crate) fn apply(id: window::Id, region: Option<MaterialRegion>) -> Task<Mess
     if !installed() {
         return Task::none();
     }
-    window::run(id, move |window| {
-        let Some(material) = MATERIAL.get() else {
-            return;
-        };
-        let mut material = material.lock().unwrap_or_else(PoisonError::into_inner);
-        match material.apply(&Lent(window), region) {
-            Ok(MaterialOutcome::Unsupported) => {
-                tracing::debug!("this desktop does not blur behind windows");
+    Task::Host(
+        window::run(id, move |window| {
+            let Some(material) = MATERIAL.get() else {
+                return;
+            };
+            let mut material = material.lock().unwrap_or_else(PoisonError::into_inner);
+            match material.apply(&Lent(window), region) {
+                Ok(MaterialOutcome::Unsupported) => {
+                    tracing::debug!("this desktop does not blur behind windows");
+                }
+                Ok(outcome) => tracing::debug!(?outcome, ?region, "the launcher's material"),
+                Err(error) => tracing::info!(%error, "the launcher's material"),
             }
-            Ok(outcome) => tracing::debug!(?outcome, ?region, "the launcher's material"),
-            Err(error) => tracing::info!(%error, "the launcher's material"),
-        }
-    })
-    .discard()
+        })
+        .discard(),
+    )
 }
 
 /// The toolkit's window, lent for one call.
@@ -149,6 +151,6 @@ mod tests {
     fn without_a_material_nothing_is_asked() {
         // Nothing in the test process installs one.
         assert!(!installed());
-        assert_eq!(apply(window::Id::unique(), None).units(), 0);
+        assert_eq!(apply(window::Id::unique(), None).into_iced().units(), 0);
     }
 }

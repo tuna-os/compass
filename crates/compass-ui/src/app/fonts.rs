@@ -85,7 +85,7 @@ impl LauncherApp {
                 Action::new(compass_core::font_browser::SET_APP_FONT_TITLE).with_id(SET_APP_FONT),
             ],
         }]));
-        Some(iced::widget::operation::focus(super::PANEL_INPUT))
+        Some(crate::task::focus(super::PANEL_INPUT))
     }
 
     /// Runs a font panel action, if `id` is one.

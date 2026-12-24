@@ -488,7 +488,7 @@ impl LauncherApp {
             _ => return None,
         };
         self.panel = Some(PanelState::new(actions));
-        Some(iced::widget::operation::focus(super::PANEL_INPUT))
+        Some(crate::task::focus(super::PANEL_INPUT))
     }
 
     /// Runs a store panel action, if `id` is one.

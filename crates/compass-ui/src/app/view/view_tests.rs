@@ -302,7 +302,7 @@ fn root_keyboard_selection_stays_visible_across_presets_and_query_changes() {
                 cache,
                 &mut renderer,
             );
-            let actions = iced_winit::runtime::task::into_stream(task)
+            let actions = iced_winit::runtime::task::into_stream(task.into_iced())
                 .map(|stream| block_on(stream.collect::<Vec<_>>()))
                 .unwrap_or_default();
             for action in actions {
@@ -448,7 +448,7 @@ fn keyboard_selection_stays_visible_in_the_real_panel_widget_tree() {
             cache,
             &mut renderer,
         );
-        let actions = iced_winit::runtime::task::into_stream(task)
+        let actions = iced_winit::runtime::task::into_stream(task.into_iced())
             .map(|stream| block_on(stream.collect::<Vec<_>>()))
             .unwrap_or_default();
         for action in actions {

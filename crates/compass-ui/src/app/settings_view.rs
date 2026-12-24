@@ -6,6 +6,7 @@
 //! does and applying a changed setting; `settings_draw` draws the view.
 
 use crate::keys::{Key, Modifiers, Named};
+use crate::task::scroll_to_start;
 
 use super::{Direction, LauncherApp, Message, Page, Task, chord_direction, focus_search};
 use crate::settings_page::{
@@ -32,9 +33,8 @@ const PAGE_SCROLL: f32 = BODY_HEIGHT - 50.0;
 /// Another page is on show: it opens at its top, not at the scroll offset
 /// the last one was left at, and the sidebar scrolls to its row.
 fn shown_page_changed() -> Task<Message> {
-    use iced::widget::operation::{RelativeOffset, snap_to};
     Task::batch([
-        snap_to(crate::scroll::SETTINGS_BODY, RelativeOffset::START),
+        scroll_to_start(crate::scroll::SETTINGS_BODY),
         crate::scroll::reveal_settings_page(),
     ])
 }
@@ -194,7 +194,7 @@ impl LauncherApp {
     /// dropdown, then gives the keyboard back to the search field, then
     /// leaves.
     pub(super) fn settings_page_key(&mut self, key: &Key, modifiers: Modifiers) -> Task<Message> {
-        use iced::widget::operation::{AbsoluteOffset, RelativeOffset, scroll_by, snap_to};
+        use crate::task::{scroll_by, scroll_to_end};
         let release = self.release_url();
         let Page::Settings(page) = &mut self.page else {
             return Task::none();
@@ -221,13 +221,13 @@ impl LauncherApp {
             Key::Named(Named::PageDown | Named::PageUp) => {
                 let down = key.as_ref() == Key::Named(Named::PageDown);
                 let y = if down { PAGE_SCROLL } else { -PAGE_SCROLL };
-                return scroll_by(crate::scroll::SETTINGS_BODY, AbsoluteOffset { x: 0.0, y });
+                return scroll_by(crate::scroll::SETTINGS_BODY, y);
             }
             Key::Named(Named::Home) if !editing => {
-                return snap_to(crate::scroll::SETTINGS_BODY, RelativeOffset::START);
+                return scroll_to_start(crate::scroll::SETTINGS_BODY);
             }
             Key::Named(Named::End) if !editing => {
-                return snap_to(crate::scroll::SETTINGS_BODY, RelativeOffset::END);
+                return scroll_to_end(crate::scroll::SETTINGS_BODY);
             }
             _ => {}
         }
@@ -299,8 +299,8 @@ impl LauncherApp {
             return focus_search();
         };
         let keyboard = match control.field_id() {
-            Some(id) => iced::widget::operation::focus(id),
-            None => iced::widget::operation::focus(NO_FIELD),
+            Some(id) => crate::task::focus(id),
+            None => crate::task::focus(NO_FIELD),
         };
         Task::batch([keyboard, crate::scroll::reveal_settings_focus()])
     }

@@ -3,7 +3,7 @@
 //! and telling the engine when the shortcut recorder captures, so the
 //! desktop's bindings step aside (`GlobalShortcutBridge::setCapturing`).
 
-use iced::Task;
+use crate::task::Task;
 
 use super::{LauncherApp, Page};
 use crate::message::Message;
@@ -44,7 +44,7 @@ impl LauncherApp {
             return Task::none();
         }
         self.monitor_asked = Some(id);
-        iced::window::monitor_size(id).map(move |size| Message::MonitorSized(id, size))
+        Task::Host(iced::window::monitor_size(id).map(move |size| Message::MonitorSized(id, size)))
     }
 
     /// Whether the window is hiding on focus loss, for tests.

@@ -92,7 +92,7 @@ impl LauncherApp {
                 .with_shortcut("enter"),
             ],
         }]));
-        Some(iced::widget::operation::focus(super::PANEL_INPUT))
+        Some(crate::task::focus(super::PANEL_INPUT))
     }
 
     /// Runs a Switch Workspaces panel action, if `id` is one.

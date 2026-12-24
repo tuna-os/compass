@@ -59,10 +59,10 @@ fn opened(app: &mut LauncherApp) -> iced::window::Id {
     id
 }
 
-fn requested_window(task: iced::Task<Message>) -> iced::window::Id {
+fn requested_window(task: compass_ui::task::Task<Message>) -> iced::window::Id {
     use iced::futures::{StreamExt, executor::block_on};
     use iced_winit::runtime::{Action, task, window};
-    let mut stream = task::into_stream(task).expect("window task");
+    let mut stream = task::into_stream(task.into_iced()).expect("window task");
     match block_on(stream.next()).expect("open action") {
         Action::Window(window::Action::Open(id, _, _)) => id,
         other => panic!("expected window open, got {other:?}"),

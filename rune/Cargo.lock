@@ -1273,6 +1273,7 @@ dependencies = [
  "compass-platform",
  "compass-search",
  "compass-xdg",
+ "futures-util",
  "iced",
  "iced_core",
  "iced_layershell",

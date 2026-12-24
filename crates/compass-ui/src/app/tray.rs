@@ -135,7 +135,7 @@ impl LauncherApp {
             name: String::new(),
             actions,
         }]));
-        Some(iced::widget::operation::focus(super::PANEL_INPUT))
+        Some(crate::task::focus(super::PANEL_INPUT))
     }
 
     /// Runs a Search Tray panel action, if `id` is one.

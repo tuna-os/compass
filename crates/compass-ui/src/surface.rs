@@ -23,7 +23,7 @@
 
 use std::sync::OnceLock;
 
-use iced::Task;
+use crate::task::Task;
 use iced::window;
 
 use crate::message::Message;
@@ -71,7 +71,7 @@ pub(crate) fn open(settings: window::Settings) -> (window::Id, Task<Message>) {
     match presentation() {
         Presentation::Toplevel => {
             let (id, opened) = window::open(settings);
-            (id, opened.map(Message::Opened))
+            (id, Task::Host(opened.map(Message::Opened)))
         }
         #[cfg(target_os = "linux")]
         Presentation::LayerShell => {
@@ -87,7 +87,7 @@ pub(crate) fn open(settings: window::Settings) -> (window::Id, Task<Message>) {
         #[cfg(not(target_os = "linux"))]
         Presentation::LayerShell => {
             let (id, opened) = window::open(settings);
-            (id, opened.map(Message::Opened))
+            (id, Task::Host(opened.map(Message::Opened)))
         }
     }
 }
@@ -173,7 +173,7 @@ pub(crate) fn resize(id: window::Id, size: iced::Size) -> Task<Message> {
                 )),
             )))
         }
-        _ => window::resize(id, size),
+        _ => Task::Host(window::resize(id, size)),
     }
 }
 
@@ -484,7 +484,9 @@ mod tests {
     fn a_toplevel_is_opened_at_its_size() {
         assert!(!opens_to_measure());
         assert_eq!(
-            fit_opened(window::Id::unique(), iced::Size::new(1.0, 1.0)).units(),
+            fit_opened(window::Id::unique(), iced::Size::new(1.0, 1.0))
+                .into_iced()
+                .units(),
             0
         );
     }
@@ -492,7 +494,7 @@ mod tests {
     #[test]
     fn a_toplevel_presentation_opens_no_hud_surface() {
         assert_eq!(presentation(), Presentation::Toplevel);
-        assert_eq!(open_hud(window::Id::unique()).units(), 0);
+        assert_eq!(open_hud(window::Id::unique()).into_iced().units(), 0);
     }
 
     #[cfg(target_os = "linux")]

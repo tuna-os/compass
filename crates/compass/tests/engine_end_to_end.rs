@@ -833,7 +833,7 @@ fn ui_search_and_successful_launch_share_the_real_daemons_history() {
     let drive = |app: &mut LauncherApp, message| {
         let task = app.update(message);
         runtime.block_on(async {
-            if let Some(mut stream) = iced_winit::runtime::task::into_stream(task) {
+            if let Some(mut stream) = iced_winit::runtime::task::into_stream(task.into_iced()) {
                 while let Some(action) = stream.next().await {
                     if let iced_winit::runtime::Action::Output(message) = action {
                         let _ = app.update(message);

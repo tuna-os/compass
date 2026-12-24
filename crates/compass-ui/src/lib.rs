@@ -67,6 +67,7 @@ pub mod shortcuts_page;
 pub mod snippets_page;
 pub mod store_page;
 pub mod surface;
+pub mod task;
 pub mod theme;
 pub mod themes_page;
 pub mod tray_page;
@@ -83,6 +84,17 @@ pub use interface::{InterfaceChange, InterfaceLink, InterfaceSender};
 pub use typography::{TypographyLink, TypographySender};
 pub use watch_link::{WatchLink, WatchSender};
 
+/// [`LauncherApp::boot`] for Iced's runtime.
+fn boot(flags: AppFlags) -> (LauncherApp, iced::Task<message::Message>) {
+    let (app, task) = LauncherApp::boot(flags);
+    (app, task.into_iced())
+}
+
+/// [`LauncherApp::update`] for Iced's runtime.
+fn update(app: &mut LauncherApp, message: message::Message) -> iced::Task<message::Message> {
+    app.update(message).into_iced()
+}
+
 /// Opens the launcher window and runs until it closes.
 ///
 /// Takes over the calling thread: Iced's event loop owns it, and on Wayland it
@@ -97,8 +109,11 @@ pub use watch_link::{WatchLink, WatchSender};
 pub fn run(flags: AppFlags) -> iced::Result {
     let window = flags.window_config.clone();
     iced::application(
-        move || LauncherApp::new(flags.clone()),
-        LauncherApp::update,
+        move || {
+            let (app, task) = LauncherApp::new(flags.clone());
+            (app, task.into_iced())
+        },
+        update,
         LauncherApp::view,
     )
     .theme(LauncherApp::theme)
@@ -162,17 +177,13 @@ pub fn run_resident(
     if let Some(material) = material {
         material::install(material);
     }
-    iced::daemon(
-        move || LauncherApp::boot(flags.clone()),
-        LauncherApp::update,
-        view,
-    )
-    .title(title)
-    .theme(theme)
-    .style(LauncherApp::style)
-    .subscription(LauncherApp::subscription)
-    .run()
-    .map_err(|error| RunError::Start(error.to_string()))?;
+    iced::daemon(move || boot(flags.clone()), update, view)
+        .title(title)
+        .theme(theme)
+        .style(LauncherApp::style)
+        .subscription(LauncherApp::subscription)
+        .run()
+        .map_err(|error| RunError::Start(error.to_string()))?;
     ended()
 }
 
@@ -260,9 +271,9 @@ pub fn run_resident_layer_shell(
         shortcut_inhibit::install(inhibitor);
     }
     iced_layershell::build_pattern::daemon(
-        move || LauncherApp::boot(flags.clone()),
+        move || boot(flags.clone()),
         surface::layer::NAMESPACE,
-        LauncherApp::update,
+        update,
         view,
     )
     .title(title)

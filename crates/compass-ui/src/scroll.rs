@@ -1,3 +1,4 @@
+use crate::task::{Effect, Task, scroll_by, scroll_to_end, scroll_to_start};
 use iced_winit::core::{
     Rectangle, Vector,
     widget::{
@@ -75,11 +76,11 @@ impl Operation for RevealSelection {
     }
 }
 
-pub(crate) fn reveal_panel_selection<T>() -> iced::Task<T> {
+pub(crate) fn reveal_panel_selection<T>() -> crate::task::Task<T> {
     reveal_selection(PANEL_RESULTS, PANEL_SELECTION)
 }
 
-pub(crate) fn reveal_root_selection<T>() -> iced::Task<T> {
+pub(crate) fn reveal_root_selection<T>() -> crate::task::Task<T> {
     reveal_selection(ROOT_RESULTS, ROOT_SELECTION)
 }
 
@@ -93,23 +94,22 @@ pub(crate) const PAGE_STEP: f32 = 320.0;
 /// What a reading key does to a page of text (a store listing, a Markdown
 /// detail): Up and Down scroll by a line, Page Up and Page Down by a page,
 /// Home and End to either end. `None` for any other key.
-pub(crate) fn reading_key<T>(key: crate::keys::Key<&str>) -> Option<iced::Task<T>> {
+pub(crate) fn reading_key<T>(key: crate::keys::Key<&str>) -> Option<Task<T>> {
     use crate::keys::{Key, Named};
-    use iced::widget::operation::{AbsoluteOffset, RelativeOffset, scroll_by, snap_to};
-    let by = |y: f32| scroll_by(ROOT_RESULTS, AbsoluteOffset { x: 0.0, y });
+    let by = |y: f32| scroll_by(ROOT_RESULTS, y);
     Some(match key {
         Key::Named(Named::ArrowDown) => by(LINE_STEP),
         Key::Named(Named::ArrowUp) => by(-LINE_STEP),
         Key::Named(Named::PageDown) => by(PAGE_STEP),
         Key::Named(Named::PageUp) => by(-PAGE_STEP),
-        Key::Named(Named::Home) => snap_to(ROOT_RESULTS, RelativeOffset::START),
-        Key::Named(Named::End) => snap_to(ROOT_RESULTS, RelativeOffset::END),
+        Key::Named(Named::Home) => scroll_to_start(ROOT_RESULTS),
+        Key::Named(Named::End) => scroll_to_end(ROOT_RESULTS),
         _ => return None,
     })
 }
 
 /// Scrolls the settings page so the control with the keyboard is in view.
-pub(crate) fn reveal_settings_focus<T>() -> iced::Task<T> {
+pub(crate) fn reveal_settings_focus<T>() -> crate::task::Task<T> {
     reveal(SETTINGS_BODY, SETTINGS_FOCUS, 12.0)
 }
 
@@ -117,20 +117,36 @@ pub(crate) fn reveal_settings_focus<T>() -> iced::Task<T> {
 pub(crate) const ONBOARDING_MENU: &str = "onboarding-menu";
 
 /// Scrolls the onboarding's theme list to its highlighted theme.
-pub(crate) fn reveal_onboarding_option<T>() -> iced::Task<T> {
+pub(crate) fn reveal_onboarding_option<T>() -> crate::task::Task<T> {
     reveal(ONBOARDING_MENU, SETTINGS_FOCUS, 4.0)
 }
 
 /// Scrolls the settings sidebar so its selected row is in view.
-pub(crate) fn reveal_settings_page<T>() -> iced::Task<T> {
+pub(crate) fn reveal_settings_page<T>() -> crate::task::Task<T> {
     reveal(SETTINGS_SIDEBAR, SETTINGS_SIDEBAR_SELECTION, 8.0)
 }
 
-fn reveal_selection<T>(scroll_id: &'static str, selection_id: &'static str) -> iced::Task<T> {
+fn reveal_selection<T>(
+    scroll_id: &'static str,
+    selection_id: &'static str,
+) -> crate::task::Task<T> {
     reveal(scroll_id, selection_id, 0.0)
 }
 
-fn reveal<T>(scroll_id: &'static str, selection_id: &'static str, margin: f32) -> iced::Task<T> {
+fn reveal<T>(scroll: &'static str, selection: &'static str, margin: f32) -> Task<T> {
+    Task::Effect(Effect::Reveal {
+        scroll,
+        selection,
+        margin,
+    })
+}
+
+/// [`Effect::Reveal`] as Iced carries it out.
+pub(crate) fn reveal_operation<T: Send + 'static>(
+    scroll_id: &'static str,
+    selection_id: &'static str,
+    margin: f32,
+) -> iced::Task<T> {
     iced_winit::runtime::task::effect(iced_winit::runtime::Action::widget(RevealSelection {
         scroll_id,
         selection_id,

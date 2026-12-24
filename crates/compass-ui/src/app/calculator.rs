@@ -247,7 +247,7 @@ impl LauncherApp {
             })
             .collect();
         self.panel = Some(PanelState::new(sections));
-        Some(iced::widget::operation::focus(super::PANEL_INPUT))
+        Some(crate::task::focus(super::PANEL_INPUT))
     }
 
     /// Runs an action of the root answer's panel, if `id` is one.
@@ -338,7 +338,7 @@ impl LauncherApp {
             ],
         };
         self.panel = Some(PanelState::new(sections));
-        Some(iced::widget::operation::focus(super::PANEL_INPUT))
+        Some(crate::task::focus(super::PANEL_INPUT))
     }
 
     /// Runs a Calculator History panel action, if `id` is one.

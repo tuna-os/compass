@@ -253,7 +253,7 @@ impl LauncherApp {
                     .with_shortcut("ctrl+enter"),
             ],
         }]));
-        Some(iced::widget::operation::focus(super::PANEL_INPUT))
+        Some(crate::task::focus(super::PANEL_INPUT))
     }
 
     /// Runs one of this module's panel actions, if `id` is one.
@@ -644,7 +644,7 @@ impl LauncherApp {
             _ => return None,
         };
         self.panel = Some(PanelState::new(sections));
-        Some(iced::widget::operation::focus(super::PANEL_INPUT))
+        Some(crate::task::focus(super::PANEL_INPUT))
     }
 
     /// The inspection views' keys: the arrows, Escape back, Enter for the
@@ -1008,7 +1008,7 @@ impl LauncherApp {
                     .with_shortcut("enter"),
             ],
         }]));
-        Some(iced::widget::operation::focus(super::PANEL_INPUT))
+        Some(crate::task::focus(super::PANEL_INPUT))
     }
 
     /// Runs a fallback manager panel action, if `id` is one.

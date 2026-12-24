@@ -12,6 +12,8 @@ workspace = true
 [dependencies]
 thiserror.workspace = true
 tokio.workspace = true
+# `Abortable`, for `crate::task` (already in the tree under `iced`).
+futures-util.workspace = true
 tracing.workspace = true
 # `image-without-codecs` rather than `image`, plus PNG on our own `image`
 # dependency. The full `image` feature turns on every codec the crate has --

@@ -51,9 +51,10 @@ gives `resvg` an empty font database, so it draws the same icon blank. Today tha
 because Iced draws the rest. Step 3 needs a render test with a text-only SVG.
 
 One need is ours, not Rune's. `LauncherApp` is separable from Iced but not free of it. Key handling uses our own
-types (`compass_ui::keys`, converted from Iced's in one adapter), but `update` still returns `iced::Task`. That
-has to become our own type too before one state can drive both front ends. Without that, step 3 would fork the
-state machine.
+types (`compass_ui::keys`, converted from Iced's in one adapter), and `update` returns our own `compass_ui::task::Task`,
+which Iced's adapter turns into Iced work. Window and layer-surface calls, and the window ids and sizes that messages
+carry, are still Iced's: they travel as `Task::Host`. Those have to become our own too before one state can drive both
+front ends. Without that, step 3 would fork the state machine.
 
 ## The constraint that shapes the port
 
