@@ -134,7 +134,7 @@ impl LauncherApp {
                     .with_shortcut("ctrl+x"),
             ],
         }]));
-        Some(iced::widget::operation::focus(super::PANEL_INPUT))
+        Some(crate::task::focus(super::PANEL_INPUT))
     }
 
     /// Runs an Update panel action, if `id` is one.

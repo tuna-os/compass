@@ -125,7 +125,13 @@ pub struct PreferencesPage {
 /// The widget id of the form's field at `index`, which focusing it targets.
 #[must_use]
 pub fn field_id(index: usize) -> iced::widget::Id {
-    iced::widget::Id::from(format!("form-field-{index}"))
+    iced::widget::Id::from(field_name(index))
+}
+
+/// The name [`field_id`] is made from.
+#[must_use]
+pub fn field_name(index: usize) -> String {
+    format!("form-field-{index}")
 }
 
 /// An id no widget has: focusing it takes Iced's focus off every text field,

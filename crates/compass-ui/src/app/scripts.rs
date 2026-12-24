@@ -205,7 +205,7 @@ impl LauncherApp {
             name: String::new(),
             actions,
         }]));
-        Some(iced::widget::operation::focus(super::PANEL_INPUT))
+        Some(crate::task::focus(super::PANEL_INPUT))
     }
 
     /// Runs a script action from the panel, if `id` is one.
@@ -256,19 +256,15 @@ impl LauncherApp {
     /// back, Ctrl+R runs it again once it has ended, Ctrl+Shift+C copies the
     /// output, and the arrows, Page Up and Down, Home and End scroll it.
     pub(super) fn script_output_key(&mut self, key: &Key, modifiers: Modifiers) -> Task<Message> {
-        use iced::widget::operation::{self, AbsoluteOffset, RelativeOffset};
-        let scroll = |y: f32| {
-            operation::scroll_by(crate::scroll::ROOT_RESULTS, AbsoluteOffset { x: 0.0, y })
-        };
+        use crate::task::{scroll_by, scroll_to_end, scroll_to_start};
+        let scroll = |y: f32| scroll_by(crate::scroll::ROOT_RESULTS, y);
         match key.as_ref() {
             Key::Named(Named::ArrowDown) => scroll(LINE_STEP),
             Key::Named(Named::ArrowUp) => scroll(-LINE_STEP),
             Key::Named(Named::PageDown) => scroll(PAGE_STEP),
             Key::Named(Named::PageUp) => scroll(-PAGE_STEP),
-            Key::Named(Named::Home) => {
-                operation::snap_to(crate::scroll::ROOT_RESULTS, RelativeOffset::START)
-            }
-            Key::Named(Named::End) => operation::snap_to_end(crate::scroll::ROOT_RESULTS),
+            Key::Named(Named::Home) => scroll_to_start(crate::scroll::ROOT_RESULTS),
+            Key::Named(Named::End) => scroll_to_end(crate::scroll::ROOT_RESULTS),
             Key::Character(c)
                 if modifiers.control() && modifiers.shift() && c.eq_ignore_ascii_case("c") =>
             {

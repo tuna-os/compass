@@ -198,9 +198,9 @@ impl LauncherApp {
                 if !panel_key && let Page::Extension(page) = &mut self.page {
                     if page.form().is_some() && key.as_ref() == Key::Named(Named::Tab) {
                         return if modifiers.shift() {
-                            iced::widget::operation::focus_previous()
+                            crate::task::focus_previous()
                         } else {
-                            iced::widget::operation::focus_next()
+                            crate::task::focus_next()
                         };
                     }
                     // A Markdown detail is read, not picked from: the

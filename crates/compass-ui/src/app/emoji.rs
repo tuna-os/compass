@@ -145,7 +145,7 @@ impl LauncherApp {
             return Some(Task::none());
         }
         self.panel = Some(PanelState::new(sections));
-        Some(iced::widget::operation::focus(super::PANEL_INPUT))
+        Some(crate::task::focus(super::PANEL_INPUT))
     }
 
     /// Runs an emoji panel action, if `id` is one.
@@ -412,7 +412,7 @@ mod tests {
         // A pick is copied in the picker's tone and counted.
         let _ = app.update(Message::EmojiQueryChanged("waving hand".into()));
         let copied: Vec<String> =
-            iced_winit::runtime::task::into_stream(app.update(pressed(Named::Enter)))
+            iced_winit::runtime::task::into_stream(app.update(pressed(Named::Enter)).into_iced())
                 .map(|stream| {
                     iced::futures::executor::block_on(iced::futures::StreamExt::collect::<Vec<_>>(
                         stream,

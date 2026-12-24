@@ -93,7 +93,7 @@ impl LauncherApp {
             existing.as_ref(),
             from_manage,
         )));
-        iced::widget::operation::focus_next()
+        crate::task::focus_next()
     }
 
     /// Copies or pastes the selected snippet: through its arguments form
@@ -112,7 +112,7 @@ impl LauncherApp {
                 _ => None,
             };
             self.page = Page::Preferences(Box::new(form));
-            return iced::widget::operation::focus_next();
+            return crate::task::focus_next();
         }
         self.send_snippet(snippet.id, Vec::new(), paste)
     }
@@ -173,7 +173,7 @@ impl LauncherApp {
         };
         page.selected_snippet()?;
         self.panel = Some(PanelState::new(panel_sections()));
-        Some(iced::widget::operation::focus(super::PANEL_INPUT))
+        Some(crate::task::focus(super::PANEL_INPUT))
     }
 
     /// Runs a snippet action from the panel, if `id` is one.

@@ -317,7 +317,7 @@ impl LauncherApp {
         self.selected_shortcut()?;
         let in_manage = matches!(self.page, Page::Shortcuts(_));
         self.panel = Some(PanelState::new(panel_sections(in_manage)));
-        Some(iced::widget::operation::focus(super::PANEL_INPUT))
+        Some(crate::task::focus(super::PANEL_INPUT))
     }
 
     /// The keys a shortcut row takes without opening the panel: Ctrl+E edit,

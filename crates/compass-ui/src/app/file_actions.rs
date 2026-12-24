@@ -197,7 +197,7 @@ impl LauncherApp {
                 });
                 self.panel = Some(PanelState::new(file_panel_sections(&path, &info)));
                 self.file_mime = info.mime;
-                iced::widget::operation::focus(super::PANEL_INPUT)
+                crate::task::focus(super::PANEL_INPUT)
             }
             Message::FileActionDone(Ok(())) => self.conceal(),
             Message::FileActionDone(Err(reason)) => {

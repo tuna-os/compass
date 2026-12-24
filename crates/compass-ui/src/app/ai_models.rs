@@ -88,7 +88,7 @@ impl LauncherApp {
             name: String::new(),
             actions,
         }]));
-        Some(iced::widget::operation::focus(super::PANEL_INPUT))
+        Some(crate::task::focus(super::PANEL_INPUT))
     }
 
     /// Runs an AI Models panel action, if `id` is one.

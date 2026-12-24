@@ -8,8 +8,8 @@
 //! them is notes. The dropdowns are the launcher's own list, opened from the
 //! keyboard, so a request can open and close them as well as choose.
 
+use crate::task::Task;
 use accesskit::Action;
-use iced::Task;
 
 use super::a11y::{PageSemantics, item};
 use super::settings_view::{field_placeholder, shortcut_label};

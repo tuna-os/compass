@@ -10,8 +10,8 @@
 //! next to its drawing, in its own module (`*_semantics`), so the two are
 //! changed together.
 
+use crate::task::Task;
 use accesskit::{Action, ActionData, ActionRequest};
-use iced::Task;
 
 use super::{
     Fallback, LauncherApp, Page, RootRow, alert_keys, answer_keys, focus_search, form_focus,

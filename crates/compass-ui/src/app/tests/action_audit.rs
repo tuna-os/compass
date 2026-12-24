@@ -67,7 +67,7 @@ fn drive_at(app: &mut LauncherApp, task: Task<Message>, depth: usize) -> Vec<Str
     if depth > MAX_DEPTH {
         return Vec::new();
     }
-    let Some(stream) = task::into_stream(task) else {
+    let Some(stream) = task::into_stream(task.into_iced()) else {
         return Vec::new();
     };
     let actions: Vec<_> = runtime().block_on(async move {

@@ -211,7 +211,7 @@ impl LauncherApp {
         };
         let row = page.selected_row()?;
         self.panel = Some(PanelState::new(window_sections(row)));
-        Some(iced::widget::operation::focus(super::PANEL_INPUT))
+        Some(crate::task::focus(super::PANEL_INPUT))
     }
 
     /// Runs a window switcher panel action, if `id` is one.

@@ -247,7 +247,7 @@ impl LauncherApp {
             actions: item,
         });
         self.panel = Some(PanelState::new(sections));
-        let focus = iced::widget::operation::focus(super::PANEL_INPUT);
+        let focus = crate::task::focus(super::PANEL_INPUT);
         // An application's panel grows its running-only actions once the
         // engine says it runs (`AppRootItem::newActionPanel`).
         if let (RootRow::App(_), Some(item)) = (row, self.selected_item()) {
@@ -363,7 +363,7 @@ impl LauncherApp {
                 if let Some(panel) = self.panel.as_mut() {
                     panel.recorder = None;
                 }
-                iced::widget::operation::focus(super::PANEL_INPUT)
+                crate::task::focus(super::PANEL_INPUT)
             }
             RecorderOutcome::Save(shortcut) => {
                 let Some(id) = self

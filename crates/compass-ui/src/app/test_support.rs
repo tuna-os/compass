@@ -10,9 +10,10 @@ use crate::app::panel::PanelState;
 use crate::app::{LauncherApp, Page, RootRow};
 use crate::message::Message;
 use crate::resident::EngineLink;
+use crate::task::Task;
 use compass_core::AppIndex;
 use compass_platform::AppLauncher;
-use iced::{Task, window};
+use iced::window;
 use std::fs;
 use std::sync::Arc;
 
@@ -163,7 +164,7 @@ pub(crate) fn greeting_list(host_filtering: bool) -> compass_extension_api::View
 
 pub(crate) fn task_messages(task: Task<Message>) -> Vec<Message> {
     use iced::futures::{StreamExt, executor::block_on};
-    let Some(stream) = iced_winit::runtime::task::into_stream(task) else {
+    let Some(stream) = iced_winit::runtime::task::into_stream(task.into_iced()) else {
         return Vec::new();
     };
     block_on(
@@ -229,7 +230,7 @@ pub(crate) fn key_event(
 pub(crate) fn closes(task: Task<Message>, id: window::Id) -> bool {
     use iced::futures::{StreamExt, executor::block_on};
     use iced_winit::runtime::{Action, task, window as runtime_window};
-    let Some(stream) = task::into_stream(task) else {
+    let Some(stream) = task::into_stream(task.into_iced()) else {
         return false;
     };
     let actions: Vec<_> = block_on(stream.collect());
@@ -310,7 +311,7 @@ pub(crate) fn open_builtin(app: &mut LauncherApp, query: &str, id: &str) {
 /// operations, such as focusing a field.
 pub(crate) fn task_actions(task: Task<Message>) -> usize {
     use iced::futures::{StreamExt, executor::block_on};
-    let Some(stream) = iced_winit::runtime::task::into_stream(task) else {
+    let Some(stream) = iced_winit::runtime::task::into_stream(task.into_iced()) else {
         return 0;
     };
     block_on(stream.collect::<Vec<_>>())
@@ -598,7 +599,7 @@ pub(crate) fn clip_row(id: &str, preview: &str) -> crate::backend::ClipboardRow 
 pub(crate) fn settle(app: &mut LauncherApp, task: Task<Message>) -> Vec<String> {
     use iced::futures::{StreamExt, executor::block_on};
     use iced_winit::runtime::{Action, clipboard, task};
-    let Some(stream) = task::into_stream(task) else {
+    let Some(stream) = task::into_stream(task.into_iced()) else {
         return Vec::new();
     };
     let actions: Vec<_> = block_on(stream.collect());

@@ -199,7 +199,7 @@ mod tests {
         let cancelled = app.update(pressed(crate::keys::Named::Escape));
         assert!(app.power_confirm.is_none());
         assert!(
-            cancelled.units() > 0,
+            cancelled.into_iced().units() > 0,
             "Escape gives the search field its focus back (P-03)"
         );
         assert!(

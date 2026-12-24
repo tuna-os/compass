@@ -15,7 +15,7 @@ use serde_json::json;
 fn settle(app: &mut LauncherApp, task: Task<Message>) {
     use iced::futures::{StreamExt, executor::block_on};
     use iced_winit::runtime::{Action, task};
-    let Some(stream) = task::into_stream(task) else {
+    let Some(stream) = task::into_stream(task.into_iced()) else {
         return;
     };
     for action in block_on(stream.collect::<Vec<_>>()) {

@@ -135,7 +135,7 @@ impl LauncherApp {
                 actions: index,
             },
         ]));
-        Some(iced::widget::operation::focus(super::PANEL_INPUT))
+        Some(crate::task::focus(super::PANEL_INPUT))
     }
 
     /// Runs an AI Search panel action, if `id` is one.

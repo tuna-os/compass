@@ -157,7 +157,7 @@ impl LauncherApp {
                     let sections = extension_panel_sections(page);
                     if sections.iter().any(|section| !section.actions.is_empty()) {
                         self.panel = Some(PanelState::new(sections));
-                        return iced::widget::operation::focus(PANEL_INPUT);
+                        return crate::task::focus(PANEL_INPUT);
                     }
                     return Task::none();
                 } else if let Some(task) = self.open_update_panel() {
@@ -177,7 +177,7 @@ impl LauncherApp {
                     self.panel = Some(PanelState::new(sections));
                     self.app_runtime = None;
                     let running = self.app_runtime_task(key, desktop_id);
-                    return Task::batch([iced::widget::operation::focus(PANEL_INPUT), running]);
+                    return Task::batch([crate::task::focus(PANEL_INPUT), running]);
                 }
                 Task::none()
             }
@@ -784,7 +784,7 @@ impl LauncherApp {
                 Action::new("Open preferences").with_id(SP_PREFERENCES),
             ],
         }]));
-        Some(iced::widget::operation::focus(PANEL_INPUT))
+        Some(crate::task::focus(PANEL_INPUT))
     }
 
     fn search_provider_panel_action(&mut self, id: &str) -> Option<Task<Message>> {
@@ -837,7 +837,7 @@ mod tests {
         use iced::futures::{StreamExt, executor::block_on};
         use iced_winit::runtime::{Action, clipboard, task};
 
-        let Some(stream) = task::into_stream(task) else {
+        let Some(stream) = task::into_stream(task.into_iced()) else {
             return Vec::new();
         };
         block_on(
@@ -870,7 +870,7 @@ mod tests {
         let mut app = LauncherApp::with_index(index).with_launcher(launcher.clone());
         app.results = vec![RootRow::App(selected)];
         let task = app.update(Message::LaunchSelected);
-        let stream = iced_winit::runtime::task::into_stream(task).expect("launch task");
+        let stream = iced_winit::runtime::task::into_stream(task.into_iced()).expect("launch task");
         let _outputs = block_on(stream.collect::<Vec<_>>());
         launcher.0.lock().unwrap().clone()
     }
@@ -935,7 +935,7 @@ mod tests {
         );
         let task = app.update(Message::PanelActivate);
         assert!(app.panel.is_none());
-        let stream = iced_winit::runtime::task::into_stream(task).unwrap();
+        let stream = iced_winit::runtime::task::into_stream(task.into_iced()).unwrap();
         let _ = block_on(stream.collect::<Vec<_>>());
         assert_eq!(*launcher.0.lock().unwrap(), [Some("private".to_owned())]);
         assert_eq!(*backend.recorded.lock().unwrap(), ["browser.desktop"]);
@@ -983,7 +983,7 @@ mod tests {
         let _ = app.update(Message::TogglePanel);
         let _ = app.update(Message::PanelFilterChanged("zzzznotanaction".to_owned()));
         let task = app.update(pressed(crate::keys::Named::Enter));
-        assert!(iced_winit::runtime::task::into_stream(task).is_none());
+        assert!(iced_winit::runtime::task::into_stream(task.into_iced()).is_none());
         assert!(app.panel.is_some());
     }
 

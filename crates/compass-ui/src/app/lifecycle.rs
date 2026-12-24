@@ -112,7 +112,7 @@ impl LauncherApp {
                 if self.window.is_some_and(|current| current != id)
                     || self.pending_window.is_some_and(|pending| pending != id)
                 {
-                    return window::close(id);
+                    return Task::Host(window::close(id));
                 }
                 self.pending_window = None;
                 self.window = Some(id);
@@ -299,7 +299,7 @@ impl LauncherApp {
             // because it is blocked reading this one's reply.
             Some(id) => {
                 self.closing = true;
-                Task::batch([window::close(id), self.close_backdrop()])
+                Task::batch([Task::Host(window::close(id)), self.close_backdrop()])
             }
             // Nothing to close, so nothing to wait for. Still answers, because
             // the engine is blocked until it hears something.
@@ -479,7 +479,7 @@ impl LauncherApp {
             self.summoned_at.get_or_insert_with(std::time::Instant::now);
             self.closing = true;
             self.reopen_after_close = true;
-            return window::close(id);
+            return Task::Host(window::close(id));
         }
 
         if self.window.is_none() || self.closing {
@@ -503,7 +503,7 @@ impl LauncherApp {
             // Both, and they are not the same thing: `gain_focus` raises the
             // WINDOW, `focus_search` focuses the FIELD inside it. A window
             // summoned with only the first is on top and still deaf.
-            return Task::batch([window::gain_focus(id), focus_search()]);
+            return Task::batch([Task::Host(window::gain_focus(id)), focus_search()]);
         }
 
         self.open_window()
@@ -550,7 +550,7 @@ impl LauncherApp {
         }
         let id = window::Id::unique();
         let task = crate::surface::open_backdrop(id);
-        if task.units() > 0 {
+        if !matches!(task, Task::None) {
             self.backdrop = Some(id);
         }
         task
@@ -559,7 +559,9 @@ impl LauncherApp {
     /// Takes the backdrop down with the launcher.
     fn close_backdrop(&mut self) -> Task<Message> {
         self.backdrop_size = None;
-        self.backdrop.take().map_or_else(Task::none, window::close)
+        self.backdrop
+            .take()
+            .map_or_else(Task::none, |id| Task::Host(window::close(id)))
     }
 
     /// Whether the launcher is open but another window has the focus: a
@@ -686,7 +688,7 @@ impl LauncherApp {
 /// connection failed, and only this tells the two apart ([`exit_requested`]).
 pub(super) fn exit() -> Task<Message> {
     EXIT_REQUESTED.store(true, std::sync::atomic::Ordering::Relaxed);
-    iced::exit()
+    crate::task::exit()
 }
 
 /// Whether the app asked its event loop to end, rather than the loop ending
@@ -774,7 +776,8 @@ mod tests {
         {
             use iced::futures::{StreamExt, executor::block_on};
             use iced_winit::runtime::{Action, task, window as runtime_window};
-            let mut stream = task::into_stream(close).expect("Escape must request a close");
+            let mut stream =
+                task::into_stream(close.into_iced()).expect("Escape must request a close");
             assert!(matches!(
                 block_on(stream.next()),
                 Some(Action::Window(runtime_window::Action::Close(closed))) if closed == id
@@ -791,12 +794,13 @@ mod tests {
         use iced_winit::runtime::{Action, task};
         let dir = tempfile::tempdir().unwrap();
         let mut app = app(dir.path());
-        assert!(task::into_stream(app.update(Message::EngineDisconnected)).is_none());
+        assert!(task::into_stream(app.update(Message::EngineDisconnected).into_iced()).is_none());
         app.apply(AppFlags {
             exit_on_engine_disconnect: true,
             ..AppFlags::default()
         });
-        let mut exit = task::into_stream(app.update(Message::EngineDisconnected)).unwrap();
+        let mut exit =
+            task::into_stream(app.update(Message::EngineDisconnected).into_iced()).unwrap();
         assert!(matches!(block_on(exit.next()), Some(Action::Exit)));
     }
 
@@ -932,7 +936,10 @@ mod tests {
             id,
             Some(iced::Size::new(640.0, 400.0)),
         ));
-        assert!(resize.units() > 0, "the window is resized to fit");
+        assert!(
+            resize.into_iced().units() > 0,
+            "the window is resized to fit"
+        );
         assert_eq!(app.wanted_window_size(), iced::Size::new(624.0, 384.0));
         // A monitor with room changes nothing.
         let _ = app.update(Message::WindowSized {

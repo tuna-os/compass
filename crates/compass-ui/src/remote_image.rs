@@ -142,9 +142,9 @@ pub fn fetch(url: &str) -> Result<PathBuf, String> {
 
 /// One task per URL, each fetching on a blocking thread and answering
 /// [`crate::message::Message::ExtensionImageFetched`].
-pub fn fetch_tasks(urls: Vec<String>) -> iced::Task<crate::message::Message> {
-    iced::Task::batch(urls.into_iter().map(|url| {
-        iced::Task::perform(
+pub fn fetch_tasks(urls: Vec<String>) -> crate::task::Task<crate::message::Message> {
+    crate::task::Task::batch(urls.into_iter().map(|url| {
+        crate::task::Task::perform(
             async move {
                 let result = {
                     let url = url.clone();
