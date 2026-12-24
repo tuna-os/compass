@@ -5,7 +5,7 @@
 //! A child module of `app` so it can reach the launcher's state; the fallback
 //! manager's model is [`crate::fallbacks_page`].
 
-use iced::keyboard::{Key, Modifiers, key::Named};
+use crate::keys::{Key, Modifiers, Named};
 
 use super::a11y::{PageSemantics, item};
 use super::{

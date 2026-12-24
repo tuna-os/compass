@@ -333,7 +333,7 @@ mod tests {
         // An AppImage runs, and it is primary only when nothing opens it.
         let _ = app.update(Message::Command(UiCommand::Show));
         open_builtin(&mut app, "search files", "commands:search-files");
-        let _ = app.update(pressed(iced::keyboard::key::Named::ArrowDown));
+        let _ = app.update(pressed(crate::keys::Named::ArrowDown));
         let task = app.update(Message::TogglePanel);
         settle(&mut app, task);
         assert!(panel_titles(&app).contains(&"Run executable".to_owned()));

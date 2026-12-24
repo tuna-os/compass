@@ -4,7 +4,7 @@
 //! A child module of `app` so it can reach the launcher's state without
 //! widening it; the page state is in [`crate::store_page`].
 
-use iced::keyboard::{Key, Modifiers, key::Named};
+use crate::keys::{Key, Modifiers, Named};
 
 use super::{
     Direction, Element, LauncherApp, Length, Message, Padding, Page, PanelSection, PanelState,
@@ -1230,7 +1230,7 @@ mod tests {
             "Cancel keeps it"
         );
 
-        let task = app.update(pressed(iced::keyboard::key::Named::Escape));
+        let task = app.update(pressed(crate::keys::Named::Escape));
         settle(&mut app, task);
         let Page::Store(_) = &app.page else {
             panic!("Escape did not go to the list: {}", app.state_line());
@@ -1271,7 +1271,7 @@ mod tests {
             let mut ui = iced_test::simulator(app.view());
             assert!(ui.find("Enter: Continue to store    Esc: back").is_ok());
         }
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         settle(&mut app, task);
         assert_eq!(
             app.view.view_memory.get(crate::compass_pages::intro_key(
@@ -1300,7 +1300,7 @@ mod tests {
         assert_eq!(page.rows.len(), 1);
         assert_eq!(page.rows[0].title, "Clock");
 
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         settle(&mut app, task);
         let Page::StoreDetail(detail) = &app.page else {
             panic!("no detail page: {}", app.state_line());
@@ -1312,7 +1312,7 @@ mod tests {
         }
 
         assert!(app.app_index.extensions().is_empty());
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         settle(&mut app, task);
         let Page::StoreDetail(detail) = &app.page else {
             panic!("left the detail page: {}", app.state_line());
@@ -1330,14 +1330,14 @@ mod tests {
         );
 
         // Enter on an installed extension asks before uninstalling.
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         settle(&mut app, task);
         let Page::StoreDetail(detail) = &app.page else {
             panic!("left the detail page");
         };
         assert!(detail.confirm, "asked first");
         assert!(backend.store_rows.lock().unwrap()[0].installed);
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         settle(&mut app, task);
         let Page::StoreDetail(detail) = &app.page else {
             panic!("left the detail page");
@@ -1391,10 +1391,10 @@ mod tests {
         assert!(settle(&mut app, stale).is_empty());
         let task = app.update(Message::StoreSearchDue(generation));
         settle(&mut app, task);
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         settle(&mut app, task);
         assert!(matches!(app.page, Page::StoreDetail(_)));
-        let task = app.update(pressed(iced::keyboard::key::Named::Escape));
+        let task = app.update(pressed(crate::keys::Named::Escape));
         settle(&mut app, task);
         let Page::Store(page) = &app.page else {
             panic!("not back at the list: {}", app.state_line());

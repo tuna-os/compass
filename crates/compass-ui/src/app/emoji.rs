@@ -1,7 +1,7 @@
 //! The emoji picker in the launcher: its list, its keys, its action panel
 //! and the keyword form, over [`crate::emoji_page`].
 
-use iced::keyboard::{Key, Modifiers, key::Named};
+use crate::keys::{Key, Modifiers, Named};
 
 use super::{
     Alignment, Direction, Element, LauncherApp, Length, Message, Padding, Page, PanelState, Task,
@@ -400,7 +400,7 @@ mod tests {
 
     #[test]
     fn the_picker_remembers_a_pick_a_pin_and_a_keyword_in_its_file() {
-        use iced::keyboard::key::Named;
+        use crate::keys::Named;
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("emojis").join("emojis.json");
         let mut app = app(dir.path());
@@ -477,7 +477,7 @@ mod tests {
 
     #[test]
     fn the_picker_pastes_the_glyph_and_copies_where_the_engine_cannot() {
-        use iced::keyboard::key::Named;
+        use crate::keys::Named;
         let command = compass_core::commands::by_id("commands:search-emojis").expect("command");
         let picker = |backend: Arc<TestBackend>, default_action: &str| {
             let dir = tempfile::tempdir().expect("tempdir");

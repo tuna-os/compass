@@ -190,7 +190,7 @@ mod tests {
 
     #[test]
     fn the_recorder_suspends_the_global_shortcuts_while_it_captures() {
-        use iced::keyboard::{Key, Modifiers, key::Named};
+        use crate::keys::{Key, Modifiers, Named};
         let dir = tempfile::tempdir().expect("tempdir");
         let backend = Arc::new(TestBackend::default());
         let mut app = app(dir.path());
@@ -240,7 +240,7 @@ mod tests {
 
     #[test]
     fn the_recorder_shows_the_desktops_refusal_and_keeps_what_it_takes() {
-        use iced::keyboard::{Key, Modifiers};
+        use crate::keys::{Key, Modifiers};
         let dir = tempfile::tempdir().expect("tempdir");
         let open = |backend: Arc<TestBackend>| {
             let mut app = app(dir.path());

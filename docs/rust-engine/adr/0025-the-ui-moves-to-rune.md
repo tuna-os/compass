@@ -50,9 +50,10 @@ such icons must go through the image cache. Keeping `compass-ui`'s `rasterize_sv
 gives `resvg` an empty font database, so it draws the same icon blank. Today that affects only masked images,
 because Iced draws the rest. Step 3 needs a render test with a text-only SVG.
 
-One need is ours, not Rune's. `LauncherApp` is separable from Iced but not free of it: `update` returns
-`iced::Task`, and key handling is written in `iced::keyboard` types. Those have to become our own types before
-one state can drive both front ends. Without that, step 3 would fork the state machine.
+One need is ours, not Rune's. `LauncherApp` is separable from Iced but not free of it. Key handling uses our own
+types (`compass_ui::keys`, converted from Iced's in one adapter), but `update` still returns `iced::Task`. That
+has to become our own type too before one state can drive both front ends. Without that, step 3 would fork the
+state machine.
 
 ## The constraint that shapes the port
 

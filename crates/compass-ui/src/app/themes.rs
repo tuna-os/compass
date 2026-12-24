@@ -4,7 +4,7 @@
 //! A child module of `app` so it can reach the launcher's state without
 //! widening it; the sections and filter are in [`crate::themes_page`].
 
-use iced::keyboard::{Key, Modifiers, key::Named};
+use crate::keys::{Key, Modifiers, Named};
 
 use super::{
     Direction, Element, LauncherApp, Length, Message, Padding, Page, PanelSection, PanelState,
@@ -345,14 +345,14 @@ mod tests {
             app.state_line()
         );
 
-        let task = app.update(pressed(iced::keyboard::key::Named::ArrowDown));
+        let task = app.update(pressed(crate::keys::Named::ArrowDown));
         settle(&mut app, task);
         assert_ne!(
             app.view.theme_choice,
             crate::theme::Theme::Nord,
             "previewed"
         );
-        let task = app.update(pressed(iced::keyboard::key::Named::Escape));
+        let task = app.update(pressed(crate::keys::Named::Escape));
         settle(&mut app, task);
         assert_eq!(app.view.theme_choice, crate::theme::Theme::Nord, "put back");
         assert!(matches!(app.page, Page::Root));
@@ -368,7 +368,7 @@ mod tests {
         app.view.theme_choice = crate::theme::Theme::System;
         open_builtin(&mut app, "set theme", "commands:set-theme");
         let _ = app.update(Message::ThemesQueryChanged("dracula".into()));
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         settle(&mut app, task);
         assert_eq!(backend.themes_kept.lock().unwrap().as_slice(), ["dracula"]);
         assert_eq!(app.view.theme_choice, crate::theme::Theme::Dracula);

@@ -471,7 +471,7 @@ impl World {
         let mut effects = self.effects_of(&before, task);
         if effects.iter().any(|effect| effect == "asks to confirm") {
             let before = self.snapshot();
-            let task = self.app.update(pressed(iced::keyboard::key::Named::Enter));
+            let task = self.app.update(pressed(crate::keys::Named::Enter));
             let then = self.effects_of(&before, task);
             effects.push(format!("then {}", describe(&then)));
         }

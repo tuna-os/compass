@@ -31,10 +31,10 @@ impl LauncherApp {
             {
                 self.recorder_event(&event)
             }
-            Message::Keyboard(iced::keyboard::Event::KeyPressed {
+            Message::Keyboard(crate::keys::KeyEvent::KeyPressed {
                 ref key, modifiers, ..
             }) => {
-                use iced::keyboard::{Key, key::Named};
+                use crate::keys::{Key, Named};
 
                 // A command's view takes every key the root list would, and
                 // Escape goes back to the root rather than hiding the window:
@@ -586,10 +586,10 @@ impl LauncherApp {
 /// exists.
 #[must_use]
 pub fn quick_launch_position(
-    key: iced::keyboard::Key<&str>,
-    modifiers: iced::keyboard::Modifiers,
+    key: crate::keys::Key<&str>,
+    modifiers: crate::keys::Modifiers,
 ) -> Option<usize> {
-    use iced::keyboard::Key;
+    use crate::keys::Key;
 
     // Control alone. A chord carrying Alt or Logo as well is somebody else's,
     // and claiming it would take a binding the desktop may already have.
@@ -618,11 +618,11 @@ pub fn quick_launch_position(
 }
 
 fn extension_chord(
-    key: &iced::keyboard::Key,
-    modifiers: iced::keyboard::Modifiers,
+    key: &crate::keys::Key,
+    modifiers: crate::keys::Modifiers,
 ) -> Option<(Vec<compass_extension_api::action::KeyModifier>, String)> {
+    use crate::keys::{Key, Named};
     use compass_extension_api::action::KeyModifier;
-    use iced::keyboard::{Key, key::Named};
     if !(modifiers.control() || modifiers.alt() || modifiers.logo()) {
         return None;
     }
@@ -674,17 +674,17 @@ mod tests {
         let mut app = with_resident_hud(LauncherApp::with_index(index(dir.path())));
         let _ = app.update(Message::QueryChanged("fire".into()));
         app.window_focused = true;
-        let _ = app.update(pressed(iced::keyboard::key::Named::Escape));
+        let _ = app.update(pressed(crate::keys::Named::Escape));
         assert_eq!(app.query, "", "the first Escape clears the text");
         assert!(app.window_focused, "and does not hide");
-        let _ = app.update(pressed(iced::keyboard::key::Named::Escape));
+        let _ = app.update(pressed(crate::keys::Named::Escape));
         assert!(!app.window_focused, "the second hides");
     }
 
     /// Builds a `KeyPressed` for a named key, as the subscription delivers it.
     /// A `Ctrl`+`digit` press. `chord` below builds it; this names the intent.
     pub(super) fn ctrl_digit(digit: &str) -> Message {
-        chord(digit, iced::keyboard::Modifiers::CTRL)
+        chord(digit, crate::keys::Modifiers::CTRL)
     }
 
     #[test]
@@ -696,10 +696,10 @@ mod tests {
         app.keybinding = compass_core::keybinding::Scheme::Vim;
         assert_eq!(app.selected, 0);
 
-        let _ = app.update(chord("j", iced::keyboard::Modifiers::CTRL));
+        let _ = app.update(chord("j", crate::keys::Modifiers::CTRL));
         assert_eq!(app.selected, 1, "Ctrl+J moved down");
 
-        let _ = app.update(chord("k", iced::keyboard::Modifiers::CTRL));
+        let _ = app.update(chord("k", crate::keys::Modifiers::CTRL));
         assert_eq!(app.selected, 0, "and Ctrl+K moved back");
     }
 
@@ -712,7 +712,7 @@ mod tests {
         let mut app = app_with_rows(dir.path());
         app.keybinding = compass_core::keybinding::Scheme::Vim;
 
-        let _ = app.update(chord("j", iced::keyboard::Modifiers::empty()));
+        let _ = app.update(chord("j", crate::keys::Modifiers::empty()));
         assert_eq!(app.selected, 0, "a bare `j` moved the selection");
     }
 
@@ -722,10 +722,10 @@ mod tests {
         let mut app = app_with_rows(dir.path());
         app.keybinding = compass_core::keybinding::Scheme::Emacs;
 
-        let _ = app.update(chord("j", iced::keyboard::Modifiers::CTRL));
+        let _ = app.update(chord("j", crate::keys::Modifiers::CTRL));
         assert_eq!(app.selected, 0, "Ctrl+J is vim's, not emacs'");
 
-        let _ = app.update(chord("n", iced::keyboard::Modifiers::CTRL));
+        let _ = app.update(chord("n", crate::keys::Modifiers::CTRL));
         assert_eq!(app.selected, 1, "Ctrl+N is emacs' down");
     }
 
@@ -737,8 +737,8 @@ mod tests {
         let mut app = app_with_rows(dir.path());
         app.keybinding = compass_core::keybinding::Scheme::Vim;
 
-        let _ = app.update(chord("l", iced::keyboard::Modifiers::CTRL));
-        let _ = app.update(chord("h", iced::keyboard::Modifiers::CTRL));
+        let _ = app.update(chord("l", crate::keys::Modifiers::CTRL));
+        let _ = app.update(chord("h", crate::keys::Modifiers::CTRL));
         assert_eq!(app.selected, 0);
     }
 
@@ -754,10 +754,10 @@ mod tests {
         assert!(app.results.len() > 1, "need several rows to move between");
         assert_eq!(app.selected, 0);
 
-        let _ = app.update(pressed(iced::keyboard::key::Named::ArrowDown));
+        let _ = app.update(pressed(crate::keys::Named::ArrowDown));
         assert_eq!(app.selected, 1, "ArrowDown moved down");
 
-        let _ = app.update(pressed(iced::keyboard::key::Named::ArrowUp));
+        let _ = app.update(pressed(crate::keys::Named::ArrowUp));
         assert_eq!(app.selected, 0, "and ArrowUp moved back");
     }
 
@@ -779,15 +779,9 @@ mod tests {
         let _ = app.update(Message::QueryChanged("fi".to_owned()));
         let before = app.query.clone();
 
-        let _ = app.update(Message::Keyboard(iced::keyboard::Event::KeyPressed {
-            key: iced::keyboard::Key::Character("x".into()),
-            modified_key: iced::keyboard::Key::Character("x".into()),
-            physical_key: iced::keyboard::key::Physical::Unidentified(
-                iced::keyboard::key::NativeCode::Unidentified,
-            ),
-            location: iced::keyboard::Location::Standard,
-            modifiers: iced::keyboard::Modifiers::default(),
-            text: Some("x".into()),
+        let _ = app.update(Message::Keyboard(crate::keys::KeyEvent::KeyPressed {
+            key: crate::keys::Key::Character("x".into()),
+            modifiers: crate::keys::Modifiers::default(),
             repeat: false,
         }));
 
@@ -800,7 +794,7 @@ mod quick_launch_tests {
     use super::*;
     use crate::app::RootRow;
     use crate::app::flags::AppFlags;
-    use iced::keyboard::{Key, Modifiers};
+    use crate::keys::{Key, Modifiers};
 
     #[test]
     fn ctrl_one_through_nine_are_positions_counting_from_zero() {
@@ -963,10 +957,7 @@ mod quick_launch_tests {
     #[test]
     fn a_named_key_is_not_a_quick_launch() {
         assert_eq!(
-            quick_launch_position(
-                Key::Named(iced::keyboard::key::Named::Enter),
-                Modifiers::CTRL
-            ),
+            quick_launch_position(Key::Named(crate::keys::Named::Enter), Modifiers::CTRL),
             None
         );
     }

@@ -5,7 +5,7 @@
 //! widening it; the decisions that do not need that state are in
 //! [`crate::media_page`].
 
-use iced::keyboard::{Key, Modifiers, key::Named};
+use crate::keys::{Key, Modifiers, Named};
 
 use super::{
     Direction, Element, LauncherApp, Length, Message, Padding, Page, PanelSection, PanelState,
@@ -471,7 +471,7 @@ mod tests {
             0,
             crate::preferences_page::FieldValue::Text(" spotify ".into()),
         ));
-        let mut pending = task_messages(app.update(pressed(iced::keyboard::key::Named::Enter)));
+        let mut pending = task_messages(app.update(pressed(crate::keys::Named::Enter)));
         while let Some(message) = pending.pop() {
             pending.extend(task_messages(app.update(message)));
         }
@@ -536,7 +536,7 @@ mod tests {
         assert_eq!(titles, ["Pause", "Next Track"]);
         let _ = app.update(Message::TogglePanel);
 
-        let mut pending = task_messages(app.update(pressed(iced::keyboard::key::Named::Enter)));
+        let mut pending = task_messages(app.update(pressed(crate::keys::Named::Enter)));
         while let Some(message) = pending.pop() {
             pending.extend(task_messages(app.update(message)));
         }

@@ -4,7 +4,7 @@
 //! A child module of `app` so it can reach the launcher's state without
 //! widening it; the view's state is in [`crate::ai_search_page`].
 
-use iced::keyboard::{Key, Modifiers, key::Named};
+use crate::keys::{Key, Modifiers, Named};
 use iced::widget::text;
 
 use super::{

@@ -223,7 +223,7 @@ mod tests {
     use super::super::{Fallback, RootRow};
     use super::*;
     use crate::backend::AgentConsent;
-    use iced::keyboard::key::Named;
+    use crate::keys::Named;
 
     fn agent_app(dir: &std::path::Path, agent: Option<&str>) -> (LauncherApp, Arc<TestBackend>) {
         let backend = Arc::new(TestBackend {

@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use iced::keyboard::{Key, Modifiers, key::Named};
+use crate::keys::{Key, Modifiers, Named};
 
 use super::search::launch_task;
 use super::{
@@ -621,14 +621,14 @@ mod tests {
         let _ = app.update(Message::AppsQueryChanged("prose".into()));
         let task = app.update(chord(
             "!",
-            iced::keyboard::Modifiers::CTRL | iced::keyboard::Modifiers::SHIFT,
+            crate::keys::Modifiers::CTRL | crate::keys::Modifiers::SHIFT,
         ));
         settle(&mut app, task);
         assert_eq!(*launcher.0.lock().unwrap(), [Some("new".to_owned())]);
 
         open_builtin(&mut app, "browse apps", "commands:browse-apps");
         let _ = app.update(Message::AppsQueryChanged("prose".into()));
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         settle(&mut app, task);
         assert_eq!(
             launcher.0.lock().unwrap().last(),
@@ -708,7 +708,7 @@ mod tests {
         }
 
         let _ = app.update(Message::AppsQueryChanged("broken".into()));
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         settle(&mut app, task);
         let Page::Apps(page) = &app.page else {
             panic!("a failure stays on the picker");
@@ -719,7 +719,7 @@ mod tests {
         );
 
         let _ = app.update(Message::AppsQueryChanged("files".into()));
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         settle(&mut app, task);
         assert!(matches!(app.page, Page::Root), "popToRoot");
         assert_eq!(
@@ -736,7 +736,7 @@ mod tests {
             panic!("not the terminal picker");
         };
         assert_eq!(page.heading(), "Available terminal emulators");
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         settle(&mut app, task);
         assert_eq!(
             backend.defaults_set.lock().unwrap().last(),
@@ -819,7 +819,7 @@ mod tests {
             .collect();
         assert_eq!(titles[..2], ["Focus window", "Open application"]);
         let _ = app.update(Message::TogglePanel);
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         settle(&mut app, task);
         assert_eq!(windows.activated.lock().unwrap().as_slice(), [42]);
 

@@ -69,6 +69,7 @@ mod global_shortcuts;
 mod grants;
 mod hud;
 mod icons;
+mod key_adapter;
 mod keyboard;
 mod launch;
 mod lifecycle;
@@ -700,12 +701,12 @@ pub fn next_selection(len: usize, current: usize, direction: Direction, wrap: bo
 /// mean.
 fn chord_direction(
     scheme: compass_core::keybinding::Scheme,
-    key: iced::keyboard::Key<&str>,
-    modifiers: iced::keyboard::Modifiers,
+    key: crate::keys::Key<&str>,
+    modifiers: crate::keys::Modifiers,
 ) -> Option<Direction> {
     use compass_core::keybinding::{Chord, Modifiers as CoreModifiers, navigation};
 
-    let iced::keyboard::Key::Character(text) = key else {
+    let crate::keys::Key::Character(text) = key else {
         return None;
     };
     let mut chars = text.chars();
@@ -716,8 +717,8 @@ fn chord_direction(
     let chord = Chord::new(
         character,
         CoreModifiers {
-            // iced reports the physical Control key as `control` on every
-            // platform, which is what these chords want.
+            // `control` is the physical Control key on every platform, which is
+            // what these chords want.
             ctrl: modifiers.control(),
             alt: modifiers.alt(),
             shift: modifiers.shift(),

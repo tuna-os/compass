@@ -2,7 +2,7 @@
 //! (`SwitchWorkspacesViewHost`) and the fullscreen, floating and overview
 //! toggles (`wm-extension.cpp`), offered where the compositor can do them.
 
-use iced::keyboard::{Key, Modifiers, key::Named};
+use crate::keys::{Key, Modifiers, Named};
 
 use super::{
     Direction, Element, LauncherApp, Length, Message, Padding, Page, PanelSection, PanelState,

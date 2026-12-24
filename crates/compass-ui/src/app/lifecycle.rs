@@ -9,7 +9,7 @@
 
 use super::{
     GEOMETRY, LauncherApp, Message, Page, Task, UiCommand, UiOutcome, design, focus_search,
-    onboarding, window,
+    key_adapter, onboarding, window,
 };
 
 /// Set when the app asks its event loop to end.
@@ -706,7 +706,7 @@ fn keyboard_events(
     window: window::Id,
 ) -> Option<Message> {
     match event {
-        iced::Event::Keyboard(event) => Some(Message::Keyboard(event)),
+        iced::Event::Keyboard(event) => Some(Message::Keyboard(key_adapter::key_event(event))),
         iced::Event::Window(window::Event::Focused) => Some(Message::WindowFocusChanged(true)),
         iced::Event::Window(window::Event::Unfocused) => Some(Message::WindowFocusChanged(false)),
         iced::Event::Window(window::Event::Opened { size, .. }) => Some(Message::WindowSized {
@@ -770,7 +770,7 @@ mod tests {
         assert!(outcomes.try_recv().is_err(), "opening is not yet shown");
         let _ = app.update(Message::Opened(id));
         assert_eq!(outcomes.try_recv().unwrap(), UiOutcome::Shown);
-        let close = app.update(pressed(iced::keyboard::key::Named::Escape));
+        let close = app.update(pressed(crate::keys::Named::Escape));
         {
             use iced::futures::{StreamExt, executor::block_on};
             use iced_winit::runtime::{Action, task, window as runtime_window};

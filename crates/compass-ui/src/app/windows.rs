@@ -218,7 +218,7 @@ mod tests {
 
         let task = app.update(Message::WindowsQueryChanged("notes".into()));
         settle(&mut app, task);
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         settle(&mut app, task);
         assert_eq!(windows.activated.lock().unwrap().as_slice(), [9]);
         assert!(
@@ -237,7 +237,7 @@ mod tests {
         let (mut app, _) = windows_app(dir.path(), Some(windows.clone()));
         open_windows(&mut app);
         let before = windows.listed.load(std::sync::atomic::Ordering::SeqCst);
-        let task = app.update(chord("q", iced::keyboard::Modifiers::CTRL));
+        let task = app.update(chord("q", crate::keys::Modifiers::CTRL));
         settle(&mut app, task);
         assert_eq!(windows.closed.lock().unwrap().as_slice(), [3]);
         assert_eq!(
@@ -261,7 +261,7 @@ mod tests {
         });
         let (mut app, _) = windows_app(dir.path(), Some(windows));
         open_windows(&mut app);
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         settle(&mut app, task);
         let Page::Windows(page) = &app.page else {
             panic!("a failed switch must not hide the launcher")

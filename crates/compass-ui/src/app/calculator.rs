@@ -5,7 +5,7 @@
 //! does; the history's rows offer the C++ panel: pin or unpin, the three
 //! copies with the answer primary, then remove and remove all.
 
-use iced::keyboard::{Key, Modifiers, key::Named};
+use crate::keys::{Key, Modifiers, Named};
 
 use super::{
     Direction, Element, LauncherApp, Length, Message, Padding, Page, PanelSection, PanelState,
@@ -646,7 +646,7 @@ mod tests {
             unreachable!()
         };
         assert_eq!(page.live.as_ref().map(|a| a.answer.as_str()), Some("42"));
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         let writes = settle(&mut app, task);
         assert_eq!(writes, ["42"]);
         assert_eq!(backend.calculations.lock().unwrap().len(), 2);

@@ -4,7 +4,7 @@
 //! A child module of `app` so it can reach the launcher's state without
 //! widening it; the lists' state is in [`crate::tray_page`].
 
-use iced::keyboard::{Key, Modifiers, key::Named};
+use crate::keys::{Key, Modifiers, Named};
 
 use super::{
     Direction, Element, LauncherApp, Length, Message, Padding, Page, PanelSection, PanelState,
@@ -603,7 +603,7 @@ mod tests {
         let _ = app.update(Message::TogglePanel);
 
         let _ = app.update(Message::TrayQueryChanged("network".into()));
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         settle(&mut app, task);
         assert_eq!(
             backend.tray_calls.lock().unwrap().as_slice(),
@@ -628,7 +628,7 @@ mod tests {
             assert!(ui.find("Status › Away").is_ok());
         }
         let _ = app.update(Message::TrayQueryChanged("away".into()));
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         settle(&mut app, task);
         assert!(
             backend
@@ -641,7 +641,7 @@ mod tests {
             matches!(app.page, Page::Tray(_)),
             "a toggle keeps the menu open"
         );
-        let _ = app.update(pressed(iced::keyboard::key::Named::Escape));
+        let _ = app.update(pressed(crate::keys::Named::Escape));
         let Page::Tray(page) = &app.page else {
             panic!("Escape in a menu left Search Tray");
         };

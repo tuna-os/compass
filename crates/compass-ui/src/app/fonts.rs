@@ -4,7 +4,7 @@
 //! A child module of `app` so it can reach the launcher's state without
 //! widening it; the rest is in [`crate::fonts_page`].
 
-use iced::keyboard::{Key, Modifiers, key::Named};
+use crate::keys::{Key, Modifiers, Named};
 
 use super::{
     Direction, Element, LauncherApp, Length, Message, Padding, Page, PanelSection, PanelState,
@@ -604,7 +604,7 @@ mod tests {
 
         let task = app.update(Message::FontsCategoryChanged("Monospace".into()));
         settle(&mut app, task);
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         settle(&mut app, task);
         let Page::FontPreview(preview) = &app.page else {
             panic!("no specimen: {}", app.state_line());
@@ -617,7 +617,7 @@ mod tests {
             ))
         );
 
-        let task = app.update(pressed(iced::keyboard::key::Named::Escape));
+        let task = app.update(pressed(crate::keys::Named::Escape));
         settle(&mut app, task);
         let Page::Fonts(page) = &app.page else {
             panic!("not back at the list: {}", app.state_line());
@@ -644,7 +644,7 @@ mod tests {
         app.view.view_memory =
             crate::view_memory::ViewMemory::load(Some(dir.path().join("view-state.json")));
         open_builtin(&mut app, "browse fonts", "commands:browse-fonts");
-        let task = app.update(pressed(iced::keyboard::key::Named::ArrowRight));
+        let task = app.update(pressed(crate::keys::Named::ArrowRight));
         settle(&mut app, task);
         let Page::Fonts(page) = &app.page else {
             panic!("not Browse Fonts: {}", app.state_line());

@@ -4,7 +4,7 @@
 //! widening it; the form and the page's text are in
 //! [`crate::developer_page`].
 
-use iced::keyboard::{Key, key::Named};
+use crate::keys::{Key, Named};
 
 use super::a11y::PageSemantics;
 use super::{
