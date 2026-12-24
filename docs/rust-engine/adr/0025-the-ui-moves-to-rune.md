@@ -27,7 +27,7 @@ where it is proved.
 | Need | Iced today | Rune at `6e57ad77` | Proved in |
 |---|---|---|---|
 | Layer surface: `top` layer, no exclusive zone | `iced_layershell`, patched `layershellev` | Has it: `OverlaySpec::wayland_layer`, `exclusive_zone`. Runa's surfaces use it | Step 2, headless Sway |
-| Centred on the output | Empty anchor | **No centred placement**: an edge, a rectangle, or `FullScreen`. A full-screen surface that takes the pointer only on the card (`OverlayInput::Regions`) gives the same result | Step 2 |
+| Centred on the output | Empty anchor | **No centred placement**: an edge, a rectangle, the pointer, or `FullScreen`. A full-screen surface that takes the pointer only on the card (`OverlayInput::Regions`) gives the same result | Step 2 |
 | Exclusive keyboard | `KeyboardInteractivity::Exclusive` | Has it: `KeyPolicy::Exclusive` with `OverlayHandle::request_keys`. It gives the keys back if the event loop stalls for about 2 s; `release_keys_on_stall` turns that off | Step 2, typed text on Sway |
 | Resident window (ADR-0015) | `iced::daemon`; hiding destroys the surface | Has it: `App::windowless`, `OverlayHandle::show` and `hide` from any thread. Hiding destroys the surface here too | Step 2; show latency against PLAN.md §8 |
 | Click outside to close | A second, backdrop surface of our own | Has it: `OverlaySpec::outside` | Step 2 |
@@ -38,9 +38,17 @@ where it is proved.
 | Input methods | `iced_winit` | Has `text-input-v3`, in layer surfaces too. Not tried with IBus here | Step 3, the search field |
 | Screen readers (ADR-0022) | `compass_ui::semantics` through `compass-a11y-linux` | Has its own AT-SPI bridge. **We keep ours**, see below | The Orca gate, before step 4 |
 | Text: ellipsis, Markdown, highlighted code | `compass_ui::elided`, Iced's `markdown` and `highlighter` | Ellipsis is built in. Rune has crates for the other two; not checked against our output | Step 3, per view |
-| Icons | PNG, and SVG through `resvg` | Has both. **It leaves text out of SVGs**, so an icon made only of text is blank ([tuna-desktop#2565](https://github.com/tuna-os/tuna-desktop/issues/2565)). We can keep rasterising with `resvg` | Step 3, the root list |
-| Machines without Vulkan | tiny-skia | **Missing for layer surfaces on Linux.** Windows have a CPU fallback. Mesa's software Vulkan works | Before step 4 |
+| Icons | PNG, JPEG, and SVG, which Iced draws with the system's fonts | Has all three. **SVG text is left out unless we ask for it**: it needs the `svg-text` feature and fonts we supply, see below | Step 3, the root list |
+| Machines without Vulkan | tiny-skia | **Missing for layer surfaces on Linux.** Windows have a CPU fallback, behind the default `cpu-boot` feature. Mesa's software Vulkan works | Before step 4 |
 | Tests without a display (t0, t1) | `iced_test`, forced onto wgpu and tiny-skia | `App::headless_runtime` for clicks, keys and layout; `--snap` for pixels | Step 3, per view |
+
+**Text in SVG icons.** With Rune's default features an icon made only of `<text>` comes out blank. The `svg-text`
+feature draws it, from font bytes we pass: `ImageCache::set_default_svg_fonts` for the image cache, or
+`SvgRasterOptions` with `svg_rgba_with_options`. Rune does not look at the system's fonts for this, as Iced does,
+so step 3 has to choose and load them. Rune's own colour-icon path passes no fonts even with the feature on, so
+such icons must go through the image cache. Keeping `compass-ui`'s `rasterize_svg` is not a way round this: it
+gives `resvg` an empty font database, so it draws the same icon blank. Today that affects only masked images,
+because Iced draws the rest. Step 3 needs a render test with a text-only SVG.
 
 One need is ours, not Rune's. `LauncherApp` is separable from Iced but not free of it: `update` returns
 `iced::Task`, and key handling is written in `iced::keyboard` types. Those have to become our own types before
@@ -88,8 +96,9 @@ So the obvious layout would break the default build, the MSRV (1.89) and the Fla
    keeps its own bridge, so it needs neither. The likely first patch is CPU drawing for layer surfaces.
 
 5. **Keep our accessibility tree.** `compass_ui::semantics` describes state, not widgets, so it does not care
-   which toolkit draws, and the Orca gate covers it. Rune's `accessibility` and `a11y-tree` features stay off, so
-   that a screen reader is not given two trees.
+   which toolkit draws, and the Orca gate covers it. Rune's `accessibility` and `a11y-tree` features are on by
+   default and must be off, so that a screen reader is not given two trees. That takes
+   `default-features = false` and a list of the features we do want, `cpu-boot`, `svg` and `svg-text` among them.
 
 6. **Keep our own look.** `design.rs`, `theme.rs` and the presets drive the Rune views. `rune-adwaita` is not
    needed.
