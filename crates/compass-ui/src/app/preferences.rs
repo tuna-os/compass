@@ -309,7 +309,7 @@ mod tests {
             ));
             ui.into_messages().collect()
         };
-        messages.push(pressed(iced::keyboard::key::Named::Enter));
+        messages.push(pressed(crate::keys::Named::Enter));
         // Both reach `update` before the engine answers the first: the
         // runtime queues them from the same event, and a save or a run is a
         // round trip to the engine.
@@ -324,8 +324,8 @@ mod tests {
 
     #[test]
     fn a_new_form_puts_the_keyboard_on_its_first_field_and_tab_reaches_the_checkbox() {
+        use crate::keys::Named;
         use crate::preferences_page::FieldValue;
-        use iced::keyboard::key::Named;
         let dir = tempfile::tempdir().unwrap();
         let backend = Arc::new(TestBackend::default());
         let mut app = LauncherApp::with_index(index(dir.path()));

@@ -3,7 +3,7 @@
 //! remove-all and the monitoring switch (`ClipboardHistoryViewHost`,
 //! `ClipboardHistorySection::actionPanel`).
 
-use iced::keyboard::{Key, Modifiers};
+use crate::keys::{Key, Modifiers};
 
 use super::icons::clipboard_url;
 use super::{
@@ -1034,7 +1034,7 @@ mod tests {
             backend.opener_lookups.lock().unwrap().as_slice(),
             ["https://docs.rs/serde"]
         );
-        let task = app.update(pressed(iced::keyboard::key::Named::Escape));
+        let task = app.update(pressed(crate::keys::Named::Escape));
         settle(&mut app, task);
         assert!(
             matches!(app.page, Page::Clipboard(_)),
@@ -1126,7 +1126,7 @@ mod tests {
 
         // Ctrl+E opens the keyword form with what is stored; saving it goes
         // back to the history.
-        let task = app.update(chord("e", iced::keyboard::Modifiers::CTRL));
+        let task = app.update(chord("e", crate::keys::Modifiers::CTRL));
         settle(&mut app, task);
         assert!(
             matches!(&app.page, Page::Preferences(form)
@@ -1159,7 +1159,7 @@ mod tests {
             .expect("the panel offers remove-all");
         let _ = app.update(Message::PanelClicked(remove_all));
         assert!(app.confirm.is_some());
-        let _ = app.update(pressed(iced::keyboard::key::Named::Escape));
+        let _ = app.update(pressed(crate::keys::Named::Escape));
         assert!(app.confirm.is_none());
         assert!(
             !clipboard
@@ -1170,9 +1170,9 @@ mod tests {
         );
         let _ = app.update(chord(
             "x",
-            iced::keyboard::Modifiers::CTRL | iced::keyboard::Modifiers::SHIFT,
+            crate::keys::Modifiers::CTRL | crate::keys::Modifiers::SHIFT,
         ));
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         settle(&mut app, task);
         assert!(
             clipboard
@@ -1226,13 +1226,13 @@ mod tests {
             Some("alpha")
         );
 
-        let _ = app.update(pressed(iced::keyboard::key::Named::ArrowDown));
+        let _ = app.update(pressed(crate::keys::Named::ArrowDown));
         let Page::Clipboard(page) = &app.page else {
             unreachable!()
         };
         assert_eq!(page.selected, 1);
 
-        let back = app.update(pressed(iced::keyboard::key::Named::Escape));
+        let back = app.update(pressed(crate::keys::Named::Escape));
         assert!(!app.showing_clipboard(), "Escape leaves the view");
         assert_eq!(app.query, "clipboard", "and the root query is where it was");
         // Leaving the view by hiding the window would also reset it, so the
@@ -1268,8 +1268,8 @@ mod tests {
         let (mut app, _) = clipboard_app(dir.path(), Some(clipboard.clone()));
         open_clipboard(&mut app);
 
-        let _ = app.update(pressed(iced::keyboard::key::Named::ArrowDown));
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let _ = app.update(pressed(crate::keys::Named::ArrowDown));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         let writes = settle(&mut app, task);
         assert_eq!(clipboard.pasted.lock().unwrap().as_slice(), ["2"]);
         assert!(
@@ -1297,11 +1297,11 @@ mod tests {
         open_clipboard(&mut app);
         let loads = clipboard.queries.lock().unwrap().len();
 
-        let ctrl = iced::keyboard::Modifiers::CTRL;
-        let ctrl_shift = iced::keyboard::Modifiers::CTRL | iced::keyboard::Modifiers::SHIFT;
+        let ctrl = crate::keys::Modifiers::CTRL;
+        let ctrl_shift = crate::keys::Modifiers::CTRL | crate::keys::Modifiers::SHIFT;
         let task = app.update(chord("P", ctrl_shift));
         settle(&mut app, task);
-        let _ = app.update(pressed(iced::keyboard::key::Named::ArrowDown));
+        let _ = app.update(pressed(crate::keys::Named::ArrowDown));
         let task = app.update(chord("P", ctrl_shift));
         settle(&mut app, task);
         let task = app.update(chord("x", ctrl));
@@ -1332,7 +1332,7 @@ mod tests {
         let (mut app, _) = clipboard_app(dir.path(), Some(clipboard));
         open_clipboard(&mut app);
 
-        let task = app.update(chord("x", iced::keyboard::Modifiers::CTRL));
+        let task = app.update(chord("x", crate::keys::Modifiers::CTRL));
         settle(&mut app, task);
         let Page::Clipboard(page) = &app.page else {
             unreachable!()
@@ -1356,7 +1356,7 @@ mod tests {
         let (mut app, _) = clipboard_app(dir.path(), Some(clipboard));
         open_clipboard(&mut app);
 
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         let writes = settle(&mut app, task);
         assert_eq!(writes, [whole]);
         assert!(
@@ -1379,7 +1379,7 @@ mod tests {
         let (mut app, _) = clipboard_app(dir.path(), Some(clipboard));
         open_clipboard(&mut app);
 
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         assert!(settle(&mut app, task).is_empty(), "nothing written");
         let Page::Clipboard(page) = &app.page else {
             panic!("the view stays open to show the reason")

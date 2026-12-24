@@ -5,9 +5,9 @@
 //! widening it; the decisions that do not need that state are in
 //! [`crate::script_page`].
 
+use crate::keys::{Key, Modifiers, Named};
 use compass_core::script_command::OutputMode;
 use compass_core::script_output::Color as OutputColor;
-use iced::keyboard::{Key, Modifiers, key::Named};
 
 use super::a11y::PageSemantics;
 use super::{
@@ -588,14 +588,14 @@ mod tests {
             page.runs[0].foreground,
             Some(compass_core::script_output::Color::Red)
         );
-        let task = app.update(pressed(iced::keyboard::key::Named::Escape));
+        let task = app.update(pressed(crate::keys::Named::Escape));
         settle(&mut app, task);
         assert!(matches!(app.page, Page::Root), "{}", app.state_line());
     }
 
     #[test]
     fn full_output_scrolls_from_the_keyboard_copies_and_shows_a_failure() {
-        use iced::keyboard::key::Named;
+        use crate::keys::Named;
         let dir = tempfile::tempdir().unwrap();
         let (mut app, _backend) = scripts_app(dir.path());
         app.page = Page::ScriptOutput(crate::script_page::ScriptOutputPage::new(
@@ -665,7 +665,7 @@ mod tests {
             "the search field gets the keyboard back"
         );
 
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         settle(&mut app, task);
         assert_eq!(
             backend.script_runs.lock().unwrap().len(),

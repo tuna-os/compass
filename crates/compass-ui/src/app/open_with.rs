@@ -2,7 +2,7 @@
 //! shortcut, a file or a clipboard entry, which Escape leaves for the view
 //! it came from.
 
-use iced::keyboard::{Key, Modifiers, key::Named};
+use crate::keys::{Key, Modifiers, Named};
 
 use super::{
     Direction, Element, LauncherApp, Length, Message, Padding, Page, Task, chord_direction, column,

@@ -614,7 +614,7 @@ pub enum Message {
     /// Carries the whole event rather than a pre-digested action because the
     /// text input takes the printable keys first; what reaches here is exactly
     /// the set the launcher itself has to interpret.
-    Keyboard(iced::keyboard::Event),
+    Keyboard(crate::keys::KeyEvent),
     /// A remote image an extension's view shows was fetched into the cache,
     /// or could not be.
     ExtensionImageFetched {

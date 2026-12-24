@@ -42,6 +42,7 @@ pub mod grants_page;
 pub mod hud;
 pub mod icons;
 pub mod interface;
+pub mod keys;
 mod labelled;
 mod material;
 pub mod media_page;

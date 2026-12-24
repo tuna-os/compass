@@ -196,7 +196,7 @@ mod tests {
             let mut ui = iced_test::simulator(app.view());
             assert!(ui.find("Enter: Reboot System    Esc: cancel").is_ok());
         }
-        let cancelled = app.update(pressed(iced::keyboard::key::Named::Escape));
+        let cancelled = app.update(pressed(crate::keys::Named::Escape));
         assert!(app.power_confirm.is_none());
         assert!(
             cancelled.units() > 0,
@@ -208,7 +208,7 @@ mod tests {
         );
 
         open(&mut app);
-        let mut pending = task_messages(app.update(pressed(iced::keyboard::key::Named::Enter)));
+        let mut pending = task_messages(app.update(pressed(crate::keys::Named::Enter)));
         while let Some(message) = pending.pop() {
             pending.extend(task_messages(app.update(message)));
         }
@@ -279,7 +279,7 @@ mod tests {
         );
 
         // The next summon: Enter is for the search, and reboots nothing.
-        let mut pending = task_messages(app.update(pressed(iced::keyboard::key::Named::Enter)));
+        let mut pending = task_messages(app.update(pressed(crate::keys::Named::Enter)));
         while let Some(message) = pending.pop() {
             pending.extend(task_messages(app.update(message)));
         }

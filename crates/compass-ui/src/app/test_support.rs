@@ -184,31 +184,19 @@ pub(crate) fn theme_name(app: &LauncherApp) -> String {
     app.theme().to_string()
 }
 
-pub(crate) fn pressed(key: iced::keyboard::key::Named) -> Message {
-    Message::Keyboard(iced::keyboard::Event::KeyPressed {
-        key: iced::keyboard::Key::Named(key),
-        modified_key: iced::keyboard::Key::Named(key),
-        physical_key: iced::keyboard::key::Physical::Unidentified(
-            iced::keyboard::key::NativeCode::Unidentified,
-        ),
-        location: iced::keyboard::Location::Standard,
-        modifiers: iced::keyboard::Modifiers::default(),
-        text: None,
+pub(crate) fn pressed(key: crate::keys::Named) -> Message {
+    Message::Keyboard(crate::keys::KeyEvent::KeyPressed {
+        key: crate::keys::Key::Named(key),
+        modifiers: crate::keys::Modifiers::default(),
         repeat: false,
     })
 }
 
 /// A `KeyPressed` for a character key with modifiers.
-pub(crate) fn chord(character: &str, modifiers: iced::keyboard::Modifiers) -> Message {
-    Message::Keyboard(iced::keyboard::Event::KeyPressed {
-        key: iced::keyboard::Key::Character(character.into()),
-        modified_key: iced::keyboard::Key::Character(character.into()),
-        physical_key: iced::keyboard::key::Physical::Unidentified(
-            iced::keyboard::key::NativeCode::Unidentified,
-        ),
-        location: iced::keyboard::Location::Standard,
+pub(crate) fn chord(character: &str, modifiers: crate::keys::Modifiers) -> Message {
+    Message::Keyboard(crate::keys::KeyEvent::KeyPressed {
+        key: crate::keys::Key::Character(character.into()),
         modifiers,
-        text: None,
         repeat: false,
     })
 }
@@ -223,29 +211,17 @@ pub(crate) fn app_with_rows(dir: &std::path::Path) -> LauncherApp {
 
 pub(crate) fn key_event(
     pressed: bool,
-    key: iced::keyboard::Key,
-    modifiers: iced::keyboard::Modifiers,
+    key: crate::keys::Key,
+    modifiers: crate::keys::Modifiers,
 ) -> Message {
-    let physical =
-        iced::keyboard::key::Physical::Unidentified(iced::keyboard::key::NativeCode::Unidentified);
     Message::Keyboard(if pressed {
-        iced::keyboard::Event::KeyPressed {
-            key: key.clone(),
-            modified_key: key,
-            physical_key: physical,
-            location: iced::keyboard::Location::Standard,
+        crate::keys::KeyEvent::KeyPressed {
+            key,
             modifiers,
-            text: None,
             repeat: false,
         }
     } else {
-        iced::keyboard::Event::KeyReleased {
-            key: key.clone(),
-            modified_key: key,
-            physical_key: physical,
-            location: iced::keyboard::Location::Standard,
-            modifiers,
-        }
+        crate::keys::KeyEvent::KeyReleased { key }
     })
 }
 
@@ -435,15 +411,9 @@ pub(crate) fn stored_snippet(
 }
 
 pub(crate) fn ctrl_enter() -> Message {
-    Message::Keyboard(iced::keyboard::Event::KeyPressed {
-        key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),
-        modified_key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),
-        physical_key: iced::keyboard::key::Physical::Unidentified(
-            iced::keyboard::key::NativeCode::Unidentified,
-        ),
-        location: iced::keyboard::Location::Standard,
-        modifiers: iced::keyboard::Modifiers::CTRL,
-        text: None,
+    Message::Keyboard(crate::keys::KeyEvent::KeyPressed {
+        key: crate::keys::Key::Named(crate::keys::Named::Enter),
+        modifiers: crate::keys::Modifiers::CTRL,
         repeat: false,
     })
 }

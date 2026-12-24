@@ -93,8 +93,8 @@ pub(crate) const PAGE_STEP: f32 = 320.0;
 /// What a reading key does to a page of text (a store listing, a Markdown
 /// detail): Up and Down scroll by a line, Page Up and Page Down by a page,
 /// Home and End to either end. `None` for any other key.
-pub(crate) fn reading_key<T>(key: iced::keyboard::Key<&str>) -> Option<iced::Task<T>> {
-    use iced::keyboard::{Key, key::Named};
+pub(crate) fn reading_key<T>(key: crate::keys::Key<&str>) -> Option<iced::Task<T>> {
+    use crate::keys::{Key, Named};
     use iced::widget::operation::{AbsoluteOffset, RelativeOffset, scroll_by, snap_to};
     let by = |y: f32| scroll_by(ROOT_RESULTS, AbsoluteOffset { x: 0.0, y });
     Some(match key {
@@ -242,7 +242,7 @@ mod scrollbar_tests {
 
     #[test]
     fn the_reading_keys_scroll_and_the_rest_do_not() {
-        use iced::keyboard::{Key, key::Named};
+        use crate::keys::{Key, Named};
         for named in [
             Named::ArrowDown,
             Named::ArrowUp,

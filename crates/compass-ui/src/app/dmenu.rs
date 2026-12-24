@@ -5,7 +5,7 @@
 //! widening it; the decisions that do not need that state are in
 //! [`crate::dmenu_page`].
 
-use iced::keyboard::{Key, Modifiers, key::Named};
+use crate::keys::{Key, Modifiers, Named};
 
 use super::{
     Direction, Element, LauncherApp, Length, Message, Padding, Page, PanelSection, PanelState,
@@ -393,7 +393,7 @@ mod tests {
         assert_eq!(page.heading().as_deref(), Some("Pick (3)"));
 
         let _ = app.update(Message::DmenuQueryChanged("gama".into()));
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         settle(&mut app, task);
         assert_eq!(
             backend.dmenu_answers.lock().unwrap().as_slice(),
@@ -409,7 +409,7 @@ mod tests {
     fn escape_dismisses_a_dmenu_list_once() {
         let dir = tempfile::tempdir().unwrap();
         let (mut app, backend) = dmenu_app(dir.path());
-        let task = app.update(pressed(iced::keyboard::key::Named::Escape));
+        let task = app.update(pressed(crate::keys::Named::Escape));
         settle(&mut app, task);
         let task = app.update(Message::Dismiss);
         settle(&mut app, task);

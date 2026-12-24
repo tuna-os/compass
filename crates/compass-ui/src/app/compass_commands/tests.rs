@@ -295,7 +295,7 @@ fn configure_fallback_commands_moves_items_between_its_sections() {
 
     // Enter on the available command enables it, first.
     let _ = app.update(Message::FallbacksQueryChanged("greet".into()));
-    let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+    let task = app.update(pressed(crate::keys::Named::Enter));
     settle(&mut app, task);
     assert_eq!(
         app.fallbacks,
@@ -364,9 +364,9 @@ fn installed_extensions_are_listed_copied_and_uninstalled_after_asking() {
 
     let _ = app.update(Message::Command(UiCommand::Show));
     open_builtin(&mut app, "installed extensions", "commands:list-extensions");
-    let _ = app.update(pressed(iced::keyboard::key::Named::Enter));
+    let _ = app.update(pressed(crate::keys::Named::Enter));
     assert!(app.confirm.is_some(), "asks first");
-    let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+    let task = app.update(pressed(crate::keys::Named::Enter));
     settle(&mut app, task);
     let Page::Extensions(page) = &app.page else {
         panic!("left the view: {}", app.state_line());
@@ -388,7 +388,7 @@ fn search_builtin_icons_copies_the_name() {
     app.app_index.apply_root_config(&app.root_config);
     open_builtin(&mut app, "builtin icons", "commands:search-builtin-icons");
     let _ = app.update(Message::IconsQueryChanged("copy-clipboard".into()));
-    let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+    let task = app.update(pressed(crate::keys::Named::Enter));
     assert_eq!(settle(&mut app, task), ["copy-clipboard"]);
     assert_eq!(app.hud_content(), Some(&crate::hud::Hud::copied()));
 }
@@ -425,13 +425,13 @@ fn inspect_local_storage_browses_a_namespace_and_shows_a_value() {
     assert_eq!(panel_titles(&app), ["Browse namespace"]);
     let task = choose(&mut app, "Browse namespace");
     settle(&mut app, task);
-    let _ = app.update(pressed(iced::keyboard::key::Named::Enter));
+    let _ = app.update(pressed(crate::keys::Named::Enter));
     let Page::Storage(page) = &app.page else {
         panic!("left local storage");
     };
     assert_eq!(page.titles(), ["draft"]);
     assert_eq!(page.notice.as_deref(), Some("hello"), "Show value");
-    let _ = app.update(pressed(iced::keyboard::key::Named::Escape));
+    let _ = app.update(pressed(crate::keys::Named::Escape));
     let Page::Storage(page) = &app.page else {
         panic!("Escape left the view instead of the namespace");
     };
@@ -480,9 +480,9 @@ fn manage_oauth_token_sets_copies_and_removes_after_asking() {
         "manage oauth token sets",
         "commands:oauth-token-store",
     );
-    let _ = app.update(pressed(iced::keyboard::key::Named::Enter));
+    let _ = app.update(pressed(crate::keys::Named::Enter));
     assert!(app.confirm.is_some(), "asks first");
-    let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+    let task = app.update(pressed(crate::keys::Named::Enter));
     settle(&mut app, task);
     assert!(backend.token_sets.lock().unwrap().is_empty());
     let Page::Tokens(page) = &app.page else {

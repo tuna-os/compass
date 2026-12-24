@@ -5,7 +5,7 @@
 //! [`crate::settings_page`]. This module owns the keys, what each control
 //! does and applying a changed setting; `settings_draw` draws the view.
 
-use iced::keyboard::{Key, Modifiers, key::Named};
+use crate::keys::{Key, Modifiers, Named};
 
 use super::{Direction, LauncherApp, Message, Page, Task, chord_direction, focus_search};
 use crate::settings_page::{
@@ -367,7 +367,7 @@ impl LauncherApp {
     /// A key while a shortcut is recorded: the recorder takes it.
     pub(super) fn settings_recorder_event(
         &mut self,
-        event: &iced::keyboard::Event,
+        event: &crate::keys::KeyEvent,
     ) -> Task<Message> {
         let bound = self.recorder_bound();
         let launcher_hotkey = self.launcher_hotkey.clone();

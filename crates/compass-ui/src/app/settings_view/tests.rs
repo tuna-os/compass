@@ -27,15 +27,9 @@ fn settle(app: &mut LauncherApp, task: Task<Message>) {
 }
 
 fn key(key: Key, modifiers: Modifiers) -> Message {
-    let physical =
-        iced::keyboard::key::Physical::Unidentified(iced::keyboard::key::NativeCode::Unidentified);
-    Message::Keyboard(iced::keyboard::Event::KeyPressed {
+    Message::Keyboard(crate::keys::KeyEvent::KeyPressed {
         key: key.clone(),
-        modified_key: key,
-        physical_key: physical,
-        location: iced::keyboard::Location::Standard,
         modifiers,
-        text: None,
         repeat: false,
     })
 }

@@ -3,8 +3,8 @@
 //! that records the next key combination for a root item.
 //!
 //! The chord tracking, the stored spelling and the validation are
-//! [`compass_core::key_combo`]'s; this is the part that knows Iced's key
-//! events and what the panel shows.
+//! [`compass_core::key_combo`]'s; this is the part that knows the
+//! launcher's key events and what the panel shows.
 
 use compass_core::global_shortcuts;
 use compass_core::key_combo::{Key, KeyCombo, Modifier, Modifiers, Recorded, Recorder};
@@ -87,13 +87,13 @@ impl ShortcutRecorder {
     /// conflict check, [`compass_core::global_shortcuts::validate`].
     pub fn key<'a>(
         &mut self,
-        event: &iced::keyboard::Event,
+        event: &crate::keys::KeyEvent,
         launcher_hotkey: Option<&str>,
         bound: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
     ) -> Outcome {
-        use iced::keyboard::Event;
+        use crate::keys::KeyEvent;
         let recorded = match event {
-            Event::KeyPressed {
+            KeyEvent::KeyPressed {
                 key,
                 modifiers,
                 repeat: false,
@@ -112,7 +112,7 @@ impl ShortcutRecorder {
                 }
                 self.recorder.press(key, modifiers)
             }
-            Event::KeyReleased { key, .. } => match recorder_key(key) {
+            KeyEvent::KeyReleased { key } => match recorder_key(key) {
                 Some(key) => self.recorder.release(&key),
                 None => Recorded::Pending,
             },
@@ -187,9 +187,9 @@ fn without(modifiers: Modifiers, modifier: Modifier) -> Modifiers {
     }
 }
 
-/// Iced's modifiers as a combination's.
+/// The held modifiers as a combination's.
 #[must_use]
-pub fn combo_modifiers(modifiers: iced::keyboard::Modifiers) -> Modifiers {
+pub fn combo_modifiers(modifiers: crate::keys::Modifiers) -> Modifiers {
     Modifiers {
         super_key: modifiers.logo(),
         control: modifiers.control(),
@@ -198,13 +198,13 @@ pub fn combo_modifiers(modifiers: iced::keyboard::Modifiers) -> Modifiers {
     }
 }
 
-/// An Iced key as the C++ names it; `None` for one it has no name for.
+/// A pressed key as the C++ names it; `None` for one it has no name for.
 #[must_use]
-pub fn recorder_key(key: &iced::keyboard::Key) -> Option<Key> {
-    use iced::keyboard::{Key as IcedKey, key::Named};
+pub fn recorder_key(key: &crate::keys::Key) -> Option<Key> {
+    use crate::keys::{Key as PressedKey, Named};
     match key.as_ref() {
-        IcedKey::Character(text) => Key::from_name(text),
-        IcedKey::Named(named) => Some(match named {
+        PressedKey::Character(text) => Key::from_name(text),
+        PressedKey::Named(named) => Some(match named {
             Named::Control => Key::Modifier(Modifier::Control),
             Named::Shift => Key::Modifier(Modifier::Shift),
             Named::Alt | Named::AltGraph => Key::Modifier(Modifier::Alt),
@@ -230,12 +230,12 @@ pub fn recorder_key(key: &iced::keyboard::Key) -> Option<Key> {
                 Key::Named(name.to_owned())
             }
         }),
-        IcedKey::Unidentified => None,
+        PressedKey::Unidentified => None,
     }
 }
 
-fn function_key(named: iced::keyboard::key::Named) -> Option<Key> {
-    use iced::keyboard::key::Named;
+fn function_key(named: crate::keys::Named) -> Option<Key> {
+    use crate::keys::Named;
     const KEYS: [Named; 24] = [
         Named::F1,
         Named::F2,
@@ -269,32 +269,18 @@ fn function_key(named: iced::keyboard::key::Named) -> Option<Key> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iced::keyboard::{Event, Key as IcedKey, Location, Modifiers as IcedModifiers, key::Named};
+    use crate::keys::{Key as PressedKey, KeyEvent, Modifiers as HeldModifiers, Named};
 
-    fn press(key: IcedKey, modifiers: IcedModifiers) -> Event {
-        Event::KeyPressed {
-            key: key.clone(),
-            modified_key: key,
-            physical_key: iced::keyboard::key::Physical::Unidentified(
-                iced::keyboard::key::NativeCode::Unidentified,
-            ),
-            location: Location::Standard,
+    fn press(key: PressedKey, modifiers: HeldModifiers) -> KeyEvent {
+        KeyEvent::KeyPressed {
+            key,
             modifiers,
-            text: None,
             repeat: false,
         }
     }
 
-    fn release(key: IcedKey, modifiers: IcedModifiers) -> Event {
-        Event::KeyReleased {
-            key: key.clone(),
-            modified_key: key,
-            physical_key: iced::keyboard::key::Physical::Unidentified(
-                iced::keyboard::key::NativeCode::Unidentified,
-            ),
-            location: Location::Standard,
-            modifiers,
-        }
+    fn release(key: PressedKey) -> KeyEvent {
+        KeyEvent::KeyReleased { key }
     }
 
     const NONE: [(&str, &str, &str); 0] = [];
@@ -303,10 +289,10 @@ mod tests {
     fn a_chord_is_recorded_in_the_cpps_spelling() {
         let mut recorder = ShortcutRecorder::new("apps:firefox".into(), "Firefox".into(), None);
         assert_eq!(recorder.status, RECORDING);
-        let ctrl_shift = IcedModifiers::CTRL | IcedModifiers::SHIFT;
+        let ctrl_shift = HeldModifiers::CTRL | HeldModifiers::SHIFT;
         assert_eq!(
             recorder.key(
-                &press(IcedKey::Named(Named::Control), IcedModifiers::CTRL),
+                &press(PressedKey::Named(Named::Control), HeldModifiers::CTRL),
                 None,
                 NONE
             ),
@@ -315,7 +301,7 @@ mod tests {
         assert_eq!(recorder.tokens, ["Ctrl"]);
         assert_eq!(
             recorder.key(
-                &press(IcedKey::Character("k".into()), ctrl_shift),
+                &press(PressedKey::Character("k".into()), ctrl_shift),
                 None,
                 NONE
             ),
@@ -334,7 +320,7 @@ mod tests {
     fn a_combination_the_desktop_refuses_is_shown_and_recording_goes_on() {
         let mut recorder = ShortcutRecorder::new("apps:firefox".into(), "Firefox".into(), None);
         let captured = recorder.key(
-            &press(IcedKey::Character("q".into()), IcedModifiers::LOGO),
+            &press(PressedKey::Character("q".into()), HeldModifiers::LOGO),
             None,
             NONE,
         );
@@ -351,7 +337,7 @@ mod tests {
 
         // An answer about an earlier combination is not this one's.
         let _ = recorder.key(
-            &press(IcedKey::Character("w".into()), IcedModifiers::LOGO),
+            &press(PressedKey::Character("w".into()), HeldModifiers::LOGO),
             None,
             NONE,
         );
@@ -368,7 +354,7 @@ mod tests {
         let mut recorder = ShortcutRecorder::new("apps:firefox".into(), "Firefox".into(), None);
         assert_eq!(
             recorder.key(
-                &press(IcedKey::Character("k".into()), IcedModifiers::empty()),
+                &press(PressedKey::Character("k".into()), HeldModifiers::empty()),
                 None,
                 NONE
             ),
@@ -379,7 +365,7 @@ mod tests {
         let bound = [("apps:files", "Files", "super+F")];
         assert_eq!(
             recorder.key(
-                &press(IcedKey::Character("f".into()), IcedModifiers::LOGO),
+                &press(PressedKey::Character("f".into()), HeldModifiers::LOGO),
                 None,
                 bound
             ),
@@ -388,7 +374,7 @@ mod tests {
         assert_eq!(recorder.status, "Already bound to \"Files\"");
         assert_eq!(
             recorder.key(
-                &press(IcedKey::Named(Named::F5), IcedModifiers::empty()),
+                &press(PressedKey::Named(Named::F5), HeldModifiers::empty()),
                 None,
                 bound
             ),
@@ -400,16 +386,12 @@ mod tests {
     fn super_pressed_and_released_alone_is_a_shortcut() {
         let mut recorder = ShortcutRecorder::new("apps:firefox".into(), "Firefox".into(), None);
         let _ = recorder.key(
-            &press(IcedKey::Named(Named::Super), IcedModifiers::LOGO),
+            &press(PressedKey::Named(Named::Super), HeldModifiers::LOGO),
             None,
             NONE,
         );
         assert_eq!(
-            recorder.key(
-                &release(IcedKey::Named(Named::Super), IcedModifiers::empty()),
-                None,
-                NONE
-            ),
+            recorder.key(&release(PressedKey::Named(Named::Super)), None, NONE),
             Outcome::Probe("SUPER".into())
         );
     }
@@ -424,7 +406,7 @@ mod tests {
         assert_eq!(recorder.tokens, ["Ctrl", "Shift", "K"]);
         assert_eq!(
             recorder.key(
-                &press(IcedKey::Named(Named::Escape), IcedModifiers::empty()),
+                &press(PressedKey::Named(Named::Escape), HeldModifiers::empty()),
                 None,
                 NONE
             ),
@@ -432,7 +414,7 @@ mod tests {
         );
         assert_eq!(
             recorder.key(
-                &press(IcedKey::Named(Named::Backspace), IcedModifiers::empty()),
+                &press(PressedKey::Named(Named::Backspace), HeldModifiers::empty()),
                 None,
                 NONE
             ),
@@ -441,7 +423,7 @@ mod tests {
         let mut empty = ShortcutRecorder::new("apps:firefox".into(), "Firefox".into(), None);
         assert_eq!(
             empty.key(
-                &press(IcedKey::Named(Named::Backspace), IcedModifiers::empty()),
+                &press(PressedKey::Named(Named::Backspace), HeldModifiers::empty()),
                 None,
                 NONE
             ),
@@ -454,7 +436,7 @@ mod tests {
         let mut recorder = ShortcutRecorder::new("apps:firefox".into(), "Firefox".into(), None);
         assert_eq!(
             recorder.key(
-                &press(IcedKey::Character("b".into()), IcedModifiers::CTRL),
+                &press(PressedKey::Character("b".into()), HeldModifiers::CTRL),
                 Some("super+SPACE"),
                 NONE
             ),
@@ -463,7 +445,7 @@ mod tests {
         assert_eq!(recorder.status, "Already bound to \"Toggle action panel\"");
         assert_eq!(
             recorder.key(
-                &press(IcedKey::Named(Named::Space), IcedModifiers::LOGO),
+                &press(PressedKey::Named(Named::Space), HeldModifiers::LOGO),
                 Some("super+SPACE"),
                 NONE
             ),
@@ -482,7 +464,7 @@ mod tests {
         );
         assert_eq!(
             recorder.key(
-                &press(IcedKey::Named(Named::Space), IcedModifiers::LOGO),
+                &press(PressedKey::Named(Named::Space), HeldModifiers::LOGO),
                 Some("super+SPACE"),
                 [("apps:files", "Files", "super+F")]
             ),
@@ -490,7 +472,7 @@ mod tests {
         );
         assert_eq!(
             recorder.key(
-                &press(IcedKey::Character("f".into()), IcedModifiers::LOGO),
+                &press(PressedKey::Character("f".into()), HeldModifiers::LOGO),
                 Some("super+SPACE"),
                 [("apps:files", "Files", "super+F")]
             ),

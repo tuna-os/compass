@@ -5,8 +5,8 @@
 //! widening it; the decisions that do not need that state are in
 //! [`crate::snippets_page`].
 
+use crate::keys::{Key, Modifiers, Named};
 use compass_core::shortcut_form::Mode;
-use iced::keyboard::{Key, Modifiers, key::Named};
 
 use super::{
     Direction, Element, LauncherApp, Length, Message, Padding, Page, PanelSection, PanelState,
@@ -703,7 +703,7 @@ mod tests {
             }),
             "the first row's text, previewed by the engine"
         );
-        let task = app.update(pressed(iced::keyboard::key::Named::ArrowDown));
+        let task = app.update(pressed(crate::keys::Named::ArrowDown));
         settle(&mut app, task);
         let Page::Snippets(page) = &app.page else {
             panic!("left Manage Snippets: {}", app.state_line());
@@ -733,7 +733,7 @@ mod tests {
         };
         assert_eq!(page.shown, [0, 1]);
 
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         let writes = settle(&mut app, task);
         assert_eq!(
             writes,
@@ -748,14 +748,14 @@ mod tests {
         open_builtin(&mut app, "manage snippets", "commands:manage-snippets");
 
         let _ = app.update(Message::SnippetsQueryChanged("greting".into()));
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         settle(&mut app, task);
         let Page::Preferences(page) = &app.page else {
             panic!("no arguments form: {}", app.state_line());
         };
         assert_eq!(page.fields[0].title, "name");
         // Escape goes back to the list, as it was.
-        let task = app.update(pressed(iced::keyboard::key::Named::Escape));
+        let task = app.update(pressed(crate::keys::Named::Escape));
         settle(&mut app, task);
         let Page::Snippets(page) = &app.page else {
             panic!(
@@ -815,7 +815,7 @@ mod tests {
             FieldValue::Text(" ;sig ".into()),
         ));
 
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         settle(&mut app, task);
         assert!(
             backend.snippet_drafts.lock().unwrap().is_empty(),
@@ -839,7 +839,7 @@ mod tests {
 
     #[test]
     fn editing_a_snippet_keeps_its_apps_and_returns_to_the_list() {
-        use iced::keyboard::Modifiers;
+        use crate::keys::Modifiers;
         let dir = tempfile::tempdir().unwrap();
         let (mut app, backend) = snippets_app(dir.path());
         let task = app.update(chord("e", Modifiers::CTRL));

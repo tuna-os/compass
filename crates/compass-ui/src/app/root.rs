@@ -334,7 +334,7 @@ impl LauncherApp {
     /// A key event while the shortcut recorder shows: an accepted chord is
     /// kept for the item and closes the panel, Escape goes back to the
     /// actions (`SetRootItemShortcutAction`'s accept handler, `setShortcut`).
-    pub(super) fn recorder_event(&mut self, event: &iced::keyboard::Event) -> Task<Message> {
+    pub(super) fn recorder_event(&mut self, event: &crate::keys::KeyEvent) -> Task<Message> {
         let bound = self.recorder_bound();
         let launcher_hotkey = self.launcher_hotkey.clone();
         let Some(recorder) = self
@@ -834,16 +834,16 @@ mod tests {
         let _ = app.update(Message::QueryChanged("term".into()));
         let _ = app.update(Message::LaunchSelected);
         let _ = app.update(Message::QueryChanged(String::new()));
-        let _ = app.update(pressed(iced::keyboard::key::Named::ArrowUp));
+        let _ = app.update(pressed(crate::keys::Named::ArrowUp));
         assert_eq!(app.query, "term");
         let stored = compass_core::root_view::SearchHistory::load_file(&history);
         assert_eq!(stored.queries(), ["term"]);
 
         // A query being typed is not lost to the up arrow: down brings it back.
         let _ = app.update(Message::QueryChanged("zzz".into()));
-        let _ = app.update(pressed(iced::keyboard::key::Named::ArrowUp));
+        let _ = app.update(pressed(crate::keys::Named::ArrowUp));
         assert_eq!(app.query, "term");
-        let _ = app.update(pressed(iced::keyboard::key::Named::ArrowDown));
+        let _ = app.update(pressed(crate::keys::Named::ArrowDown));
         assert_eq!(app.query, "zzz", "{}", app.state_line());
     }
 
@@ -851,7 +851,7 @@ mod tests {
 
     #[test]
     fn the_root_panel_records_an_items_shortcut_and_backspace_removes_it() {
-        use iced::keyboard::{Key, Modifiers, key::Named};
+        use crate::keys::{Key, Modifiers, Named};
         let dir = tempfile::tempdir().expect("tempdir");
         let mut app = app(dir.path());
         let _ = app.update(Message::QueryChanged("firefox".into()));
@@ -991,7 +991,7 @@ mod tests {
         }
 
         // Allow Once runs it, with the link's fallback text as its query.
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         settle(&mut app, task);
         assert_eq!(
             backend.launched.lock().unwrap().as_slice(),
@@ -1012,7 +1012,7 @@ mod tests {
 
         let task = app.open_deeplink("vicinae://launch/@someone/hello/write");
         settle(&mut app, task);
-        let task = app.update(pressed(iced::keyboard::key::Named::Escape));
+        let task = app.update(pressed(crate::keys::Named::Escape));
         settle(&mut app, task);
         assert!(app.link_confirm.is_none());
         assert!(
@@ -1022,15 +1022,9 @@ mod tests {
 
         let task = app.open_deeplink("vicinae://launch/@someone/hello/write");
         settle(&mut app, task);
-        let ctrl_enter = Message::Keyboard(iced::keyboard::Event::KeyPressed {
-            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),
-            modified_key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),
-            physical_key: iced::keyboard::key::Physical::Unidentified(
-                iced::keyboard::key::NativeCode::Unidentified,
-            ),
-            location: iced::keyboard::Location::Standard,
-            modifiers: iced::keyboard::Modifiers::CTRL,
-            text: None,
+        let ctrl_enter = Message::Keyboard(crate::keys::KeyEvent::KeyPressed {
+            key: crate::keys::Key::Named(crate::keys::Named::Enter),
+            modifiers: crate::keys::Modifiers::CTRL,
             repeat: false,
         });
         let task = app.update(ctrl_enter);
@@ -1067,7 +1061,7 @@ mod tests {
 
         // The next summon: Enter is for the search. Whatever it launches there,
         // it is not the link's launch, which would carry the link's text.
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         settle(&mut app, task);
         assert!(
             !backend
@@ -1111,7 +1105,7 @@ mod tests {
 
     #[test]
     fn ctrl_shift_c_copies_a_root_rows_deeplink_without_opening_the_panel() {
-        use iced::keyboard::Modifiers;
+        use crate::keys::Modifiers;
         let dir = tempfile::tempdir().unwrap();
         let mut app = LauncherApp::with_index(index(dir.path()));
         open_builtin_row(&mut app, "clipboard history");

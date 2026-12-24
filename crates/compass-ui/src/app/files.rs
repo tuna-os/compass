@@ -361,7 +361,7 @@ mod tests {
             Some("quarterly-report.pdf")
         );
 
-        let back = app.update(pressed(iced::keyboard::key::Named::Escape));
+        let back = app.update(pressed(crate::keys::Named::Escape));
         drop(back);
         assert!(matches!(app.page, Page::Root), "Escape goes back");
     }
@@ -369,24 +369,18 @@ mod tests {
     #[test]
     fn enter_opens_the_file_and_ctrl_enter_shows_it_in_the_file_browser() {
         let enter = |modifiers| {
-            Message::Keyboard(iced::keyboard::Event::KeyPressed {
-                key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),
-                modified_key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),
-                physical_key: iced::keyboard::key::Physical::Unidentified(
-                    iced::keyboard::key::NativeCode::Unidentified,
-                ),
-                location: iced::keyboard::Location::Standard,
+            Message::Keyboard(crate::keys::KeyEvent::KeyPressed {
+                key: crate::keys::Key::Named(crate::keys::Named::Enter),
                 modifiers,
-                text: None,
                 repeat: false,
             })
         };
         let dir = tempfile::tempdir().unwrap();
 
         let (mut app, backend) = files_app(dir.path());
-        let _ = app.update(pressed(iced::keyboard::key::Named::ArrowDown));
+        let _ = app.update(pressed(crate::keys::Named::ArrowDown));
         assert_eq!(files_page(&app).selected, 1);
-        let task = app.update(enter(iced::keyboard::Modifiers::default()));
+        let task = app.update(enter(crate::keys::Modifiers::default()));
         settle(&mut app, task);
         assert_eq!(
             backend.opened.lock().unwrap().as_slice(),
@@ -395,7 +389,7 @@ mod tests {
         assert!(matches!(app.page, Page::Root), "opening hides the launcher");
 
         let (mut app, backend) = files_app(dir.path());
-        let task = app.update(enter(iced::keyboard::Modifiers::CTRL));
+        let task = app.update(enter(crate::keys::Modifiers::CTRL));
         settle(&mut app, task);
         assert_eq!(
             backend.opened.lock().unwrap().as_slice(),
@@ -497,7 +491,7 @@ mod tests {
 
     #[test]
     fn ctrl_b_opens_the_file_panel_and_its_shortcuts_work_with_it_closed() {
-        use iced::keyboard::Modifiers;
+        use crate::keys::Modifiers;
         let dir = tempfile::tempdir().unwrap();
         let backend = Arc::new(TestBackend {
             files: vec![file_row("/home/me/sunset.png", "Images")],

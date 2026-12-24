@@ -324,8 +324,8 @@ impl LauncherApp {
     /// claims changes nothing and is left to the rest of the key handler.
     pub(super) fn advertised_chord(
         &mut self,
-        key: &iced::keyboard::Key,
-        modifiers: iced::keyboard::Modifiers,
+        key: &crate::keys::Key,
+        modifiers: crate::keys::Modifiers,
     ) -> Option<Task<Message>> {
         if !(modifiers.control() || modifiers.alt() || modifiers.logo())
             || chord_direction(self.keybinding, key.as_ref(), modifiers).is_some()
@@ -673,8 +673,8 @@ pub fn actions_for_app(item: &AppItem) -> Vec<PanelSection> {
 /// A key's name as panel shortcuts spell it: a character lower-cased, or
 /// the named key (`enter`, `up`, `delete`, ...). `None` for a key no
 /// shortcut names.
-fn pressed_key_name(key: &iced::keyboard::Key) -> Option<String> {
-    use iced::keyboard::{Key, key::Named};
+fn pressed_key_name(key: &crate::keys::Key) -> Option<String> {
+    use crate::keys::{Key, Named};
     Some(match key.as_ref() {
         Key::Character(c) => c.to_lowercase(),
         Key::Named(named) => match named {
@@ -956,7 +956,7 @@ mod tests {
         for (filter, expected) in [("name", expected_name), ("path", expected_path)] {
             let _ = app.update(Message::TogglePanel);
             let _ = app.update(Message::PanelFilterChanged(filter.to_owned()));
-            let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+            let task = app.update(pressed(crate::keys::Named::Enter));
             assert_eq!(clipboard_writes(task), vec![expected]);
             assert!(app.panel.is_none());
             assert_eq!(app.query, "fi");
@@ -982,7 +982,7 @@ mod tests {
         let mut app = app_with_rows(dir.path());
         let _ = app.update(Message::TogglePanel);
         let _ = app.update(Message::PanelFilterChanged("zzzznotanaction".to_owned()));
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         assert!(iced_winit::runtime::task::into_stream(task).is_none());
         assert!(app.panel.is_some());
     }
@@ -1045,10 +1045,10 @@ mod tests {
         let mut app = app_with_rows(dir.path());
         app.keybinding = compass_core::keybinding::Scheme::Vim;
 
-        let _ = app.update(chord("j", iced::keyboard::Modifiers::CTRL));
+        let _ = app.update(chord("j", crate::keys::Modifiers::CTRL));
         assert_eq!(app.selected, 1, "precondition: Ctrl+J moved down");
 
-        let _ = app.update(chord("k", iced::keyboard::Modifiers::CTRL));
+        let _ = app.update(chord("k", crate::keys::Modifiers::CTRL));
         assert!(app.panel.is_none(), "Ctrl+K must not open the panel");
         assert_eq!(app.selected, 0, "Ctrl+K still moves up");
     }
@@ -1058,10 +1058,10 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut app = app_with_rows(dir.path());
 
-        let _ = app.update(chord("b", iced::keyboard::Modifiers::CTRL));
+        let _ = app.update(chord("b", crate::keys::Modifiers::CTRL));
         assert!(app.panel.is_some(), "Ctrl+B opened it");
 
-        let _ = app.update(chord("b", iced::keyboard::Modifiers::CTRL));
+        let _ = app.update(chord("b", crate::keys::Modifiers::CTRL));
         assert!(app.panel.is_none(), "and Ctrl+B closed it again");
     }
 
@@ -1077,7 +1077,7 @@ mod tests {
             "precondition: nothing selected"
         );
 
-        let _ = app.update(chord("b", iced::keyboard::Modifiers::CTRL));
+        let _ = app.update(chord("b", crate::keys::Modifiers::CTRL));
         assert!(app.panel.is_none());
     }
 
@@ -1087,10 +1087,10 @@ mod tests {
         // actions are for the row that was selected when it opened.
         let dir = tempfile::tempdir().expect("tempdir");
         let mut app = app_with_rows(dir.path());
-        let _ = app.update(chord("b", iced::keyboard::Modifiers::CTRL));
+        let _ = app.update(chord("b", crate::keys::Modifiers::CTRL));
         let before = app.selected;
 
-        let _ = app.update(pressed(iced::keyboard::key::Named::ArrowDown));
+        let _ = app.update(pressed(crate::keys::Named::ArrowDown));
         assert_eq!(app.selected, before, "the list did not move");
         // Row 1 is the divider and row 2 the heading, so the next selectable
         // row is 3. Expecting 1 would have been expecting the selection to
@@ -1109,7 +1109,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut app = app_with_rows(dir.path());
 
-        let _ = app.update(chord("b", iced::keyboard::Modifiers::default()));
+        let _ = app.update(chord("b", crate::keys::Modifiers::default()));
         assert!(app.panel.is_none());
     }
 
@@ -1123,8 +1123,8 @@ mod tests {
         let _ = app.update(Message::Opened(window::Id::unique()));
         assert!(app.window.is_some(), "precondition: a window is open");
 
-        let _ = app.update(chord("b", iced::keyboard::Modifiers::CTRL));
-        let _ = app.update(pressed(iced::keyboard::key::Named::Escape));
+        let _ = app.update(chord("b", crate::keys::Modifiers::CTRL));
+        let _ = app.update(pressed(crate::keys::Named::Escape));
         assert!(app.panel.is_none(), "the panel closed");
         assert!(app.window.is_some(), "and the window did not");
 
@@ -1151,13 +1151,13 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut app = app_with_rows(dir.path());
         let _ = app.update(Message::Opened(window::Id::unique()));
-        let _ = app.update(chord("b", iced::keyboard::Modifiers::CTRL));
-        let _ = app.update(pressed(iced::keyboard::key::Named::Escape));
+        let _ = app.update(chord("b", crate::keys::Modifiers::CTRL));
+        let _ = app.update(pressed(crate::keys::Named::Escape));
         assert!(app.panel.is_none(), "the panel closed");
 
         // Arrows reach the list again, which the panel was taking.
         let before = app.selected;
-        let _ = app.update(pressed(iced::keyboard::key::Named::ArrowDown));
+        let _ = app.update(pressed(crate::keys::Named::ArrowDown));
         assert_ne!(app.selected, before, "the list moved again");
     }
 
@@ -1166,10 +1166,10 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut app = app_with_rows(dir.path());
         app.keybinding = compass_core::keybinding::Scheme::Vim;
-        let _ = app.update(chord("b", iced::keyboard::Modifiers::CTRL));
+        let _ = app.update(chord("b", crate::keys::Modifiers::CTRL));
         let before = app.selected;
 
-        let _ = app.update(chord("j", iced::keyboard::Modifiers::CTRL));
+        let _ = app.update(chord("j", crate::keys::Modifiers::CTRL));
         assert_eq!(app.selected, before, "the list did not move");
         assert_eq!(app.panel.as_ref().map(|panel| panel.selected), Some(3));
     }
@@ -1181,10 +1181,10 @@ mod tests {
         // had not registered.
         let dir = tempfile::tempdir().expect("tempdir");
         let mut app = app_with_rows(dir.path());
-        let _ = app.update(chord("b", iced::keyboard::Modifiers::CTRL));
-        let _ = app.update(pressed(iced::keyboard::key::Named::ArrowDown));
+        let _ = app.update(chord("b", crate::keys::Modifiers::CTRL));
+        let _ = app.update(pressed(crate::keys::Named::ArrowDown));
 
-        let _ = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let _ = app.update(pressed(crate::keys::Named::Enter));
         assert!(app.panel.is_none());
     }
 }

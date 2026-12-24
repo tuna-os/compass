@@ -124,7 +124,7 @@ fn in_a_form_with_a_text_area_enter_is_a_newline_and_ctrl_enter_submits() {
         let mut ui = iced_test::simulator(app.view());
         assert!(ui.find("Ctrl+Enter: Save    Esc: back").is_ok());
     }
-    let mut pending = task_messages(app.update(pressed(iced::keyboard::key::Named::Enter)));
+    let mut pending = task_messages(app.update(pressed(crate::keys::Named::Enter)));
     while let Some(message) = pending.pop() {
         pending.extend(task_messages(app.update(message)));
     }
@@ -132,15 +132,9 @@ fn in_a_form_with_a_text_area_enter_is_a_newline_and_ctrl_enter_submits() {
         backend.events.lock().unwrap().is_empty(),
         "Enter in a text area is a newline, not a submit"
     );
-    let ctrl_enter = Message::Keyboard(iced::keyboard::Event::KeyPressed {
-        key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),
-        modified_key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),
-        physical_key: iced::keyboard::key::Physical::Unidentified(
-            iced::keyboard::key::NativeCode::Unidentified,
-        ),
-        location: iced::keyboard::Location::Standard,
-        modifiers: iced::keyboard::Modifiers::CTRL,
-        text: None,
+    let ctrl_enter = Message::Keyboard(crate::keys::KeyEvent::KeyPressed {
+        key: crate::keys::Key::Named(crate::keys::Named::Enter),
+        modifiers: crate::keys::Modifiers::CTRL,
         repeat: false,
     });
     let mut pending = task_messages(app.update(ctrl_enter));
@@ -199,7 +193,7 @@ fn an_extension_form_is_filled_in_and_enter_submits_its_values() {
         app.update(Message::ExtensionFieldEdited("urgent".into(), true.into())),
     ));
     pending.extend(task_messages(
-        app.update(pressed(iced::keyboard::key::Named::Enter)),
+        app.update(pressed(crate::keys::Named::Enter)),
     ));
     while let Some(message) = pending.pop() {
         pending.extend(task_messages(app.update(message)));
@@ -289,8 +283,8 @@ fn a_view_command_draws_its_list_and_enter_runs_the_selected_rows_action() {
         assert!(ui.find("hello").is_ok() && ui.find("goodbye").is_ok());
     }
 
-    let _ = app.update(pressed(iced::keyboard::key::Named::ArrowDown));
-    for message in task_messages(app.update(pressed(iced::keyboard::key::Named::Enter))) {
+    let _ = app.update(pressed(crate::keys::Named::ArrowDown));
+    for message in task_messages(app.update(pressed(crate::keys::Named::Enter))) {
         let _ = app.update(message);
     }
     assert_eq!(
@@ -306,7 +300,7 @@ fn a_view_command_draws_its_list_and_enter_runs_the_selected_rows_action() {
     };
     assert_eq!(page.shown.len(), 1, "a host-filtered list is filtered here");
 
-    let back = app.update(pressed(iced::keyboard::key::Named::Escape));
+    let back = app.update(pressed(crate::keys::Named::Escape));
     for message in task_messages(back) {
         let _ = app.update(message);
     }
@@ -333,7 +327,7 @@ fn ctrl_b_offers_every_action_of_the_row_and_runs_the_one_chosen() {
     });
     let (mut app, backend, _dir) = open_extension_view(view);
 
-    let _ = app.update(chord("b", iced::keyboard::Modifiers::CTRL));
+    let _ = app.update(chord("b", crate::keys::Modifiers::CTRL));
     let panel = app
         .panel
         .as_ref()
@@ -345,8 +339,8 @@ fn ctrl_b_offers_every_action_of_the_row_and_runs_the_one_chosen() {
         .collect();
     assert_eq!(titles, ["Open in Browser", "Copy URL"]);
 
-    let _ = app.update(pressed(iced::keyboard::key::Named::ArrowDown));
-    for message in task_messages(app.update(pressed(iced::keyboard::key::Named::Enter))) {
+    let _ = app.update(pressed(crate::keys::Named::ArrowDown));
+    for message in task_messages(app.update(pressed(crate::keys::Named::Enter))) {
         let _ = app.update(message);
     }
     assert_eq!(
@@ -376,7 +370,7 @@ fn an_actions_shortcut_runs_it_and_the_panel_shows_the_chord() {
     });
     let (mut app, backend, _dir) = open_extension_view(view);
 
-    for message in task_messages(app.update(chord("c", iced::keyboard::Modifiers::default()))) {
+    for message in task_messages(app.update(chord("c", crate::keys::Modifiers::default()))) {
         let _ = app.update(message);
     }
     assert!(
@@ -384,7 +378,7 @@ fn an_actions_shortcut_runs_it_and_the_panel_shows_the_chord() {
         "typing c is not a shortcut"
     );
 
-    let ctrl_shift = iced::keyboard::Modifiers::CTRL | iced::keyboard::Modifiers::SHIFT;
+    let ctrl_shift = crate::keys::Modifiers::CTRL | crate::keys::Modifiers::SHIFT;
     for message in task_messages(app.update(chord("C", ctrl_shift))) {
         let _ = app.update(message);
     }
@@ -393,7 +387,7 @@ fn an_actions_shortcut_runs_it_and_the_panel_shows_the_chord() {
         [("cb-copy".to_owned(), vec![])]
     );
 
-    let _ = app.update(chord("b", iced::keyboard::Modifiers::CTRL));
+    let _ = app.update(chord("b", crate::keys::Modifiers::CTRL));
     let shortcuts: Vec<Option<&str>> = app
         .panel
         .as_ref()
@@ -423,7 +417,7 @@ fn escape_pops_a_pushed_view_and_only_the_root_view_closes_the_command() {
         pending.extend(task_messages(app.update(message)));
     }
 
-    for message in task_messages(app.update(pressed(iced::keyboard::key::Named::Escape))) {
+    for message in task_messages(app.update(pressed(crate::keys::Named::Escape))) {
         let _ = app.update(message);
     }
     assert_eq!(
@@ -448,7 +442,7 @@ fn escape_pops_a_pushed_view_and_only_the_root_view_closes_the_command() {
             toast: None,
         });
     }
-    for message in task_messages(app.update(pressed(iced::keyboard::key::Named::Escape))) {
+    for message in task_messages(app.update(pressed(crate::keys::Named::Escape))) {
         let _ = app.update(message);
     }
     assert!(matches!(app.page, Page::Root));
@@ -458,8 +452,8 @@ fn escape_pops_a_pushed_view_and_only_the_root_view_closes_the_command() {
 #[test]
 fn an_alert_is_shown_and_enter_or_escape_answers_it() {
     for (key, confirmed) in [
-        (iced::keyboard::key::Named::Enter, true),
-        (iced::keyboard::key::Named::Escape, false),
+        (crate::keys::Named::Enter, true),
+        (crate::keys::Named::Escape, false),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let backend = Arc::new(TestBackend {
@@ -529,15 +523,9 @@ fn a_consent_alert_takes_ctrl_enter_as_always_allow() {
                 .is_ok()
         );
     }
-    let ctrl_enter = Message::Keyboard(iced::keyboard::Event::KeyPressed {
-        key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),
-        modified_key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),
-        physical_key: iced::keyboard::key::Physical::Unidentified(
-            iced::keyboard::key::NativeCode::Unidentified,
-        ),
-        location: iced::keyboard::Location::Standard,
-        modifiers: iced::keyboard::Modifiers::CTRL,
-        text: None,
+    let ctrl_enter = Message::Keyboard(crate::keys::KeyEvent::KeyPressed {
+        key: crate::keys::Key::Named(crate::keys::Named::Enter),
+        modifiers: crate::keys::Modifiers::CTRL,
         repeat: false,
     });
     for message in task_messages(app.update(ctrl_enter)) {
@@ -580,7 +568,7 @@ fn a_command_missing_a_preference_asks_for_it_then_runs() {
         assert!(ui.find("Token *").is_ok(), "required fields are marked");
     }
 
-    let _ = app.update(pressed(iced::keyboard::key::Named::Enter));
+    let _ = app.update(pressed(crate::keys::Named::Enter));
     let Page::Preferences(page) = &app.page else {
         unreachable!()
     };
@@ -591,7 +579,7 @@ fn a_command_missing_a_preference_asks_for_it_then_runs() {
         0,
         crate::preferences_page::FieldValue::Text("ghp_x".into()),
     ));
-    let mut pending = task_messages(app.update(pressed(iced::keyboard::key::Named::Enter)));
+    let mut pending = task_messages(app.update(pressed(crate::keys::Named::Enter)));
     while let Some(message) = pending.pop() {
         pending.extend(task_messages(app.update(message)));
     }
@@ -644,7 +632,7 @@ fn a_command_with_arguments_asks_for_them_and_runs_with_what_was_entered() {
         0,
         crate::preferences_page::FieldValue::Text("Ada".into()),
     ));
-    let mut pending = task_messages(app.update(pressed(iced::keyboard::key::Named::Enter)));
+    let mut pending = task_messages(app.update(pressed(crate::keys::Named::Enter)));
     while let Some(message) = pending.pop() {
         pending.extend(task_messages(app.update(message)));
     }
@@ -733,15 +721,15 @@ fn an_extension_grid_is_drawn_as_tiles_and_the_arrows_move_by_cell_and_row() {
         Page::Extension(page) => page.selected,
         _ => panic!("left the grid"),
     };
-    let _ = app.update(pressed(iced::keyboard::key::Named::ArrowRight));
+    let _ = app.update(pressed(crate::keys::Named::ArrowRight));
     assert_eq!(selected(&app), 1, "Right is the next cell");
-    let _ = app.update(pressed(iced::keyboard::key::Named::ArrowDown));
+    let _ = app.update(pressed(crate::keys::Named::ArrowDown));
     assert_eq!(
         selected(&app),
         3,
         "Down keeps the column, clamped to the short row"
     );
-    let _ = app.update(pressed(iced::keyboard::key::Named::ArrowUp));
+    let _ = app.update(pressed(crate::keys::Named::ArrowUp));
     assert_eq!(selected(&app), 0, "and Up goes back a row");
 }
 

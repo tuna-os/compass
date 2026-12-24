@@ -5,8 +5,8 @@
 //! widening it; the decisions that do not need that state are in
 //! [`crate::shortcuts_page`].
 
+use crate::keys::{Key, Modifiers, Named};
 use compass_core::shortcut_form::Mode;
-use iced::keyboard::{Key, Modifiers, key::Named};
 
 use super::{
     Direction, Element, LauncherApp, Length, Message, Padding, Page, PanelSection, PanelState,
@@ -847,7 +847,7 @@ mod tests {
         assert_eq!(detail.id, "sct-docs");
         assert_eq!(detail.expanded.as_deref(), Ok("https://docs.rs/{crate}|"));
         assert_eq!(detail.app.as_deref(), Some("Firefox (Default)"));
-        let task = app.update(pressed(iced::keyboard::key::Named::ArrowDown));
+        let task = app.update(pressed(crate::keys::Named::ArrowDown));
         settle(&mut app, task);
         let Page::Shortcuts(page) = &app.page else {
             unreachable!()
@@ -876,7 +876,7 @@ mod tests {
             Some("https://news.ycombinator.com")
         );
         // Escape goes back to the list, and the selector opens again.
-        let task = app.update(pressed(iced::keyboard::key::Named::Escape));
+        let task = app.update(pressed(crate::keys::Named::Escape));
         settle(&mut app, task);
         assert!(
             matches!(app.page, Page::Shortcuts(_)),
@@ -887,7 +887,7 @@ mod tests {
         let task = choose(&mut app, "Open with...");
         settle(&mut app, task);
         let _ = app.update(Message::OpenWithQueryChanged("chrom".into()));
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         settle(&mut app, task);
         assert_eq!(
             backend.opened_with.lock().unwrap().as_slice(),
@@ -1068,7 +1068,7 @@ mod tests {
 
     #[test]
     fn manage_shortcuts_filters_edits_and_removes() {
-        use iced::keyboard::Modifiers;
+        use crate::keys::Modifiers;
         let dir = tempfile::tempdir().unwrap();
         let (mut app, backend) = shortcuts_app(dir.path());
         open_builtin(&mut app, "manage shortcuts", "commands:manage-shortcuts");
@@ -1092,7 +1092,7 @@ mod tests {
         };
         assert_eq!(page.title, "Edit \"Hacker News\"");
         assert_eq!(page.command_id, "sct-news");
-        let task = app.update(pressed(iced::keyboard::key::Named::Escape));
+        let task = app.update(pressed(crate::keys::Named::Escape));
         settle(&mut app, task);
         assert!(
             matches!(app.page, Page::Shortcuts(_)),
@@ -1146,7 +1146,7 @@ mod tests {
 
     #[test]
     fn a_root_shortcut_is_removed_with_ctrl_shift_x() {
-        use iced::keyboard::Modifiers;
+        use crate::keys::Modifiers;
         let dir = tempfile::tempdir().unwrap();
         let (mut app, _backend) = shortcuts_app(dir.path());
         app.query = "hacker news".into();

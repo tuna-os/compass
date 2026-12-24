@@ -5,7 +5,7 @@
 //! A child module of `app` so it can reach the launcher's state without
 //! widening it; the list's state is in [`crate::grants_page`].
 
-use iced::keyboard::{Key, Modifiers, key::Named};
+use crate::keys::{Key, Modifiers, Named};
 
 use super::{
     Direction, Element, LauncherApp, Length, Message, Padding, Page, PanelSection, PanelState,
@@ -253,7 +253,7 @@ mod tests {
             assert!(ui.find("Copy to the clipboard").is_ok());
         }
         let _ = app.update(Message::GrantsQueryChanged("notes".into()));
-        let task = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let task = app.update(pressed(crate::keys::Named::Enter));
         settle(&mut app, task);
         let Page::Grants(page) = &app.page else {
             panic!("left Script Permissions");

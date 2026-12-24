@@ -21,7 +21,7 @@
 //! it at every login to someone who has already dismissed it. Started with
 //! `--hidden`, the flow waits for the first summon.
 
-use iced::keyboard::{Key, Modifiers, key::Named};
+use crate::keys::{Key, Modifiers, Named};
 use iced::widget::{Space, button, column, container, pick_list, row, text};
 use iced::{Alignment, Border, Element, Length, Padding, Theme};
 
@@ -846,7 +846,7 @@ mod tests {
         app.backend = Some(backend.clone());
         app.open_onboarding(path.clone());
 
-        let _ = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let _ = app.update(pressed(crate::keys::Named::Enter));
         assert_eq!(app.onboarding_step(), Some(Step::Personalize));
         let task = app.update(Message::OnboardingTheme(
             crate::onboarding_page::ThemeOption(crate::theme::Theme::Dracula),
@@ -874,7 +874,7 @@ mod tests {
         let _ = app.update(Message::OnboardingContinue);
         assert_eq!(app.onboarding_step(), Some(Step::Complete));
         assert!(onboarding::should_show(&path, false), "not before Finish");
-        let _ = app.update(pressed(iced::keyboard::key::Named::Enter));
+        let _ = app.update(pressed(crate::keys::Named::Enter));
         assert!(!app.showing_onboarding(), "Finish closes the flow");
         assert!(
             matches!(app.page, Page::Root),
@@ -898,15 +898,15 @@ mod tests {
         );
         let _ = app.update(Message::OnboardingBack);
         assert_eq!(app.onboarding_step(), Some(onboarding::Step::Extensions));
-        let _ = app.update(pressed(iced::keyboard::key::Named::Escape));
+        let _ = app.update(pressed(crate::keys::Named::Escape));
         assert_eq!(
             app.onboarding_step(),
             Some(onboarding::Step::Personalize),
             "Escape goes back a step"
         );
-        let _ = app.update(pressed(iced::keyboard::key::Named::Escape));
+        let _ = app.update(pressed(crate::keys::Named::Escape));
         assert_eq!(app.onboarding_step(), Some(onboarding::Step::Welcome));
-        let _ = app.update(pressed(iced::keyboard::key::Named::Escape));
+        let _ = app.update(pressed(crate::keys::Named::Escape));
         assert!(!app.showing_onboarding(), "and closes from the first");
         assert!(
             !onboarding::should_show(&path, false),
@@ -916,9 +916,9 @@ mod tests {
 
     #[test]
     fn the_onboarding_is_worked_from_the_keyboard() {
+        use crate::keys::Named;
         use crate::onboarding_page::Control;
         use compass_core::onboarding::Step;
-        use iced::keyboard::key::Named;
         let dir = tempfile::tempdir().unwrap();
         let mut app = LauncherApp::with_index(index(dir.path()));
         app.open_onboarding(dir.path().join("onboarding.json"));
@@ -927,15 +927,9 @@ mod tests {
             _ => panic!("not the onboarding"),
         };
         let shift_tab = || {
-            Message::Keyboard(iced::keyboard::Event::KeyPressed {
-                key: iced::keyboard::Key::Named(Named::Tab),
-                modified_key: iced::keyboard::Key::Named(Named::Tab),
-                physical_key: iced::keyboard::key::Physical::Unidentified(
-                    iced::keyboard::key::NativeCode::Unidentified,
-                ),
-                location: iced::keyboard::Location::Standard,
-                modifiers: iced::keyboard::Modifiers::SHIFT,
-                text: None,
+            Message::Keyboard(crate::keys::KeyEvent::KeyPressed {
+                key: crate::keys::Key::Named(Named::Tab),
+                modifiers: crate::keys::Modifiers::SHIFT,
                 repeat: false,
             })
         };
@@ -1308,7 +1302,7 @@ mod tests {
             app.backend = Some(backend.clone());
             app.open_onboarding(dir.path().join("onboarding.json"));
             let task = if close {
-                app.update(pressed(iced::keyboard::key::Named::Escape))
+                app.update(pressed(crate::keys::Named::Escape))
             } else {
                 let _ = app.update(Message::OnboardingJump(3));
                 app.update(Message::OnboardingContinue)
@@ -1375,9 +1369,9 @@ mod tests {
             if onboarding_page(&app).focused == Some(crate::onboarding_page::Control::LoginStart) {
                 break;
             }
-            let _ = app.update(pressed(iced::keyboard::key::Named::Tab));
+            let _ = app.update(pressed(crate::keys::Named::Tab));
         }
-        let task = app.update(pressed(iced::keyboard::key::Named::Space));
+        let task = app.update(pressed(crate::keys::Named::Space));
         settle(&mut app, task);
         assert_eq!(backend.login_changes.lock().unwrap().as_slice(), [true]);
         assert!(app.login_start_on());
