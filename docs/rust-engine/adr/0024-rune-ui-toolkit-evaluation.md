@@ -1,6 +1,6 @@
 # ADR-0024: Rune as a replacement for Iced: evaluated, not adopted
 
-**Status:** Accepted · **Date:** 2026-12-20 · Decides: issue #564 ("switch gui framework from iced to rune")
+**Status:** Superseded by [ADR-0025](./0025-the-ui-moves-to-rune.md), which moves the UI to Rune · **Date:** 2026-12-20 · Decides: issue #564 ("switch gui framework from iced to rune")
 
 ## Context
 

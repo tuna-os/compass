@@ -1,0 +1,135 @@
+# ADR-0025: The launcher's UI moves from Iced to Rune
+
+**Status:** Accepted · **Date:** 2026-12-24 · Supersedes: ADR-0024 · Replaces ADR-0001 when Rune becomes the default (step 4) · Relates to: ADR-0015, ADR-0019, ADR-0022 · Decides: issue #608
+
+## Context
+
+[ADR-0024](./0024-rune-ui-toolkit-evaluation.md) evaluated [Rune](https://github.com/anomalyco/rune), the native
+UI framework from Anomaly, and kept Iced. **The maintainer has overruled that: Compass moves to Rune** (#608).
+This record does not reopen the question. It says what `compass-ui` needs from Rune, what Rune already has, and
+how the port is laid out.
+
+ADR-0024 worked from public summaries and marked its deciding rows *unknown*. This record reads Rune's source at
+[`6e57ad77`](https://github.com/anomalyco/rune/tree/6e57ad774e94b3409cd24ba138678b43e7e9ff5a) (2026-12-23), the
+revision tuna-desktop's Runa shell pins, and Runa itself
+([tuna-desktop#2719](https://github.com/tuna-os/tuna-desktop/pull/2719), at `4ef74960`). Most of ADR-0024's
+blockers turn out to exist in Rune already.
+
+Runa is an open pull request, and the record that adopts it
+([tuna-desktop#2713](https://github.com/tuna-os/tuna-desktop/pull/2713)) is not merged. It is evidence that the
+approach works, not a dependency.
+
+## What `compass-ui` needs
+
+"Has it" means the code is in Rune at that revision. Nothing here has run in Compass yet; the last column says
+where it is proved.
+
+| Need | Iced today | Rune at `6e57ad77` | Proved in |
+|---|---|---|---|
+| Layer surface: `top` layer, no exclusive zone | `iced_layershell`, patched `layershellev` | Has it: `OverlaySpec::wayland_layer`, `exclusive_zone`. Runa's surfaces use it | Step 2, headless Sway |
+| Centred on the output | Empty anchor | **No centred placement**: an edge, a rectangle, the pointer, or `FullScreen`. A full-screen surface that takes the pointer only on the card (`OverlayInput::Regions`) gives the same result | Step 2 |
+| Exclusive keyboard | `KeyboardInteractivity::Exclusive` | Has it: `KeyPolicy::Exclusive` with `OverlayHandle::request_keys`. It gives the keys back if the event loop stalls for about 2 s; `release_keys_on_stall` turns that off | Step 2, typed text on Sway |
+| Resident window (ADR-0015) | `iced::daemon`; hiding destroys the surface | Has it: `App::windowless`, `OverlayHandle::show` and `hide` from any thread. Hiding destroys the surface here too | Step 2; show latency against PLAN.md §8 |
+| Click outside to close | A second, backdrop surface of our own | Has it: `OverlaySpec::outside` | Step 2 |
+| GNOME, which has no layer-shell | `xdg_toplevel` through winit | Ordinary Rune windows. An overlay also falls back to a toplevel by itself; which of the two to use is open | t2 and t3, before step 4 |
+| Blur | `xdg_toplevel` only, through `compass-wayland-foreign` (ADR-0019) | Has it for layer surfaces and windows: `ext-background-effect-v1`, then KWin's older protocol. This closes a gap Iced has | Step 3 |
+| Shortcut inhibition while recording | Our own, on a shared connection | Has it for layer surfaces: `OverlayHandle::set_inhibit_shortcuts` | Step 3, the shortcut recorder |
+| Activation token for launched apps | Our own | Has it for layer surfaces: `OverlayHandle::activation_token` | Step 3 |
+| Input methods | `iced_winit` | Has `text-input-v3`, in layer surfaces too. Not tried with IBus here | Step 3, the search field |
+| Screen readers (ADR-0022) | `compass_ui::semantics` through `compass-a11y-linux` | Has its own AT-SPI bridge. **We keep ours**, see below | The Orca gate, before step 4 |
+| Text: ellipsis, Markdown, highlighted code | `compass_ui::elided`, Iced's `markdown` and `highlighter` | Ellipsis is built in. Rune has crates for the other two; not checked against our output | Step 3, per view |
+| Icons | PNG, JPEG, and SVG, which Iced draws with the system's fonts | Has all three. **SVG text is left out unless we ask for it**: it needs the `svg-text` feature and fonts we supply, see below | Step 3, the root list |
+| Machines without Vulkan | tiny-skia | **Missing for layer surfaces on Linux.** Windows have a CPU fallback, behind the default `cpu-boot` feature. Mesa's software Vulkan works | Before step 4 |
+| Tests without a display (t0, t1) | `iced_test`, forced onto wgpu and tiny-skia | `App::headless_runtime` for clicks, keys and layout; `--snap` for pixels | Step 3, per view |
+
+**Text in SVG icons.** With Rune's default features an icon made only of `<text>` comes out blank. The `svg-text`
+feature draws it, from font bytes we pass: `ImageCache::set_default_svg_fonts` for the image cache, or
+`SvgRasterOptions` with `svg_rgba_with_options`. Rune does not look at the system's fonts for this, as Iced does,
+so step 3 has to choose and load them. Rune's own colour-icon path passes no fonts even with the feature on, so
+such icons must go through the image cache. Keeping `compass-ui`'s `rasterize_svg` is not a way round this: it
+gives `resvg` an empty font database, so it draws the same icon blank. Today that affects only masked images,
+because Iced draws the rest. Step 3 needs a render test with a text-only SVG.
+
+One need is ours, not Rune's. `LauncherApp` is separable from Iced but not free of it: `update` returns
+`iced::Task`, and key handling is written in `iced::keyboard` types. Those have to become our own types before
+one state can drive both front ends. Without that, step 3 would fork the state machine.
+
+## The constraint that shapes the port
+
+**Rune cannot be an optional dependency of the root workspace yet.** Cargo reads a git dependency's manifest even
+when the feature that needs it is off, and Cargo older than 1.99 rejects Rune's. Tried on 2026-12-24, with a
+small crate whose `ui-rune` feature enables Rune, a committed lockfile and `cargo check --locked`:
+
+| Toolchain | Feature off | Feature on |
+|---|---|---|
+| 1.94.1 (`rust-toolchain.toml`) | fails: `no matching package named rune found` | not tried |
+| 1.96, 1.97.0 | fails, the same way | not tried |
+| 1.98.0 (what the Flatpak SDK carries, per `Cargo.toml`) | fails, the same way | fails, the same way |
+| 1.99.1 (Rune's own pin) | passes | passes |
+
+So the obvious layout would break the default build, the MSRV (1.89) and the Flatpak, which the issue rules out.
+
+## Decision
+
+1. **Port to Rune, in the four steps of #608**, one pull request at a time for steps 1, 2 and each view of
+   step 3. Iced is the default until step 4.
+
+2. **Rune lives in a workspace of its own until step 4**, as Runa does in tuna-desktop: a directory the root
+   workspace excludes, with its own `Cargo.lock` and a `rust-toolchain.toml` of 1.99.1. It depends on the root's
+   crates by path and builds a launcher on Rune. The `ui-rune` Cargo feature the issue asks for goes on the
+   `compass` crate and opens the entry point that takes another front end; it does not name Rune. The root
+   lockfile, `deny.toml`, the MSRV and the Flatpak's `cargo-sources.json` stay as they are.
+
+   `compass-ui` and Rune were compiled together this way on 1.99.1. The second lockfile needs two things:
+   `winit-core` and its siblings held at the root's `0.31.0-beta.2`, because a fresh resolve picks a later beta
+   that `iced_exdevtools` does not compile with, and `libc` at 0.2.191 or later, which Rune requires. The root's
+   `[patch.crates-io]` entries must be repeated there.
+
+3. **One pinned revision, starting at `6e57ad77`.** Every Rune line names the same URL and full commit.
+   Moving the pin is a pull request of its own.
+
+4. **Patches are files in this repository**, applied by a setup script to a checkout of the pinned revision that
+   `[patch]` points at, as [`runa/setup`](https://github.com/tuna-os/tuna-desktop/blob/4ef7496078c86b4244307755bda4df8e1a2733e2/runa/setup)
+   does. Each says what it is for and is also reported to Rune, which takes issues but no pull requests.
+   **Start with none.** Runa carries two: `rune-layer-popups.patch`, for menus larger than their bar, and
+   `rune-overlay-a11y.patch`, for Rune's own accessibility bridge. Compass draws its menus inside the card and
+   keeps its own bridge, so it needs neither. The likely first patch is CPU drawing for layer surfaces.
+
+5. **Keep our accessibility tree.** `compass_ui::semantics` describes state, not widgets, so it does not care
+   which toolkit draws, and the Orca gate covers it. Rune's `accessibility` and `a11y-tree` features are on by
+   default and must be off, so that a screen reader is not given two trees. That takes
+   `default-features = false` and a list of the features we do want, `cpu-boot`, `svg` and `svg-text` among them.
+
+6. **Keep our own look.** `design.rs`, `theme.rs` and the presets drive the Rune views. `rune-adwaita` is not
+   needed.
+
+## Before Rune is the default
+
+Step 4 waits for all of these:
+
+- Every view is ported, with the render tests of [`RENDER-HARNESSES.md`](../RENDER-HARNESSES.md) from t0 to t3
+  green on Rune, along with the wlroots and Orca gates.
+- Show latency, idle CPU and memory meet PLAN.md §8. Runa needed about twice the GTK shell's CPU time to animate
+  its overview, with less memory, on one AMD GPU
+  ([its measurements](https://github.com/tuna-os/tuna-desktop/blob/4ef7496078c86b4244307755bda4df8e1a2733e2/docs/spec/runa/gpu.md)).
+- A machine without a Vulkan driver still gets a launcher.
+- The Flatpak SDK carries Rust 1.99 or later. The root's toolchain and MSRV then move, and Rune joins the root
+  workspace.
+- `deny.toml` allows Rune's git source, with the reason, and `cargo-sources.json` includes it.
+
+Removing Iced afterwards also removes the patched `layershellev`, and should let `compass-wayland-foreign`, one
+of the three `unsafe` exceptions, go with it.
+
+## Consequences
+
+- Two front ends exist for the length of the port. A change to a view that is already ported has to be made twice.
+- Rune is pre-release. Its API moves, crates.io has no release of it, and we carry any patch ourselves. The pin
+  bounds that; it does not remove it.
+- CI gains a job for the Rune workspace in step 2, on its own toolchain.
+- `the_seam_holds` reads the manifests under `crates/`. The Rune workspace is outside it, so step 2 has to extend
+  the test or place the crate where it is seen.
+
+## What would change this
+
+The direction is the maintainer's. The layout in decision 2 is not: if the Flatpak SDK reaches Rust 1.99 before
+step 2 lands, make Rune an ordinary optional dependency behind `ui-rune` and skip the second workspace.
