@@ -75,6 +75,7 @@ pub mod typography;
 pub mod view_memory;
 pub(crate) mod view_state;
 pub mod watch_link;
+pub mod window;
 pub mod windows_page;
 pub mod workspaces_page;
 
@@ -165,7 +166,7 @@ pub fn run_resident(
     // higher-ranked lifetime, and a closure's inferred signature is not general
     // enough to satisfy it.
     fn view(app: &LauncherApp, window: iced::window::Id) -> iced::Element<'_, Message> {
-        app.view_for(window)
+        app.view_for(window.into())
     }
     fn title(app: &LauncherApp, _window: iced::window::Id) -> String {
         app.title()
@@ -249,7 +250,7 @@ pub fn run_resident_layer_shell(
     use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
 
     fn view(app: &LauncherApp, window: iced::window::Id) -> iced::Element<'_, Message> {
-        app.view_for(window)
+        app.view_for(window.into())
     }
     fn title(app: &LauncherApp, _window: iced::window::Id) -> Option<String> {
         Some(app.title())

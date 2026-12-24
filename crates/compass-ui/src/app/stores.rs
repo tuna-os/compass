@@ -983,8 +983,8 @@ mod tests {
     use crate::app::test_support::{index, open_builtin, pressed, settle, store_backend};
     use crate::backend::{StoreDetail, StoreList, StoreRow};
     use crate::resident::UiCommand;
+    use crate::window;
     use compass_core::AppIndex;
-    use iced::window;
     use std::fs;
 
     fn row(id: &str, description: &str) -> StoreRow {

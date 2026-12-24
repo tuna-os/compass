@@ -326,7 +326,7 @@ mod tests {
     use crate::app::test_support::{TestBackend, index, pressed, settle};
     use crate::resident::UiCommand;
     use crate::semantics::Body;
-    use iced::window;
+    use crate::window;
     use std::sync::Arc;
 
     #[test]

@@ -830,8 +830,8 @@ mod tests {
     use crate::app::test_support::{
         RecordingLaunchTarget, TestBackend, app, app_with_rows, chord, pressed,
     };
+    use crate::window;
     use compass_core::AppIndex;
-    use iced::window;
 
     fn clipboard_writes(task: Task<Message>) -> Vec<String> {
         use iced::futures::{StreamExt, executor::block_on};

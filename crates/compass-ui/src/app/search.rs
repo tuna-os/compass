@@ -755,8 +755,8 @@ mod tests {
         settle, shortcuts_app, store_backend, task_messages,
     };
     use crate::message::Direction;
+    use crate::window;
     use compass_core::{AppIndex, AppItem};
-    use iced::window;
     use std::fs;
 
     #[test]

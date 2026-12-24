@@ -44,7 +44,7 @@ impl LauncherApp {
             return Task::none();
         }
         self.monitor_asked = Some(id);
-        Task::Host(iced::window::monitor_size(id).map(move |size| Message::MonitorSized(id, size)))
+        Task::Effect(crate::task::Effect::QueryMonitorSize(id))
     }
 
     /// Whether the window is hiding on focus loss, for tests.

@@ -52,9 +52,10 @@ because Iced draws the rest. Step 3 needs a render test with a text-only SVG.
 
 One need is ours, not Rune's. `LauncherApp` is separable from Iced but not free of it. Key handling uses our own
 types (`compass_ui::keys`, converted from Iced's in one adapter), and `update` returns our own `compass_ui::task::Task`,
-which Iced's adapter turns into Iced work. Window and layer-surface calls, and the window ids and sizes that messages
-carry, are still Iced's: they travel as `Task::Host`. Those have to become our own too before one state can drive both
-front ends. Without that, step 3 would fork the state machine.
+which Iced's adapter turns into Iced work. Windows are `compass_ui::window::Id`, and opening, closing, resizing and
+the layer surfaces are effects in that task. What is still Iced's is where events come from (`subscription`), the
+sizes messages carry (`iced::Size`, a plain value), and the widget content some pages keep in their state. A second
+front end supplies its own events and maps the effects; without that, step 3 would fork the state machine.
 
 ## The constraint that shapes the port
 

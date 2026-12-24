@@ -15,7 +15,7 @@
 
 use std::time::Instant;
 
-use iced::window;
+use crate::window;
 
 /// How long the HUD stays, as `HudBridge`'s timer.
 pub const DURATION: std::time::Duration = std::time::Duration::from_millis(1500);

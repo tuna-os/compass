@@ -112,7 +112,7 @@ impl LauncherApp {
                 if self.window.is_some_and(|current| current != id)
                     || self.pending_window.is_some_and(|pending| pending != id)
                 {
-                    return Task::Host(window::close(id));
+                    return crate::task::close_window(id);
                 }
                 self.pending_window = None;
                 self.window = Some(id);
@@ -299,7 +299,7 @@ impl LauncherApp {
             // because it is blocked reading this one's reply.
             Some(id) => {
                 self.closing = true;
-                Task::batch([Task::Host(window::close(id)), self.close_backdrop()])
+                Task::batch([crate::task::close_window(id), self.close_backdrop()])
             }
             // Nothing to close, so nothing to wait for. Still answers, because
             // the engine is blocked until it hears something.
@@ -338,14 +338,14 @@ impl LauncherApp {
     pub fn subscription(&self) -> iced::Subscription<Message> {
         let mut streams = vec![
             iced::event::listen_with(keyboard_events),
-            window::close_events().map(Message::Closed),
+            iced::window::close_events().map(|id| Message::Closed(id.into())),
             crate::surface::opened_events(),
         ];
         // Only while the first frame is still owed. Once it has been reported
         // this stream is dropped, so the per-frame message stops entirely
         // rather than being produced and discarded at the refresh rate.
         if self.first_frame_at.is_none() || self.summoned_at.is_some() {
-            streams.push(window::frames().map(|_| Message::FrameDrawn));
+            streams.push(iced::window::frames().map(|_| Message::FrameDrawn));
         }
         if let Some(link) = &self.link {
             streams.push(
@@ -479,7 +479,7 @@ impl LauncherApp {
             self.summoned_at.get_or_insert_with(std::time::Instant::now);
             self.closing = true;
             self.reopen_after_close = true;
-            return Task::Host(window::close(id));
+            return crate::task::close_window(id);
         }
 
         if self.window.is_none() || self.closing {
@@ -503,17 +503,16 @@ impl LauncherApp {
             // Both, and they are not the same thing: `gain_focus` raises the
             // WINDOW, `focus_search` focuses the FIELD inside it. A window
             // summoned with only the first is on top and still deaf.
-            return Task::batch([Task::Host(window::gain_focus(id)), focus_search()]);
+            return Task::batch([crate::task::focus_window(id), focus_search()]);
         }
 
         self.open_window()
     }
 
     pub(super) fn open_window(&mut self) -> Task<Message> {
-        let mut settings = self.window_config.clone();
-        settings.size = self.wanted_window_size();
+        let size = self.wanted_window_size();
         let backdrop = self.open_backdrop();
-        let (id, opened) = crate::surface::open(settings);
+        let (id, opened) = crate::surface::open(size);
         self.pending_window = Some(id);
         self.pending_hide = false;
         self.window_size = None;
@@ -561,7 +560,7 @@ impl LauncherApp {
         self.backdrop_size = None;
         self.backdrop
             .take()
-            .map_or_else(Task::none, |id| Task::Host(window::close(id)))
+            .map_or_else(Task::none, crate::task::close_window)
     }
 
     /// Whether the launcher is open but another window has the focus: a
@@ -705,19 +704,25 @@ pub(crate) fn exit_requested() -> bool {
 fn keyboard_events(
     event: iced::Event,
     _status: iced::event::Status,
-    window: window::Id,
+    window: iced::window::Id,
 ) -> Option<Message> {
     match event {
         iced::Event::Keyboard(event) => Some(Message::Keyboard(key_adapter::key_event(event))),
-        iced::Event::Window(window::Event::Focused) => Some(Message::WindowFocusChanged(true)),
-        iced::Event::Window(window::Event::Unfocused) => Some(Message::WindowFocusChanged(false)),
-        iced::Event::Window(window::Event::Opened { size, .. }) => Some(Message::WindowSized {
-            id: window,
-            size,
-            opened: true,
-        }),
-        iced::Event::Window(window::Event::Resized(size)) => Some(Message::WindowSized {
-            id: window,
+        iced::Event::Window(iced::window::Event::Focused) => {
+            Some(Message::WindowFocusChanged(true))
+        }
+        iced::Event::Window(iced::window::Event::Unfocused) => {
+            Some(Message::WindowFocusChanged(false))
+        }
+        iced::Event::Window(iced::window::Event::Opened { size, .. }) => {
+            Some(Message::WindowSized {
+                id: window.into(),
+                size,
+                opened: true,
+            })
+        }
+        iced::Event::Window(iced::window::Event::Resized(size)) => Some(Message::WindowSized {
+            id: window.into(),
             size,
             opened: false,
         }),
@@ -780,7 +785,7 @@ mod tests {
                 task::into_stream(close.into_iced()).expect("Escape must request a close");
             assert!(matches!(
                 block_on(stream.next()),
-                Some(Action::Window(runtime_window::Action::Close(closed))) if closed == id
+                Some(Action::Window(runtime_window::Action::Close(closed))) if closed == id.into()
             ));
         }
         let _ = app.update(Message::Closed(id));

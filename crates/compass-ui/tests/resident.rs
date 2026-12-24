@@ -53,18 +53,18 @@ fn reported(rx: &mut mpsc::UnboundedReceiver<UiOutcome>) -> Vec<UiOutcome> {
 }
 
 /// Pretends a window finished opening, since nothing here can open a real one.
-fn opened(app: &mut LauncherApp) -> iced::window::Id {
-    let id = iced::window::Id::unique();
+fn opened(app: &mut LauncherApp) -> compass_ui::window::Id {
+    let id = compass_ui::window::Id::unique();
     let _ = app.update(Message::Opened(id));
     id
 }
 
-fn requested_window(task: compass_ui::task::Task<Message>) -> iced::window::Id {
+fn requested_window(task: compass_ui::task::Task<Message>) -> compass_ui::window::Id {
     use iced::futures::{StreamExt, executor::block_on};
     use iced_winit::runtime::{Action, task, window};
     let mut stream = task::into_stream(task.into_iced()).expect("window task");
     match block_on(stream.next()).expect("open action") {
-        Action::Window(window::Action::Open(id, _, _)) => id,
+        Action::Window(window::Action::Open(id, _, _)) => id.into(),
         other => panic!("expected window open, got {other:?}"),
     }
 }
@@ -76,7 +76,7 @@ fn requested_window(task: compass_ui::task::Task<Message>) -> iced::window::Id {
 /// arrives. A VM run caught the optimistic version -- `compass toggle` reported
 /// success and the screenshot taken straight afterwards still had the launcher
 /// in it -- so every hide here is driven through the close it really needs.
-fn closed(app: &mut LauncherApp, id: iced::window::Id) {
+fn closed(app: &mut LauncherApp, id: compass_ui::window::Id) {
     let _ = app.update(Message::Closed(id));
 }
 
@@ -310,7 +310,7 @@ fn a_close_for_some_other_window_does_not_mark_the_launcher_hidden() {
     let mut driven = driven();
     opened(&mut driven.app);
 
-    let stranger = iced::window::Id::unique();
+    let stranger = compass_ui::window::Id::unique();
     let _ = driven.app.update(Message::Closed(stranger));
 
     assert!(

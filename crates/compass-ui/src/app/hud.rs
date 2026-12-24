@@ -85,7 +85,7 @@ impl LauncherApp {
     pub(super) fn hud_tick(&mut self, now: std::time::Instant) -> Task<Message> {
         self.hud
             .tick(now)
-            .map_or_else(Task::none, |id| Task::Host(iced::window::close(id)))
+            .map_or_else(Task::none, crate::task::close_window)
     }
 
     /// Ticks while the HUD is up, so it closes on time.
@@ -112,7 +112,7 @@ impl LauncherApp {
     /// launcher — nothing while a layer surface is still measuring its output
     /// (`window_sized`), which would show the card at the wrong size for a
     /// frame.
-    pub fn view_for(&self, window: iced::window::Id) -> Element<'_, Message> {
+    pub fn view_for(&self, window: crate::window::Id) -> Element<'_, Message> {
         if self.hud.owns(window) {
             self.hud_view()
         } else if self.backdrop == Some(window) {
@@ -191,7 +191,7 @@ mod tests {
     use crate::app::RootRow;
     use crate::app::test_support::{TestBackend, index, settle, with_resident_hud};
     use crate::resident::{EngineLink, UiCommand, UiOutcome};
-    use iced::window;
+    use crate::window;
     use std::sync::Arc;
 
     #[test]
