@@ -18,6 +18,17 @@ on:
       # It builds the `compass` crate, and through it almost every other one.
       - crates/**
       - vendor/**
+      # Read from above rune/ by Cargo, Clippy and rustfmt.
+      - Cargo.toml
+      - clippy.toml
+      - .rustfmt.toml
+      # Compiled into those crates from outside crates/.
+      # crates/compass/tests/rune_workflow.rs fails when one is missing.
+      - extensions/raycast-linux-overrides.json
+      - extra/compass.svg
+      - extra/extension-boilerplate/**
+      - extra/theme-template.toml
+      - src/typescript/api/src/api/icon.ts
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -47,7 +58,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
 
       - name: Cache sccache
         uses: actions/cache@v4.3.0

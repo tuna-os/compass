@@ -66,7 +66,7 @@ workflows:
         - 'actions/cache@v4.3.0'
         - 'actions/checkout@v4.4.0'
         - 'actions/upload-artifact@v4.6.2'
-        - 'mozilla-actions/sccache-action@v0.0.9'
+        - 'mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad'
     '.github/workflows/rust.yaml':
         - 'actions/cache@v5.1.0'
         - 'actions/checkout@v5.1.0'
@@ -171,6 +171,11 @@ dependencies:
         commit: 'sha1-9b3254085494b55a0f7c4c2b3d2d52cc712ce370'
         owner_id: 9919
         repo_id: 259445878
+    'mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad':
+        ref: 'v0.0.9'
+        commit: 'sha1-7d986dd989559c6ecdb630a3fd2557667be217ad'
+        owner_id: 127126567
+        repo_id: 586802280
     'mozilla-actions/sccache-action@v0.0.11':
         ref: 'v0.0.11'
         commit: 'sha1-fc920bf0ec8de6ee65d409111f7ec508035751ba'
