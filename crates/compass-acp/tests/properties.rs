@@ -55,8 +55,8 @@ proptest! {
     fn reader_suggestions_use_only_curated_ids(
         app_id in proptest::sample::select(vec![
             "com.github.johnfactotum.Foliate",
-            "org.gnome.Evince",
-            "org.gnome.Loupe",
+            "net.kovidgoyal.calibre",
+            "org.kde.okular",
             "evil.app",
         ])
     ) {
