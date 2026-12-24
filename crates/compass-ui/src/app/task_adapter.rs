@@ -3,11 +3,12 @@
 
 use iced::widget::operation::{self, AbsoluteOffset, RelativeOffset};
 
+use crate::message::Message;
 use crate::task::{Effect, Task};
 
-impl<T: Send + 'static> Task<T> {
+impl Task<Message> {
     /// This work, for Iced's runtime.
-    pub fn into_iced(self) -> iced::Task<T> {
+    pub fn into_iced(self) -> iced::Task<Message> {
         match self {
             Self::None => iced::Task::none(),
             Self::Done(message) => iced::Task::done(message),
@@ -16,12 +17,11 @@ impl<T: Send + 'static> Task<T> {
             Self::Batch(tasks) => iced::Task::batch(tasks.into_iter().map(Self::into_iced)),
             Self::Chain(first, next) => first.into_iced().chain(next.into_iced()),
             Self::Effect(effect) => run(effect),
-            Self::Host(task) => task,
         }
     }
 }
 
-fn run<T: Send + 'static>(effect: Effect) -> iced::Task<T> {
+fn run(effect: Effect) -> iced::Task<Message> {
     match effect {
         Effect::Focus(name) => operation::focus(name.into_owned()),
         Effect::FocusNext => operation::focus_next(),
@@ -38,5 +38,19 @@ fn run<T: Send + 'static>(effect: Effect) -> iced::Task<T> {
         } => crate::scroll::reveal_operation(scroll, selection, margin),
         Effect::WriteClipboard(text) => iced::clipboard::write(text),
         Effect::Exit => iced::exit(),
+        Effect::OpenWindow { id, size } => crate::surface::iced_open(id, size),
+        Effect::CloseWindow(id) => iced::window::close(id.into()),
+        Effect::FocusWindow(id) => iced::window::gain_focus(id.into()),
+        Effect::ResizeWindow(id, size) => crate::surface::iced_resize(id, size),
+        Effect::QueryMonitorSize(id) => {
+            iced::window::monitor_size(id.into()).map(move |size| Message::MonitorSized(id, size))
+        }
+        Effect::ApplyMaterial(id, region) => crate::material::iced_apply(id, region),
+        Effect::FitSurface(id, size) => crate::surface::iced_fit_opened(id, size),
+        Effect::OpenHud(id) => crate::surface::iced_open_hud(id),
+        Effect::OpenBackdrop(id) => crate::surface::iced_open_backdrop(id),
+        Effect::CutBackdrop { id, room, launcher } => {
+            crate::surface::iced_cut_backdrop(id, room, launcher)
+        }
     }
 }

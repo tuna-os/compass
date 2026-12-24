@@ -11,9 +11,9 @@ use crate::app::{LauncherApp, Page, RootRow};
 use crate::message::Message;
 use crate::resident::EngineLink;
 use crate::task::Task;
+use crate::window;
 use compass_core::AppIndex;
 use compass_platform::AppLauncher;
-use iced::window;
 use std::fs;
 use std::sync::Arc;
 
@@ -235,7 +235,7 @@ pub(crate) fn closes(task: Task<Message>, id: window::Id) -> bool {
     };
     let actions: Vec<_> = block_on(stream.collect());
     actions.iter().any(|action| {
-        matches!(action, Action::Window(runtime_window::Action::Close(closed)) if *closed == id)
+        matches!(action, Action::Window(runtime_window::Action::Close(closed)) if *closed == iced::window::Id::from(id))
     })
 }
 

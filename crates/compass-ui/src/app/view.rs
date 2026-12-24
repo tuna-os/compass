@@ -1200,8 +1200,8 @@ mod tint_tests {
     use crate::app::flags::AppFlags;
     use crate::preset;
     use crate::preset::Preset;
+    use crate::window;
     use compass_core::AppIndex;
-    use iced::window;
 
     #[test]
     fn only_raycast_tints() {

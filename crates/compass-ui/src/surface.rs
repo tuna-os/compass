@@ -23,8 +23,8 @@
 
 use std::sync::OnceLock;
 
-use crate::task::Task;
-use iced::window;
+use crate::task::{Effect, Task};
+use crate::window;
 
 use crate::message::Message;
 
@@ -64,31 +64,46 @@ pub type LayerRequest = iced_layershell::actions::LayerShellCustomActionWithId;
 #[derive(Debug, Clone)]
 pub enum LayerRequest {}
 
-/// Opens the launcher window as this process presents it, returning its id
-/// and the task that reports [`Message::Opened`] (a toplevel) or asks for the
-/// surface (a layer surface, reported by [`opened_events`] instead).
-pub(crate) fn open(settings: window::Settings) -> (window::Id, Task<Message>) {
+/// Asks for the launcher window at `size`, returning its id. The front end
+/// reports it with [`Message::Opened`].
+pub(crate) fn open(size: iced::Size) -> (window::Id, Task<Message>) {
+    let id = window::Id::unique();
+    (id, Task::Effect(Effect::OpenWindow { id, size }))
+}
+
+/// The window settings the binary asked for; [`open`]'s size replaces theirs.
+static WINDOW_SETTINGS: OnceLock<iced::window::Settings> = OnceLock::new();
+
+/// Keeps the binary's window settings for [`iced_open`].
+pub(crate) fn set_window_settings(settings: iced::window::Settings) {
+    let _ = WINDOW_SETTINGS.set(settings);
+}
+
+/// [`Effect::OpenWindow`] as Iced carries it out: a toplevel reports
+/// [`Message::Opened`] itself; a layer surface is asked for and reported by
+/// [`opened_events`], once `iced_layershell` has built it. A focus aimed at
+/// a window with no widget tree yet is dropped, and the launcher comes up
+/// deaf.
+pub(crate) fn iced_open(id: window::Id, size: iced::Size) -> iced::Task<Message> {
+    let mut settings = WINDOW_SETTINGS
+        .get()
+        .cloned()
+        .unwrap_or_else(|| crate::app::AppFlags::default().window_config);
+    settings.size = size;
     match presentation() {
-        Presentation::Toplevel => {
-            let (id, opened) = window::open(settings);
-            (id, Task::Host(opened.map(Message::Opened)))
-        }
         #[cfg(target_os = "linux")]
         Presentation::LayerShell => {
-            // No `Opened` here: the surface does not exist until the
-            // compositor configures it, and the app focuses the search field
-            // on `Opened` — a focus aimed at a window with no widget tree yet
-            // is dropped, and the launcher comes up deaf. `opened_events`
-            // reports it once `iced_layershell` has actually built it.
-            let id = window::Id::unique();
-            let request = layer::new_surface(id, &settings);
-            (id, Task::done(Message::Layer(request)))
+            let request = layer::new_surface(id.into(), &settings);
+            iced::Task::done(Message::Layer(request))
         }
-        #[cfg(not(target_os = "linux"))]
-        Presentation::LayerShell => {
-            let (id, opened) = window::open(settings);
-            (id, Task::Host(opened.map(Message::Opened)))
-        }
+        _ => iced_winit::runtime::task::oneshot(move |channel| {
+            iced_winit::runtime::Action::Window(iced_winit::runtime::window::Action::Open(
+                id.into(),
+                settings,
+                channel,
+            ))
+        })
+        .map(|id: iced::window::Id| Message::Opened(id.into())),
     }
 }
 
@@ -130,12 +145,20 @@ pub fn fit(wanted: iced::Size, available: Option<iced::Size>) -> iced::Size {
 /// Nothing for a toplevel, which is opened at its size.
 pub(crate) fn fit_opened(id: window::Id, size: iced::Size) -> Task<Message> {
     match presentation() {
+        Presentation::LayerShell => Task::Effect(Effect::FitSurface(id, size)),
+        Presentation::Toplevel => Task::none(),
+    }
+}
+
+/// [`fit_opened`] as Iced carries it out.
+pub(crate) fn iced_fit_opened(id: window::Id, size: iced::Size) -> iced::Task<Message> {
+    match presentation() {
         #[cfg(target_os = "linux")]
         Presentation::LayerShell => {
             use iced_layershell::actions::{LayerShellCustomAction, LayerShellCustomActionWithId};
             use iced_layershell::reexport::Anchor;
-            Task::done(Message::Layer(LayerShellCustomActionWithId::new(
-                Some(id),
+            iced::Task::done(Message::Layer(LayerShellCustomActionWithId::new(
+                Some(id.into()),
                 LayerShellCustomAction::AnchorSizeChange(
                     Anchor::empty(),
                     (size.width.round() as u32, size.height.round() as u32),
@@ -144,7 +167,7 @@ pub(crate) fn fit_opened(id: window::Id, size: iced::Size) -> Task<Message> {
         }
         _ => {
             let _ = (id, size);
-            Task::none()
+            iced::Task::none()
         }
     }
 }
@@ -161,19 +184,24 @@ pub fn opens_to_measure() -> bool {
 /// Resizes the launcher window: `window::resize` for a toplevel, a size
 /// change request for a layer surface, whose runtime ignores the former.
 pub(crate) fn resize(id: window::Id, size: iced::Size) -> Task<Message> {
+    Task::Effect(Effect::ResizeWindow(id, size))
+}
+
+/// [`resize`] as Iced carries it out.
+pub(crate) fn iced_resize(id: window::Id, size: iced::Size) -> iced::Task<Message> {
     match presentation() {
         #[cfg(target_os = "linux")]
         Presentation::LayerShell => {
             use iced_layershell::actions::{LayerShellCustomAction, LayerShellCustomActionWithId};
-            Task::done(Message::Layer(LayerShellCustomActionWithId::new(
-                Some(id),
+            iced::Task::done(Message::Layer(LayerShellCustomActionWithId::new(
+                Some(id.into()),
                 LayerShellCustomAction::SizeChange((
                     size.width.round() as u32,
                     size.height.round() as u32,
                 )),
             )))
         }
-        _ => Task::Host(window::resize(id, size)),
+        _ => iced::window::resize(id.into(), size),
     }
 }
 
@@ -183,11 +211,21 @@ pub(crate) fn resize(id: window::Id, size: iced::Size) -> Task<Message> {
 /// no HUD (`crate::hud`).
 pub(crate) fn open_hud(id: window::Id) -> Task<Message> {
     match presentation() {
+        Presentation::LayerShell => Task::Effect(Effect::OpenHud(id)),
+        Presentation::Toplevel => Task::none(),
+    }
+}
+
+/// [`open_hud`] as Iced carries it out.
+pub(crate) fn iced_open_hud(id: window::Id) -> iced::Task<Message> {
+    match presentation() {
         #[cfg(target_os = "linux")]
-        Presentation::LayerShell => Task::done(Message::Layer(layer::new_hud_surface(id))),
+        Presentation::LayerShell => {
+            iced::Task::done(Message::Layer(layer::new_hud_surface(id.into())))
+        }
         _ => {
             let _ = id;
-            Task::none()
+            iced::Task::none()
         }
     }
 }
@@ -198,11 +236,21 @@ pub(crate) fn open_hud(id: window::Id) -> Task<Message> {
 /// losing the focus says the same thing.
 pub(crate) fn open_backdrop(id: window::Id) -> Task<Message> {
     match presentation() {
+        Presentation::LayerShell => Task::Effect(Effect::OpenBackdrop(id)),
+        Presentation::Toplevel => Task::none(),
+    }
+}
+
+/// [`open_backdrop`] as Iced carries it out.
+pub(crate) fn iced_open_backdrop(id: window::Id) -> iced::Task<Message> {
+    match presentation() {
         #[cfg(target_os = "linux")]
-        Presentation::LayerShell => Task::done(Message::Layer(layer::new_backdrop_surface(id))),
+        Presentation::LayerShell => {
+            iced::Task::done(Message::Layer(layer::new_backdrop_surface(id.into())))
+        }
         _ => {
             let _ = id;
-            Task::none()
+            iced::Task::none()
         }
     }
 }
@@ -239,14 +287,26 @@ pub(crate) fn cut_backdrop(
     launcher: iced::Size,
 ) -> Task<Message> {
     match presentation() {
+        Presentation::LayerShell => Task::Effect(Effect::CutBackdrop { id, room, launcher }),
+        Presentation::Toplevel => Task::none(),
+    }
+}
+
+/// [`cut_backdrop`] as Iced carries it out.
+pub(crate) fn iced_cut_backdrop(
+    id: window::Id,
+    room: iced::Size,
+    launcher: iced::Size,
+) -> iced::Task<Message> {
+    match presentation() {
         #[cfg(target_os = "linux")]
         Presentation::LayerShell => {
             use iced_layershell::actions::{
                 ActionCallback, LayerShellCustomAction, LayerShellCustomActionWithId,
             };
             let rectangles = backdrop_region(room, launcher);
-            Task::done(Message::Layer(LayerShellCustomActionWithId::new(
-                Some(id),
+            iced::Task::done(Message::Layer(LayerShellCustomActionWithId::new(
+                Some(id.into()),
                 LayerShellCustomAction::SetInputRegion(ActionCallback::new(move |region| {
                     for &(x, y, width, height) in &rectangles {
                         region.add(x, y, width, height);
@@ -256,7 +316,7 @@ pub(crate) fn cut_backdrop(
         }
         _ => {
             let _ = (id, room, launcher);
-            Task::none()
+            iced::Task::none()
         }
     }
 }
@@ -265,7 +325,9 @@ pub(crate) fn cut_backdrop(
 /// where `window::open`'s own task reports it.
 pub(crate) fn opened_events() -> iced::Subscription<Message> {
     match presentation() {
-        Presentation::LayerShell => window::open_events().map(Message::Opened),
+        Presentation::LayerShell => {
+            iced::window::open_events().map(|id| Message::Opened(id.into()))
+        }
         Presentation::Toplevel => iced::Subscription::none(),
     }
 }
@@ -410,9 +472,9 @@ mod tests {
     #[test]
     fn the_layer_surface_opens_to_measure_the_output_on_top_and_takes_the_keyboard() {
         use iced_layershell::reexport::{Anchor, KeyboardInteractivity, Layer};
-        let settings = layer::settings(&window::Settings {
+        let settings = layer::settings(&iced::window::Settings {
             size: iced::Size::new(768.0, 520.0),
-            ..window::Settings::default()
+            ..iced::window::Settings::default()
         });
         assert_eq!(settings.size, None, "the compositor says how much room");
         assert_eq!(settings.anchor, Anchor::all());
@@ -502,7 +564,7 @@ mod tests {
     fn only_a_layer_message_converts_to_a_layer_request() {
         use iced_layershell::actions::LayerShellCustomActionWithId;
         let id = window::Id::unique();
-        let request = layer::new_surface(id, &window::Settings::default());
+        let request = layer::new_surface(id.into(), &iced::window::Settings::default());
         assert!(LayerShellCustomActionWithId::try_from(Message::Layer(request)).is_ok());
         assert!(matches!(
             LayerShellCustomActionWithId::try_from(Message::Opened(id)),

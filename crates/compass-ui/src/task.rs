@@ -3,14 +3,17 @@
 //! turns it into its own toolkit's work. Iced's adapter is
 //! `app/task_adapter.rs`.
 //!
-//! Windows and layer surfaces are not neutral yet: they travel as
-//! [`Task::Host`], which only Iced can carry out.
+//! Events still arrive through each front end's own subscription.
 
 use std::borrow::Cow;
 use std::future::Future;
 use std::pin::Pin;
 
+use compass_platform::MaterialRegion;
 use futures_util::future::{AbortHandle, Abortable};
+use iced::Size;
+
+use crate::window;
 
 /// The name a view gives a text field or a scrollable.
 pub type WidgetName = Cow<'static, str>;
@@ -49,6 +52,39 @@ pub enum Effect {
     WriteClipboard(String),
     /// Ends the launcher's process.
     Exit,
+    /// Opens the launcher window; the front end reports it as `Opened`.
+    OpenWindow {
+        /// The window.
+        id: window::Id,
+        /// How large it should be.
+        size: Size,
+    },
+    /// Closes a window or surface.
+    CloseWindow(window::Id),
+    /// Raises a window and gives it the keyboard.
+    FocusWindow(window::Id),
+    /// Resizes a window.
+    ResizeWindow(window::Id, Size),
+    /// Asks for the size of the output a window is on, reported as
+    /// `MonitorSized`.
+    QueryMonitorSize(window::Id),
+    /// Sets, or with `None` takes away, the blur behind a window.
+    ApplyMaterial(window::Id, Option<MaterialRegion>),
+    /// Gives a layer surface its size once the room is known.
+    FitSurface(window::Id, Size),
+    /// Opens the HUD's surface.
+    OpenHud(window::Id),
+    /// Opens the surface that takes clicks outside the launcher.
+    OpenBackdrop(window::Id),
+    /// Leaves the launcher's rectangle out of the backdrop's input region.
+    CutBackdrop {
+        /// The backdrop.
+        id: window::Id,
+        /// The backdrop's size.
+        room: Size,
+        /// The launcher's size.
+        launcher: Size,
+    },
 }
 
 /// A future whose output may have been dropped, by abort or by
@@ -70,8 +106,6 @@ pub enum Task<T> {
     Chain(Box<Task<T>>, Box<Task<T>>),
     /// Something the window does.
     Effect(Effect),
-    /// Iced's own window and surface work, not yet toolkit-neutral.
-    Host(iced::Task<T>),
 }
 
 impl<T> std::fmt::Debug for Task<T> {
@@ -83,7 +117,6 @@ impl<T> std::fmt::Debug for Task<T> {
             Self::Batch(tasks) => f.debug_tuple("Batch").field(tasks).finish(),
             Self::Chain(a, b) => f.debug_tuple("Chain").field(a).field(b).finish(),
             Self::Effect(effect) => f.debug_tuple("Effect").field(effect).finish(),
-            Self::Host(_) => f.write_str("Host"),
         }
     }
 }
@@ -162,7 +195,6 @@ impl<T: Send + 'static> Task<T> {
             Self::Batch(tasks) => Task::Batch(tasks.into_iter().map(Self::discard).collect()),
             Self::Chain(a, b) => Task::Chain(Box::new(a.discard()), Box::new(b.discard())),
             Self::Effect(effect) => Task::Effect(effect),
-            Self::Host(task) => Task::Host(task.discard()),
         }
     }
 
@@ -225,6 +257,16 @@ pub fn scroll_to_end<T>(id: impl Into<WidgetName>) -> Task<T> {
 /// Puts `text` on the clipboard.
 pub fn write_clipboard<T>(text: impl Into<String>) -> Task<T> {
     Task::Effect(Effect::WriteClipboard(text.into()))
+}
+
+/// Closes the window `id`.
+pub fn close_window<T>(id: window::Id) -> Task<T> {
+    Task::Effect(Effect::CloseWindow(id))
+}
+
+/// Raises the window `id` and gives it the keyboard.
+pub fn focus_window<T>(id: window::Id) -> Task<T> {
+    Task::Effect(Effect::FocusWindow(id))
 }
 
 /// Ends the launcher's process.

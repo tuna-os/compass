@@ -32,12 +32,12 @@
 use std::sync::Arc;
 
 use crate::task::Task;
+use crate::window;
 use iced::{
     Alignment, Border, Color, Element, Length, Padding, Theme,
     widget::{
         Space, column, container, image, mouse_area, row, sensor, stack, svg, text, text_input,
     },
-    window,
 };
 
 use compass_core::{AppIndex, AppItem};
@@ -422,7 +422,7 @@ pub struct LauncherApp {
     closing: bool,
     reopen_after_close: bool,
     /// Settings to open a window with, kept for every summon after the first.
-    window_config: window::Settings,
+    window_config: iced::window::Settings,
     /// Theme, appearance, typography and what views remember: the
     /// presentation state ([`crate::view_state`]).
     view: crate::view_state::ViewState,

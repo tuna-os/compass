@@ -16,12 +16,12 @@
 
 use std::sync::{Mutex, OnceLock, PoisonError};
 
-use crate::task::Task;
+use crate::task::{Effect, Task};
+use crate::window;
 use compass_platform::raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle,
 };
 use compass_platform::{MaterialOutcome, MaterialRegion, WindowMaterial};
-use iced::window;
 
 use crate::message::Message;
 
@@ -70,32 +70,36 @@ pub(crate) fn region(
     })
 }
 
-/// Asks for `region` behind window `id`, with the window's handles lent for
-/// the call. Nothing when no material was installed.
+/// Asks for `region` behind window `id`. Nothing when no material was
+/// installed.
 pub(crate) fn apply(id: window::Id, region: Option<MaterialRegion>) -> Task<Message> {
     if !installed() {
         return Task::none();
     }
-    Task::Host(
-        window::run(id, move |window| {
-            let Some(material) = MATERIAL.get() else {
-                return;
-            };
-            let mut material = material.lock().unwrap_or_else(PoisonError::into_inner);
-            match material.apply(&Lent(window), region) {
-                Ok(MaterialOutcome::Unsupported) => {
-                    tracing::debug!("this desktop does not blur behind windows");
-                }
-                Ok(outcome) => tracing::debug!(?outcome, ?region, "the launcher's material"),
-                Err(error) => tracing::info!(%error, "the launcher's material"),
+    Task::Effect(Effect::ApplyMaterial(id, region))
+}
+
+/// [`Effect::ApplyMaterial`] as Iced carries it out, with the window's
+/// handles lent for the call.
+pub(crate) fn iced_apply(id: window::Id, region: Option<MaterialRegion>) -> iced::Task<Message> {
+    iced::window::run(id.into(), move |window| {
+        let Some(material) = MATERIAL.get() else {
+            return;
+        };
+        let mut material = material.lock().unwrap_or_else(PoisonError::into_inner);
+        match material.apply(&Lent(window), region) {
+            Ok(MaterialOutcome::Unsupported) => {
+                tracing::debug!("this desktop does not blur behind windows");
             }
-        })
-        .discard(),
-    )
+            Ok(outcome) => tracing::debug!(?outcome, ?region, "the launcher's material"),
+            Err(error) => tracing::info!(%error, "the launcher's material"),
+        }
+    })
+    .discard()
 }
 
 /// The toolkit's window, lent for one call.
-struct Lent<'a>(&'a dyn window::Window);
+struct Lent<'a>(&'a dyn iced::window::Window);
 
 impl HasWindowHandle for Lent<'_> {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {

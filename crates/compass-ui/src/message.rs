@@ -576,7 +576,7 @@ pub enum Message {
     /// Carried separately from `Command(Show)` because the honest moment to
     /// report `Shown` is when the window exists, not when opening it was
     /// requested.
-    Opened(iced::window::Id),
+    Opened(crate::window::Id),
     /// A request for `iced_layershell`'s runtime, which takes it before
     /// `update` would see it. See [`crate::surface`].
     Layer(crate::surface::LayerRequest),
@@ -584,7 +584,7 @@ pub enum Message {
     ///
     /// Distinct from [`Message::Dismiss`]: this is the window telling us it is
     /// gone, not a request to make it go.
-    Closed(iced::window::Id),
+    Closed(crate::window::Id),
     /// The card was laid out at this size: shown, resized, or its
     /// translucency or corner radius changed. Where the blur goes (see
     /// `crate::material`).
@@ -592,7 +592,7 @@ pub enum Message {
     /// A window was opened (`opened`) or resized to this logical size.
     WindowSized {
         /// The window.
-        id: iced::window::Id,
+        id: crate::window::Id,
         /// Its size, logical pixels.
         size: iced::Size,
         /// Whether this is its first size, from the compositor's first
@@ -601,7 +601,7 @@ pub enum Message {
     },
     /// The logical size of the monitor a toplevel is on, when the toolkit
     /// knows it.
-    MonitorSized(iced::window::Id, Option<iced::Size>),
+    MonitorSized(crate::window::Id, Option<iced::Size>),
     /// A click landed on the backdrop, outside the launcher.
     BackdropPressed,
     /// Leave for good.

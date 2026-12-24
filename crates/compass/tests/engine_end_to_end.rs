@@ -851,7 +851,7 @@ fn ui_search_and_successful_launch_share_the_real_daemons_history() {
     let mut reopened_ui = build_ui();
     drive(
         &mut reopened_ui,
-        Message::Opened(iced::window::Id::unique()),
+        Message::Opened(compass_ui::window::Id::unique()),
     );
     assert_eq!(reopened_ui.selected_item().unwrap().key(), "beta.desktop");
     let history = compass_core::JsonFrecencyStore::open(

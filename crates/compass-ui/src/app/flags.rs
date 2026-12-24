@@ -3,7 +3,7 @@
 use super::icons::IconLookup;
 use super::{
     AppLauncher, Appearance, Arc, ClockSettings, EngineLink, GEOMETRY, LauncherApp, NullLauncher,
-    design, window,
+    design,
 };
 
 /// Flags for configuring the launcher app.
@@ -19,7 +19,7 @@ pub struct AppFlags {
     /// The `fallbacks` entries a non-empty query offers, as ids.
     pub fallbacks: Vec<String>,
     /// Window configuration.
-    pub window_config: window::Settings,
+    pub window_config: iced::window::Settings,
     /// How to launch the selected application.
     ///
     /// Injected rather than reached for: this crate must not know whether it
@@ -176,23 +176,23 @@ pub struct AppFlags {
 impl Default for AppFlags {
     fn default() -> Self {
         #[cfg(target_os = "linux")]
-        let platform_specific = window::settings::PlatformSpecific {
+        let platform_specific = iced::window::settings::PlatformSpecific {
             application_id: crate::APP_ID.to_owned(),
             ..Default::default()
         };
         #[cfg(not(target_os = "linux"))]
-        let platform_specific = window::settings::PlatformSpecific::default();
+        let platform_specific = iced::window::settings::PlatformSpecific::default();
         Self {
             theme: crate::theme::Theme::System,
             theme_dirs: Vec::new(),
             view_state_path: None,
             fallbacks: Vec::new(),
-            window_config: window::Settings {
+            window_config: iced::window::Settings {
                 size: iced::Size::new(
                     f32::from(GEOMETRY.card_width + 2 * design::SHADOW_PADDING),
                     f32::from(GEOMETRY.card_max_height + 2 * design::SHADOW_PADDING),
                 ),
-                position: window::Position::Centered,
+                position: iced::window::Position::Centered,
                 resizable: false,
                 decorations: false,
                 transparent: true,
@@ -283,6 +283,7 @@ impl LauncherApp {
         app.search_history_path = flags.search_history_path;
         app.clock = flags.clock;
         app.fallbacks = flags.fallbacks;
+        crate::surface::set_window_settings(flags.window_config.clone());
         app.window_config = flags.window_config;
         app.keybinding = flags.keybinding;
         app.wrap_navigation = flags.wrap_navigation;
