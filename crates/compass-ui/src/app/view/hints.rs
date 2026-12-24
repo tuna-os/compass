@@ -1,7 +1,7 @@
 //! The first-run hint row under the root's results.
 
 use super::super::hints::Hint;
-use super::{Alignment, Element, LauncherApp, Message, Padding, Theme, row, text};
+use super::{Alignment, LauncherApp, Message, Padding, Theme, row, text};
 use crate::adwaita;
 
 /// Room the root's hint row takes out of the result list.
@@ -29,26 +29,26 @@ pub(super) fn room(hint: bool) -> f32 {
 /// Add the dismissible hint under the root's rows.
 pub(super) fn with_hint<'a>(
     app: &'a LauncherApp,
-    card_content: Element<'a, Message>,
+    mut card_content: iced::widget::Column<'a, Message>,
     hint: Option<Hint>,
-) -> Element<'a, Message> {
-    let Some(hint) = hint else {
-        return card_content;
-    };
-    let palette = app.palette();
-    card_content.push(
-        row![
-            text(hint.text())
-                .font(app.font())
-                .size(12)
-                .color(palette.muted.to_iced()),
-            iced::widget::button(text("Dismiss").font(app.font()).size(12))
-                .on_press(Message::HintDismissed)
-                .style(move |_: &Theme, status| adwaita::flat_button(palette, status)),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center)
-        .padding(Padding::new(4.0).left(10).right(10))
-        .into(),
-    )
+) -> iced::widget::Column<'a, Message> {
+    if let Some(hint) = hint {
+        let palette = app.palette();
+        card_content = card_content.push(
+            row![
+                text(hint.text())
+                    .font(app.font())
+                    .size(12)
+                    .color(palette.muted.to_iced()),
+                iced::widget::button(text("Dismiss").font(app.font()).size(12))
+                    .on_press(Message::HintDismissed)
+                    .style(move |_: &Theme, status| adwaita::flat_button(palette, status)),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .padding(Padding::new(4.0).left(10).right(10))
+            .into(),
+        );
+    }
+    card_content
 }
