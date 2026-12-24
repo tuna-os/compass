@@ -24,7 +24,8 @@ alone, and the guest's CPU hides F16C by default so that it has to.
 The published stable 51 image is preferred to the directory listing, and falls
 through to the pinned 51.rc only when it shows no sign of life. An explicit image
 never falls back, and an unverified one never boots where a digest is pinned. The
-session preparation ends only welcome programs, and always exits 0.
+session preparation ends only welcome programs, turns the Characters provider
+on (it ships disabled), and always exits 0.
 """
 import os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
@@ -709,6 +710,17 @@ def check_session_preparation_ends_the_welcome_window_and_closes_the_overview():
         assert "|gnome-shell|/usr/bin/gnome-shell" in report, report
 
 
+def check_session_preparation_turns_characters_on():
+    """Characters ships `DefaultDisabled=true`: unswitched, it is never asked (#556)."""
+    with tempfile.TemporaryDirectory() as temp:
+        prepare(temp, "autostart", {
+            "id": "echo 4242\n", "runuser": RUNUSER.split("\n", 1)[1], "env": None,
+            "gsettings": 'echo "gsettings $*" >> "$STUB_LOG"\n'})
+        log = (Path(temp) / "log").read_text()
+        assert ("gsettings set org.gnome.desktop.search-providers enabled "
+                "['org.gnome.Characters.desktop']") in log, log
+
+
 def probe(ini, gdbus=True, mode=()):
     """characters-probe.sh against a stub flatpak: (stdout, the gdbus argument list)."""
     with tempfile.TemporaryDirectory() as temp:
@@ -854,6 +866,7 @@ def main():
     check_session_preparation_carries_on_when_every_tool_is_missing()
     check_session_preparation_masks_only_welcome_autostart_entries()
     check_session_preparation_ends_the_welcome_window_and_closes_the_overview()
+    check_session_preparation_turns_characters_on()
     check_probe_reads_the_ini_and_records_every_failure()
     check_evidence_is_published_as_bounded_notices()
     print("ok")

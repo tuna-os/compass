@@ -258,7 +258,8 @@ logs and `boot-failure-` screenshot are kept in the artifact under its version
 (`serial-51.2.log`). The verdict and `summary.md` name the image that ran and say
 when it was the fallback. A `GNOMEOS_URL` set by hand is the only image tried.
 Once a guest is up, the job installs the Flatpak. It then clears
-the welcome window and the overview, waits for the launcher to log an open
+the welcome window and the overview, switches on the Characters provider (it
+ships `DefaultDisabled=true`), waits for the launcher to log an open
 window, types `smile` through QMP and uploads the screenshots, the engine and
 launcher logs and `session.txt` (what was running in the session) as the
 `gnomeos-search-providers` artifact. The launcher runs without `WGPU_BACKEND`,

@@ -547,6 +547,11 @@ tell_session() {
   while [ "$i" -lt 10 ] && [ ! -S "/run/user/$uidn/bus" ]; do i=$((i + 1)); sleep 1 2>/dev/null; done
   as_user gsettings set org.gnome.shell welcome-dialog-last-shown-version 999.0 2>/dev/null \
     || note "could not turn off GNOME Shell's welcome dialog"
+  # Characters ships DefaultDisabled=true: neither GNOME Shell nor Compass asks
+  # it until the user switches it on (#556).
+  as_user gsettings set org.gnome.desktop.search-providers enabled \
+    "['org.gnome.Characters.desktop']" 2>/dev/null \
+    || note "could not turn on the Characters search provider"
   as_user systemctl --user daemon-reload 2>/dev/null \
     || note "the user manager did not reload the autostart entries"
 }
