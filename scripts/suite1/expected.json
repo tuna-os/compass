@@ -338,7 +338,11 @@
     "why": "Remind Me crashed: Error: EACCES: permission denied, mkdir '/tmp/tmp.6e64FjtJZQ/data/vicinae-reminders'"
   },
   "store.vicinae.rodalies:departures": {
-    "verdict": "rendered"
+    "verdict": "rendered",
+    "also": [
+      "rendered-empty"
+    ],
+    "why": "live data: the departures board is empty before the first trains of the day"
   },
   "store.vicinae.screen-mirror:mirror-screen": {
     "verdict": "rendered"
@@ -401,6 +405,9 @@
   },
   "store.vicinae.wikipedia:open-page": {
     "verdict": "error-toast",
+    "also": [
+      "rendered"
+    ],
     "why": "Page not found: Linux (the Wikipedia API rate-limits shared egress; it renders when the API answers)"
   },
   "store.vicinae.wiktionary:define": {
