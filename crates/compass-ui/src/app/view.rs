@@ -16,9 +16,6 @@ use super::{
 /// The gap between the floating action panel and the card's edges.
 const PANEL_MARGIN: f32 = 8.0;
 
-/// The tallest the card grows to hold the action panel; a longer panel
-/// scrolls.
-
 /// What the search field sends as the user types.
 type OnInput = fn(String) -> Message;
 
