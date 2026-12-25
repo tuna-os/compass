@@ -142,6 +142,15 @@ impl LauncherApp {
                     self.apply_dmenu_size(),
                 ])
             }
+            Message::OpenFailed(id, reason) => {
+                if self.pending_window == Some(id) {
+                    self.pending_window = None;
+                    self.pending_hide = false;
+                    self.answer(UiOutcome::Failed(reason));
+                    return self.close_backdrop();
+                }
+                Task::none()
+            }
             Message::Closed(id) => {
                 // Only clear the state if *this* window is the one that went;
                 // a stale close for a window already replaced would otherwise

@@ -1,9 +1,11 @@
 //! The launcher drawn by [Rune](https://github.com/anomalyco/rune) instead of
 //! Iced (ADR-0025).
 //!
-//! Step 2 of the port: a resident window that takes the keyboard and shows
-//! what is typed. The views of `compass-ui` come over one at a time after it,
-//! and until then a command that needs one is refused out loud.
+//! The state is `compass-ui`'s [`compass_ui::LauncherApp`], the one the Iced
+//! front end drives: this crate passes it keys, typing and the engine's
+//! commands, carries out the tasks it returns, and draws it. The root list is
+//! ported; the other views come over one at a time, and until then the card
+//! says so.
 //!
 //! As `compass-ui` does, this crate knows neither sockets nor compositors. The
 //! binary hands it the [`compass_ui::AppFlags`] it would hand Iced, and has
@@ -11,7 +13,8 @@
 
 #![deny(missing_docs)]
 
-pub mod presence;
+pub mod keys;
+pub mod tasks;
 pub mod window;
 
 pub use window::run;

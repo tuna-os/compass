@@ -84,6 +84,9 @@ mod programs;
 mod release_check;
 mod rhai;
 mod root;
+mod root_model;
+
+pub use root_model::{RootBody, RootIcon, RootListRow};
 mod runtime;
 mod scripts;
 mod search;
@@ -745,6 +748,20 @@ impl LauncherApp {
         (app, Task::none())
     }
 
+    /// [`Self::new`] over a supplied index, for another front end's tests.
+    pub fn new_over(app_index: AppIndex, flags: AppFlags) -> (Self, Task<Message>) {
+        let mut app = Self::with_index(app_index);
+        app.apply(flags);
+        (app, Task::none())
+    }
+
+    /// Opens the first window on a launcher built with [`Self::new`], for a
+    /// front end that attaches its surface afterwards. No engine command is
+    /// answered by it.
+    pub fn open_at_start(&mut self) -> Task<Message> {
+        self.open_window()
+    }
+
     /// Builds the state and opens the first window, for [`crate::run_resident`].
     ///
     /// Distinct from [`LauncherApp::new`] because `iced::daemon` starts with no
@@ -1020,6 +1037,7 @@ impl LauncherApp {
             | Message::EngineDisconnected
             | Message::Opened(_)
             | Message::Closed(_)
+            | Message::OpenFailed(..)
             | Message::BackdropPressed => self.lifecycle_message(message),
             Message::AppearanceChanged(_)
             | Message::TypographyChanged(_)

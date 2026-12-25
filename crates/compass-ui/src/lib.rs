@@ -123,6 +123,7 @@ pub fn run(flags: AppFlags) -> iced::Result {
     .window(window)
     .run()
 }
+pub use app::{RootBody, RootIcon, RootListRow};
 pub use message::{Direction, Message};
 pub use resident::{EngineLink, UiCommand, UiOutcome};
 

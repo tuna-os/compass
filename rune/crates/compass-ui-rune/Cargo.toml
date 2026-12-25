@@ -11,8 +11,11 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+compass-core.workspace = true
 compass-ui.workspace = true
+futures-util.workspace = true
 rune.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "time", "net"] }
 tracing.workspace = true
 
 [dev-dependencies]

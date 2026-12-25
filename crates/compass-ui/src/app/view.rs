@@ -4,11 +4,13 @@
 //! Each page's body is drawn by that page's module; this module lays them
 //! out in the card and holds the row and heading helpers they share.
 
-use super::icons::shortcut_url;
+#[cfg(test)]
+use super::AppItem;
+use super::root_model::{RootBody, RootIcon, RootListRow};
 use super::{
-    Alignment, AppItem, Border, Color, Element, Fallback, LauncherApp, Length, Message, Padding,
-    Page, RootRow, SEARCH_INPUT, Space, TINT_ALPHA, Task, Theme, action_panel, answer_keys, column,
-    container, design, mouse_area, preview, row, scrollable, sensor, stack, text, text_input,
+    Alignment, Border, Color, Element, LauncherApp, Length, Message, Padding, Page, SEARCH_INPUT,
+    Space, TINT_ALPHA, Task, Theme, action_panel, answer_keys, column, container, design,
+    mouse_area, preview, row, scrollable, sensor, stack, text, text_input,
 };
 
 /// The gap between the floating action panel and the card's edges.
@@ -511,180 +513,12 @@ impl LauncherApp {
             self.store_detail_body(page)
         } else if let Page::Clipboard(page) = &self.page {
             self.clipboard_body(page)
-        } else if let Some(err) = &self.error {
-            self.notice(err)
-        } else if self.query.is_empty() && self.results.is_empty() {
-            self.notice("Type to search")
-        } else if self.results.is_empty() {
-            self.notice("No results")
         } else {
-            let mut list = column![].spacing(f32::from(geometry.row_spacing));
-            for (position, root_row) in self.results.iter().enumerate() {
-                if let Some(heading) = self.root_heading_at(position) {
-                    list = list.push(self.section_heading(heading.to_owned()));
-                }
-                let selected = position == self.selected;
-                let row = match root_row {
-                    RootRow::App(index) => {
-                        let Some(item) = self.app_index.items().get(*index) else {
-                            continue;
-                        };
-                        self.result_row(item, selected)
-                    }
-                    RootRow::Command(command) => self.list_row(
-                        self.command_icon(command, selected),
-                        self.agent_command_title(command)
-                            .unwrap_or_else(|| command.title.to_owned()),
-                        self.subtitles.then(|| command.subtitle.to_owned()),
-                        selected,
-                    ),
-                    RootRow::Update => {
-                        let Some(row) = self.update_row(selected) else {
-                            continue;
-                        };
-                        row
-                    }
-                    RootRow::Calculator => {
-                        let Some(answer) = &self.calculator else {
-                            continue;
-                        };
-                        self.list_row(
-                            self.initial_badge("=", selected),
-                            answer.answer.clone(),
-                            Some(answer.question.clone()),
-                            selected,
-                        )
-                    }
-                    RootRow::Extension(index) => {
-                        let Some(command) = self.app_index.extensions().get(*index) else {
-                            continue;
-                        };
-                        self.list_row(
-                            self.url_icon(
-                                self.extension_url(command).as_ref(),
-                                &command.title,
-                                selected,
-                            ),
-                            command.title.clone(),
-                            self.subtitles.then(|| {
-                                self.extension_subtitles
-                                    .get(&command.id)
-                                    .unwrap_or(&command.extension_title)
-                                    .clone()
-                            }),
-                            selected,
-                        )
-                    }
-                    RootRow::Script(index) => {
-                        let Some(script) = self.app_index.scripts().get(*index) else {
-                            continue;
-                        };
-                        self.list_row(
-                            self.url_icon(
-                                self.script_icons.get(&script.id),
-                                &script.title,
-                                selected,
-                            ),
-                            script.title.clone(),
-                            self.subtitles.then(|| script.subtitle.clone()),
-                            selected,
-                        )
-                    }
-                    RootRow::RhaiScript(index) => {
-                        let Some(script) = self.app_index.rhai_scripts().get(*index) else {
-                            continue;
-                        };
-                        let icon = match self.rhai_icons.get(&script.id) {
-                            Some(icon) => self.extension_icon(icon, selected),
-                            None => self.initial_badge(&script.title, selected),
-                        };
-                        self.list_row(
-                            icon,
-                            script.title.clone(),
-                            self.subtitles.then(|| script.subtitle().to_owned()),
-                            selected,
-                        )
-                    }
-                    RootRow::Fallback(fallback) => {
-                        let Some(title) = self.fallback_title(*fallback) else {
-                            continue;
-                        };
-                        if position == 0
-                            || !matches!(self.results.get(position - 1), Some(RootRow::Fallback(_)))
-                        {
-                            list = list.push(
-                                container(
-                                    text(compass_core::root_items::fallback_heading(&self.query))
-                                        .font(self.font())
-                                        .size(12)
-                                        .color(palette.muted.to_iced()),
-                                )
-                                .padding(Padding::new(4.0).left(10)),
-                            );
-                        }
-                        let subtitle = match fallback {
-                            Fallback::Command(command) => command.subtitle.to_owned(),
-                            Fallback::Extension(_) => "Command".to_owned(),
-                            Fallback::Shortcut(_) => "Shortcut".to_owned(),
-                        };
-                        self.list_row(
-                            match fallback {
-                                Fallback::Command(command) => self.command_icon(command, selected),
-                                _ => self.initial_badge(&title, selected),
-                            },
-                            title,
-                            self.subtitles.then_some(subtitle),
-                            selected,
-                        )
-                    }
-                    RootRow::Shortcut(index) => {
-                        let Some(shortcut) = self.app_index.shortcuts().get(*index) else {
-                            continue;
-                        };
-                        let title = crate::shortcuts_page::display_name(shortcut);
-                        self.list_row(
-                            self.url_icon(Some(&shortcut_url(&shortcut.icon)), title, selected),
-                            title.to_owned(),
-                            self.subtitles.then(|| "Shortcut".to_owned()),
-                            selected,
-                        )
-                    }
-                    RootRow::SearchProvider(group_idx, hit_idx) => {
-                        let Some((group, hit)) = self.search_provider_hit(*group_idx, *hit_idx)
-                        else {
-                            continue;
-                        };
-                        let starts_group = position == 0
-                            || !matches!(
-                                self.results.get(position - 1),
-                                Some(RootRow::SearchProvider(prev_group, _)) if prev_group == group_idx
-                            );
-                        if starts_group {
-                            list =
-                                list.push(self.section_heading(self.provider_display_name(group)));
-                        }
-                        self.list_row(
-                            self.search_provider_icon(group, hit, selected),
-                            hit.name.clone(),
-                            self.subtitles.then(|| hit.description.clone()).flatten(),
-                            selected,
-                        )
-                    }
-                };
-                let row: Element<Message> = mouse_area(row)
-                    .on_press(Message::ResultClicked(position))
-                    .into();
-                let row: Element<Message> = if selected {
-                    container(row).id(crate::scroll::ROOT_SELECTION).into()
-                } else {
-                    row
-                };
-                list = list.push(row);
+            match self.root_body() {
+                Some(RootBody::Notice(message)) => self.notice(&message),
+                Some(RootBody::Rows(rows)) => self.root_list(rows),
+                None => self.notice("No results"),
             }
-            scrollable(container(list).padding(Padding::new(6.0).top(8)))
-                .id(crate::scroll::ROOT_RESULTS)
-                .height(Length::Shrink)
-                .into()
         };
 
         // At the root the status bar stays on the card: the list scrolls in
@@ -803,7 +637,46 @@ impl LauncherApp {
             .into()
     }
 
-    /// The window switcher's body: its state, or its rows.
+    /// The root list: each of [`Self::root_body`]'s rows, under its
+    /// heading.
+    fn root_list(&self, rows: Vec<RootListRow>) -> Element<'_, Message> {
+        let geometry = self.geometry.scaled_text(self.font_scale);
+        let mut list = column![].spacing(f32::from(geometry.row_spacing));
+        for root_row in rows {
+            if let Some(heading) = root_row.heading {
+                list = list.push(self.section_heading(heading));
+            }
+            let selected = root_row.selected;
+            let icon = match &root_row.icon {
+                RootIcon::Initial => self.initial_badge(&root_row.title, selected),
+                RootIcon::Glyph(glyph) => {
+                    self.glyph_or_initial(Some(glyph), &root_row.title, selected)
+                }
+                RootIcon::Extension(icon) => self.extension_icon(icon, selected),
+            };
+            let row = self.list_row_with(
+                icon,
+                root_row.title,
+                root_row.subtitle,
+                root_row.accessory,
+                selected,
+            );
+            let row: Element<Message> = mouse_area(row)
+                .on_press(Message::ResultClicked(root_row.position))
+                .into();
+            let row: Element<Message> = if selected {
+                container(row).id(crate::scroll::ROOT_SELECTION).into()
+            } else {
+                row
+            };
+            list = list.push(row);
+        }
+        scrollable(container(list).padding(Padding::new(6.0).top(8)))
+            .id(crate::scroll::ROOT_RESULTS)
+            .height(Length::Shrink)
+            .into()
+    }
+
     /// A section's heading in a list: small, muted, indented to the rows'
     /// text.
     pub(super) fn section_heading<'a>(&self, label: String) -> Element<'a, Message> {
@@ -844,6 +717,7 @@ impl LauncherApp {
     /// fallback from being visible as a defect: a missing icon leaves the row's
     /// proportions and the title's position exactly where the others are, and
     /// the VM tier's window box does not move when the option is turned on.
+    #[cfg(test)]
     pub(super) fn result_row(&self, item: &AppItem, selected: bool) -> Element<'_, Message> {
         let icon = self.app_icon(item, selected);
         // `subtitles` gates this, not just the presence of a comment: the dense

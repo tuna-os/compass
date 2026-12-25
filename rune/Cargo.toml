@@ -16,11 +16,13 @@ repository = "https://github.com/tuna-os/compass"
 
 [workspace.dependencies]
 compass = { path = "../crates/compass", features = ["ui-rune"] }
+compass-core = { path = "../crates/compass-core" }
 compass-ui = { path = "../crates/compass-ui" }
 compass-ui-rune = { path = "crates/compass-ui-rune" }
 compass-wayland = { path = "../crates/compass-wayland" }
 
 anyhow = "1"
+futures-util = "0.3"
 proptest = "1"
 tokio = { version = "1", features = ["sync"] }
 tracing = "0.1"

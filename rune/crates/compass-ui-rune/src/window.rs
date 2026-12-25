@@ -1,26 +1,41 @@
-//! The launcher's window: a Rune overlay, and the search field on it.
+//! The launcher's window: a Rune overlay with the card on it, and what
+//! connects it to [`LauncherApp`].
 //!
 //! Rune has no placement in the middle of an output. The overlay therefore
 //! covers the output, transparent except for the card in its centre, and only
 //! the card takes the pointer ([`OverlayInput::Regions`]), so everything around
 //! it stays clickable.
 //!
-//! All state lives on Rune's event thread. The engine's commands reach it from
-//! a thread of their own, through [`OverlayHandle::update`].
+//! All state lives on Rune's event thread. The engine's commands and finished
+//! futures reach it from other threads, through [`OverlayHandle::update`].
+//!
+//! `LauncherApp` asks for a window and waits to hear that it is there, and
+//! asks for it to go and waits to hear that it went. On Wayland both take the
+//! compositor a while (ADR-0015), so `Opened` and `Closed` are sent when Rune
+//! says the frame was presented and the surface is gone.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use compass_core::AppIndex;
 use compass_ui::design::{Geometry, Palette, Rgb};
-use compass_ui::{AppFlags, EngineLink, RunError};
+use compass_ui::keys::KeyEvent as LauncherKey;
+use compass_ui::task::Effect;
+use compass_ui::window::Id;
+use compass_ui::{
+    AppFlags, EngineLink, LauncherApp, Message, RootBody, RootIcon, RootListRow, RunError,
+    UiCommand, UiOutcome,
+};
 use rune::tok::TextStyle;
 use rune::{
-    App, AppHandle, AppSpec, Availability, Color, Cx, El, ExclusiveZone, Key, KeyEvent, KeyPolicy,
-    OverlayHandle, OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec, TextEdit, Tx,
-    WaylandLayer, el, row, text_input,
+    App, AppHandle, AppSpec, Availability, Color, Cx, El, ExclusiveZone, KeyEvent, KeyPolicy,
+    OverlayHandle, OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec, ScrollSpec,
+    TextEdit, Tx, WaylandLayer, col, el, row, text, text_input,
 };
 
-use crate::presence::{Action, Event, Presence};
+use crate::keys;
+use crate::tasks::{self, Post, Step};
 
 /// The layer-shell namespace, the one the Iced launcher's surface has, so a
 /// compositor rule written for it still matches.
@@ -30,21 +45,13 @@ const NAMESPACE: &str = "compass";
 pub const CARD: &str = "card";
 /// Key of the search field.
 pub const SEARCH_FIELD: &str = "search-field";
+/// Key of the list.
+pub const LIST: &str = "results";
+/// Key of the selected row.
+pub const SELECTED: &str = "selected-row";
 
-/// What the window draws and decides with.
-#[derive(Debug)]
-pub struct Launcher {
-    query: TextEdit,
-    presence: Presence,
-    clear_on_hide: bool,
-    palette: Palette,
-    geometry: Geometry,
-    link: Option<EngineLink>,
-    surface: Option<Box<dyn Surface>>,
-    /// Why the surface went, if that ends the process. [`run`] reads it once
-    /// the event loop, which owns the launcher, has returned.
-    fatal: Arc<Mutex<Option<String>>>,
-}
+/// The room the list leaves under it and above the card's foot.
+const LIST_MARGIN: f32 = 12.0;
 
 /// What a surface calls once it has news of a show: whether a frame of it
 /// reached the screen.
@@ -110,129 +117,271 @@ impl std::fmt::Debug for dyn Surface {
     }
 }
 
+/// The window the launcher's state has asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Shown {
+    id: Id,
+    presented: bool,
+}
+
+/// What the window draws and decides with.
+pub struct Launcher {
+    app: LauncherApp,
+    query: TextEdit,
+    /// The query the field and the state last agreed on: whichever differs
+    /// from it is the one that changed.
+    agreed: String,
+    /// Whether the field has been touched since it was last read.
+    query_touched: bool,
+    window: Option<Shown>,
+    surface: Option<Box<dyn Surface>>,
+    link: Option<EngineLink>,
+    runtime: tokio::runtime::Handle,
+    post: Post,
+    /// What the next frame's [`Tx`] has to do.
+    reveal: bool,
+    clipboard: Option<String>,
+    /// Why the surface went, if that ends the process. [`run`] reads it once
+    /// the event loop, which owns the launcher, has returned.
+    fatal: Arc<Mutex<Option<String>>>,
+}
+
+impl std::fmt::Debug for Launcher {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Launcher")
+            .field("window", &self.window)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Launcher {
-    /// The launcher `flags` describe, hidden and with an empty field.
+    /// The launcher `flags` describe, with no window yet. Futures run on
+    /// `runtime`, and what they produce comes back through `post`.
     #[must_use]
-    pub fn new(flags: &AppFlags) -> Self {
+    pub fn new(flags: AppFlags, runtime: tokio::runtime::Handle, post: Post) -> Self {
+        Self::build(flags, LauncherApp::new, runtime, post)
+    }
+
+    /// [`Self::new`] over `index` rather than the machine's applications.
+    #[must_use]
+    pub fn with_index(
+        flags: AppFlags,
+        index: AppIndex,
+        runtime: tokio::runtime::Handle,
+        post: Post,
+    ) -> Self {
+        Self::build(
+            flags,
+            |flags| LauncherApp::new_over(index, flags),
+            runtime,
+            post,
+        )
+    }
+
+    fn build(
+        mut flags: AppFlags,
+        app: impl FnOnce(AppFlags) -> (LauncherApp, compass_ui::task::Task<Message>),
+        runtime: tokio::runtime::Handle,
+        post: Post,
+    ) -> Self {
+        // The first-run flow is a view that has not been ported.
+        flags.onboarding = None;
+        let link = flags.link.clone();
+        let (app, task) = app(flags);
         let mut query = TextEdit::new("");
         query.focused = true;
-        Self {
+        let mut launcher = Self {
+            app,
             query,
-            presence: Presence::new(flags.link.is_some(), flags.exit_on_engine_disconnect),
-            clear_on_hide: flags.pop_to_root_on_close,
-            palette: flags.theme.palette(flags.appearance),
-            geometry: flags
-                .appearance_preset
-                .geometry
-                .scaled_text(flags.text_scale.unwrap_or(1.0)),
-            link: flags.link.clone(),
+            agreed: String::new(),
+            query_touched: false,
+            window: None,
             surface: None,
+            link,
+            runtime,
+            post,
+            reveal: false,
+            clipboard: None,
             fatal: Arc::default(),
-        }
+        };
+        launcher.run(task);
+        launcher
     }
 
-    /// Draws the launcher on `surface`. Without one it only decides.
-    pub fn attach(&mut self, surface: Box<dyn Surface>) {
+    /// Draws the launcher on `surface`, and opens it unless it starts hidden.
+    pub fn attach(&mut self, surface: Box<dyn Surface>, hidden: bool) {
         self.surface = Some(surface);
-    }
-
-    /// What is typed in the search field.
-    #[must_use]
-    pub fn query(&self) -> &str {
-        &self.query.text
-    }
-
-    /// Whether the launcher is on screen or on its way there.
-    #[must_use]
-    pub const fn is_visible(&self) -> bool {
-        self.presence.is_visible()
-    }
-
-    /// Puts the launcher on screen at start, before any command.
-    pub fn open(&mut self) {
-        let actions = self.presence.open();
-        self.carry_out(actions);
-    }
-
-    /// Decides about `event` and does what that calls for.
-    pub fn handle(&mut self, event: Event) {
-        if let Event::Lost(reason) = &event
-            && self.link.is_none()
-        {
-            self.fatal
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get_or_insert_with(|| reason.clone());
+        // Without an engine nothing could show a launcher that starts hidden.
+        if !hidden || self.link.is_none() {
+            self.command_at_start();
         }
-        let was_visible = self.presence.is_visible();
-        let actions = self.presence.on(event);
-        // However it went, asked for or not.
-        if was_visible && !self.presence.is_visible() && self.clear_on_hide {
-            self.query.clear();
-        }
-        self.carry_out(actions);
     }
 
-    fn carry_out(&mut self, actions: Vec<Action>) {
-        for action in actions {
-            match action {
-                Action::Show(show) => self.show(show),
-                Action::Hide(show) => self.hide(show),
-                Action::Report(outcome) => {
-                    if let Some(link) = &self.link {
-                        link.report(outcome);
-                    }
+    /// Opens the window as a summon would, with no engine waiting.
+    fn command_at_start(&mut self) {
+        // `Show` answers the engine, which has not asked: tell the state the
+        // window is wanted without a command.
+        let task = self.app.open_at_start();
+        self.run(task);
+    }
+
+    /// The state the window draws.
+    #[must_use]
+    pub const fn app(&self) -> &LauncherApp {
+        &self.app
+    }
+
+    /// Whether the window is on screen or on its way there.
+    #[must_use]
+    pub const fn is_on_screen(&self) -> bool {
+        self.window.is_some()
+    }
+
+    /// Passes the engine's command on, or refuses one whose view is not
+    /// ported.
+    pub fn command(&mut self, command: UiCommand) {
+        let refused = match &command {
+            UiCommand::Dmenu(_) => Some("show a dmenu list"),
+            UiCommand::Launch(_) => Some("open what an extension launched"),
+            UiCommand::Deeplink(_) => Some("open links"),
+            _ => None,
+        };
+        match (refused, &self.link) {
+            (Some(what), Some(link)) => link.report(UiOutcome::Failed(format!(
+                "the Rune launcher cannot {what} yet"
+            ))),
+            _ => self.send(Message::Command(command)),
+        }
+    }
+
+    /// Updates the state with `message` and does what that calls for.
+    pub fn send(&mut self, message: Message) {
+        let task = self.app.update(message);
+        self.run(task);
+    }
+
+    /// Takes what came off the event thread.
+    pub fn take(&mut self, steps: Vec<Step>) {
+        self.work(steps.into());
+    }
+
+    fn run(&mut self, task: compass_ui::task::Task<Message>) {
+        let mut now = Vec::new();
+        tasks::run(task, &mut now, &self.runtime, &self.post);
+        self.work(now.into());
+    }
+
+    fn work(&mut self, mut steps: VecDeque<Step>) {
+        while let Some(step) = steps.pop_front() {
+            let task = match step {
+                Step::Deliver(message) => self.app.update(message),
+                Step::Then(task) => task,
+                Step::Do(effect) => {
+                    self.perform(effect);
+                    continue;
                 }
-                Action::Quit => {
-                    if let Some(surface) = &self.surface {
-                        surface.quit();
-                    }
-                }
+            };
+            let mut now = Vec::new();
+            tasks::run(task, &mut now, &self.runtime, &self.post);
+            // Before what was already waiting, as the task it came from was.
+            for step in now.into_iter().rev() {
+                steps.push_front(step);
+            }
+        }
+        // The state may have cleared or replaced the query itself.
+        if self.agreed != self.app.query() {
+            self.agreed = self.app.query().to_owned();
+            if self.query.text != self.agreed {
+                self.query = TextEdit::new(self.agreed.clone());
+                self.query.focused = true;
             }
         }
     }
 
-    fn show(&self, show: u64) {
+    fn perform(&mut self, effect: Effect) {
+        match effect {
+            Effect::OpenWindow { id, .. } => self.open(id),
+            Effect::CloseWindow(id) => self.close(id),
+            Effect::Reveal { .. } | Effect::ScrollToStart(_) => self.reveal = true,
+            Effect::WriteClipboard(contents) => self.clipboard = Some(contents),
+            Effect::Exit => {
+                if let Some(surface) = &self.surface {
+                    surface.quit();
+                }
+            }
+            // The one field always has the keyboard, a full-screen overlay
+            // needs no sizing, and the rest belong to views and surfaces that
+            // are not ported.
+            _ => {}
+        }
+    }
+
+    fn open(&mut self, id: Id) {
         let Some(surface) = &self.surface else {
             return;
         };
+        self.window = Some(Shown {
+            id,
+            presented: false,
+        });
         surface.show();
         surface.after_presented(Box::new(move |launcher, presented| {
-            if presented {
-                launcher.handle(Event::Presented(show));
-                launcher.watch(show);
-            } else if launcher.presence.is_visible_since(show) {
-                launcher.surface_lost();
+            match launcher.window {
+                Some(shown) if shown.id == id => {}
+                _ => return,
             }
+            if !presented {
+                launcher.lost(id);
+                return;
+            }
+            launcher.window = Some(Shown {
+                id,
+                presented: true,
+            });
+            launcher.watch(id);
+            launcher.send(Message::Opened(id));
+            launcher.send(Message::FrameDrawn);
         }));
     }
 
     /// Rune hides a surface by itself too, and does not always say so: one
     /// whose output is removed only goes. So a surface that goes while it is
     /// still wanted counts as lost.
-    fn watch(&self, show: u64) {
+    fn watch(&self, id: Id) {
         let Some(surface) = &self.surface else {
             return;
         };
         surface.after_hidden(Box::new(move |launcher| {
-            if launcher.presence.is_visible_since(show) {
-                launcher.surface_lost();
+            if launcher.window.is_some_and(|shown| shown.id == id) {
+                launcher.lost(id);
             }
         }));
     }
 
-    fn hide(&self, show: u64) {
+    fn close(&mut self, id: Id) {
+        if self.window.is_none_or(|shown| shown.id != id) {
+            return;
+        }
+        self.window = None;
         if let Some(surface) = &self.surface {
             surface.hide();
-            surface.after_hidden(Box::new(move |launcher| {
-                launcher.handle(Event::Hidden(show));
-            }));
+            surface.after_hidden(Box::new(move |launcher| launcher.send(Message::Closed(id))));
         }
     }
 
-    /// The surface failed, or was taken away. Rune might put it back by
-    /// itself; hiding it keeps the window what the engine is told it is.
+    /// The surface failed, or was taken away.
     pub fn surface_lost(&mut self) {
+        if let Some(shown) = self.window {
+            self.lost(shown.id);
+        }
+    }
+
+    /// Rune might put a lost surface back by itself; hiding it keeps the
+    /// window what the state is told it is.
+    fn lost(&mut self, id: Id) {
+        let Some(shown) = self.window.take() else {
+            return;
+        };
         let mut reason = None;
         if let Some(surface) = &self.surface {
             reason = surface.failure();
@@ -240,13 +389,72 @@ impl Launcher {
         }
         let reason = reason.unwrap_or_else(|| "the launcher's surface was taken away".to_owned());
         tracing::warn!(%reason, "the launcher's surface is gone");
-        self.handle(Event::Lost(reason));
+        if self.link.is_none() {
+            // Nothing could show it again.
+            self.fatal
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get_or_insert(reason);
+            if let Some(surface) = &self.surface {
+                surface.quit();
+            }
+        } else if shown.presented {
+            self.send(Message::Closed(id));
+        } else {
+            self.send(Message::OpenFailed(id, reason));
+        }
+    }
+
+    fn pressed(&mut self, event: &KeyEvent) -> bool {
+        let (key, modifiers) = keys::convert(event);
+        // What was typed before this key comes first.
+        self.pass_on_typing();
+        self.send(Message::Keyboard(LauncherKey::KeyPressed {
+            key,
+            modifiers,
+            repeat: false,
+        }));
+        keys::is_the_launchers(event)
+    }
+
+    /// Notes that the field is being edited, and reads it once the edit is
+    /// done. Rune has no callback for a change, only the way to the text.
+    fn field(&mut self) -> &mut TextEdit {
+        if !self.query_touched {
+            self.query_touched = true;
+            (self.post)(Vec::new());
+        }
+        &mut self.query
+    }
+
+    /// Passes on what was typed.
+    pub fn read_field(&mut self) {
+        self.query_touched = false;
+        self.pass_on_typing();
+    }
+
+    fn pass_on_typing(&mut self) {
+        if self.query.text != self.agreed {
+            self.agreed = self.query.text.clone();
+            self.send(Message::QueryChanged(self.agreed.clone()));
+        }
+    }
+
+    /// Does what needs a frame's [`Tx`].
+    fn finish(&mut self, tx: &mut Tx) {
+        if std::mem::take(&mut self.reveal) {
+            tx.scroll_into_view(SELECTED);
+        }
+        if let Some(contents) = self.clipboard.take() {
+            tx.copy(contents);
+        }
     }
 }
 
 /// The overlay's view: the card in the middle of the output.
 pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
-    let (palette, geometry) = (&launcher.palette, &launcher.geometry);
+    let app = &launcher.app;
+    let (palette, geometry) = (app.card_palette(), app.card_geometry());
     let query_size = f32::from(geometry.query_size);
     let input = text_input(
         &launcher.query,
@@ -257,8 +465,8 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
     .single_line()
     .grow(1.0)
     .color(color(palette.text))
-    .placeholder("Search…", color(palette.muted))
-    .on_edit(|launcher: &mut Launcher| &mut launcher.query)
+    .placeholder(app.root_placeholder(), color(palette.muted))
+    .on_edit(Launcher::field)
     .on_input_key(on_key);
     let field = row()
         .w_full()
@@ -269,25 +477,139 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
         .fill(color(palette.field))
         .border(1.0, color(palette.border))
         .child(input);
-    let card = el()
+    let room = f32::from(geometry.card_max_height)
+        - 2.0 * f32::from(geometry.card_padding)
+        - f32::from(geometry.field_height)
+        - LIST_MARGIN;
+    let body = match app.root_body() {
+        Some(RootBody::Rows(rows)) => list(rows, &palette, &geometry)
+            .key(LIST)
+            .max_h(room)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            }),
+        Some(RootBody::Notice(message)) => notice(&message, &palette, &geometry),
+        None => notice(
+            "This view is not in the Rune launcher yet. Press Escape to go back.",
+            &palette,
+            &geometry,
+        ),
+    };
+    let card = col()
         .key(CARD)
         .hit()
         .w(f32::from(geometry.card_width))
         .padding(f32::from(geometry.card_padding))
+        .gap(6.0)
         .radius(f32::from(geometry.card_radius))
         .fill(color(palette.card()))
         .border(1.0, color(palette.border))
-        .child(field);
+        .child(field)
+        .child(body);
     el().w_full().h_full().center().child(card)
 }
 
-/// Escape dismisses the launcher; every other key is the field's.
-fn on_key(launcher: &mut Launcher, event: &KeyEvent, _: &mut Tx) -> bool {
-    if event.key != Key::Escape {
-        return false;
+/// Regular text of `size`, with the line height the field has.
+fn type_at(size: f32) -> TextStyle {
+    TextStyle::new(size, 400.0).lh(size * 1.3)
+}
+
+fn notice(message: &str, palette: &Palette, geometry: &Geometry) -> El {
+    row().w_full().center().padding(28.0).child(
+        text(message.to_owned())
+            .font(type_at(f32::from(geometry.title_size)))
+            .color(color(palette.muted)),
+    )
+}
+
+fn list(rows: Vec<RootListRow>, palette: &Palette, geometry: &Geometry) -> El {
+    let mut list = col().w_full().gap(f32::from(geometry.row_spacing));
+    for entry in rows {
+        if let Some(heading) = &entry.heading {
+            list = list.child(
+                row().px(10.0).py(4.0).child(
+                    text(heading.clone())
+                        .font(type_at(12.0))
+                        .color(color(palette.muted)),
+                ),
+            );
+        }
+        list = list.child(result(entry, palette, geometry));
     }
-    launcher.handle(Event::Escape);
-    true
+    list
+}
+
+fn result(entry: RootListRow, palette: &Palette, geometry: &Geometry) -> El {
+    let (title_color, muted) = if entry.selected {
+        (palette.selection_text, palette.selection_text)
+    } else {
+        (palette.text, palette.muted)
+    };
+    let position = entry.position;
+    let line = |contents: String, size: u16, ink: Rgb| {
+        text(contents)
+            .font(type_at(f32::from(size)))
+            .color(color(ink))
+            .max_lines(1)
+    };
+    // Art and builtin icons are not drawn yet; a text glyph is.
+    let mark = match &entry.icon {
+        RootIcon::Glyph(compass_ui::icons::Glyph::Text(glyph)) => glyph.clone(),
+        _ => entry
+            .title
+            .chars()
+            .next()
+            .map_or_else(String::new, |first| first.to_uppercase().to_string()),
+    };
+    let side = f32::from(geometry.icon_size);
+    let icon = el()
+        .w(side)
+        .h(side)
+        .center()
+        .radius(side * 0.25)
+        .fill(Color {
+            a: 0.18,
+            ..color(palette.accent)
+        })
+        .child(line(mark, geometry.icon_size / 2, title_color));
+    let mut labels = col().grow(1.0).min_w(0.0).child(line(
+        entry.title.clone(),
+        geometry.title_size,
+        title_color,
+    ));
+    if let Some(subtitle) = entry.subtitle {
+        labels = labels.child(line(subtitle, geometry.subtitle_size, muted));
+    }
+    let mut shown = row()
+        .w_full()
+        .h(f32::from(geometry.row_height))
+        .px(12.0)
+        .gap(12.0)
+        .center_y()
+        .radius(f32::from(geometry.row_radius))
+        .label(entry.title)
+        .on_press(move |launcher: &mut Launcher, tx: &mut Tx| {
+            launcher.send(Message::ResultClicked(position));
+            launcher.finish(tx);
+        })
+        .child(icon)
+        .child(labels);
+    if let Some(accessory) = entry.accessory {
+        shown = shown.child(line(accessory, geometry.subtitle_size, muted));
+    }
+    if entry.selected {
+        shown.key(SELECTED).fill(color(palette.selection))
+    } else {
+        shown.key(format!("row-{position}"))
+    }
+}
+
+/// Every key goes to the state; the ones that move and act stop here, and the
+/// rest go on to the field.
+fn on_key(launcher: &mut Launcher, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let taken = launcher.pressed(event);
+    launcher.finish(tx);
+    taken
 }
 
 fn color(rgb: Rgb) -> Color {
@@ -309,7 +631,32 @@ fn color(rgb: Rgb) -> Color {
 /// connection to the compositor is lost, or when a launcher without an engine
 /// loses its surface.
 pub fn run(flags: AppFlags) -> Result<(), RunError> {
-    let launcher = Launcher::new(&flags);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .map_err(|error| RunError::Start(error.to_string()))?;
+    // The launcher is made before the overlay it posts to.
+    let target: Arc<Mutex<Option<OverlayHandle<Launcher>>>> = Arc::default();
+    let post: Post = {
+        let target = Arc::clone(&target);
+        Arc::new(move |steps| {
+            let overlay = target
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            if let Some(overlay) = overlay {
+                overlay.update(move |launcher, tx| {
+                    launcher.read_field();
+                    launcher.take(steps);
+                    launcher.finish(tx);
+                });
+            }
+        })
+    };
+    let link = flags.link.clone();
+    let start_hidden = flags.start_hidden;
+    let launcher = Launcher::new(flags, runtime.handle().clone(), post);
     let fatal = Arc::clone(&launcher.fatal);
     let overlay_spec = OverlaySpec::new(NAMESPACE, (0.0, 0.0), view)
         .options(OverlayOptions {
@@ -332,22 +679,19 @@ pub fn run(flags: AppFlags) -> Result<(), RunError> {
         .args([])
         .windowless();
     let overlay = app.overlay(overlay_spec, launcher);
+    *target.lock().unwrap_or_else(PoisonError::into_inner) = Some(overlay.clone());
     let window = Window {
         overlay: overlay.clone(),
         app: app.handle(),
     };
-    // Without an engine nothing could show a launcher that starts hidden.
-    let hidden = flags.start_hidden && flags.link.is_some();
     let started = Arc::new(AtomicBool::new(false));
     let running = Arc::clone(&started);
-    overlay.update(move |launcher, _| {
+    overlay.update(move |launcher, tx| {
         running.store(true, Ordering::Relaxed);
-        launcher.attach(Box::new(window));
-        if !hidden {
-            launcher.open();
-        }
+        launcher.attach(Box::new(window), start_hidden);
+        launcher.finish(tx);
     });
-    if let Some(link) = &flags.link {
+    if let Some(link) = &link {
         follow_engine(link, overlay).map_err(|error| RunError::Start(error.to_string()))?;
     }
 
@@ -373,9 +717,12 @@ fn follow_engine(link: &EngineLink, overlay: OverlayHandle<Launcher>) -> std::io
         .name("compass-commands".to_owned())
         .spawn(move || {
             while let Some(command) = commands.blocking_recv() {
-                overlay.update(move |launcher, _| launcher.handle(Event::Command(command)));
+                overlay.update(move |launcher, tx| {
+                    launcher.command(command);
+                    launcher.finish(tx);
+                });
             }
-            overlay.update(|launcher, _| launcher.handle(Event::EngineDisconnected));
+            overlay.update(|launcher, _| launcher.send(Message::EngineDisconnected));
         })?;
     Ok(())
 }

@@ -70,16 +70,13 @@ impl LauncherApp {
         self.render_icon_art(self.row_art(item), item.name(), selected)
     }
 
-    /// A `SearchProvider2` result's icon slot: its result icon from
-    /// `GetResultMetas`, falling back to its provider's desktop icon, else an
-    /// initial badge.
-    pub(super) fn search_provider_icon(
-        &self,
+    /// The art [`Self::search_provider_icon`] draws.
+    pub(super) fn search_provider_art<'a>(
+        &'a self,
         group: &crate::backend::SearchProviderGroup,
         hit: &crate::backend::SearchProviderHit,
-        selected: bool,
-    ) -> Element<'_, Message> {
-        let art = if self.icons {
+    ) -> Option<&'a crate::icons::IconArt> {
+        if self.icons {
             let result_art = match hit.icon.as_ref() {
                 Some(crate::backend::SearchProviderIcon::Themed(name)) => {
                     self.icon_cache.cached(name)
@@ -95,8 +92,7 @@ impl LauncherApp {
             })
         } else {
             None
-        };
-        self.render_icon_art(art, &hit.name, selected)
+        }
     }
 
     fn render_icon_art(
@@ -265,10 +261,20 @@ impl LauncherApp {
         command: &compass_core::commands::BuiltinCommand,
         selected: bool,
     ) -> Element<'_, Message> {
-        let glyph = self
-            .icons
-            .then(|| crate::icons::command_glyph(command, self.palette().accent));
-        self.glyph_or_initial(glyph.as_ref(), command.title, selected)
+        self.glyph_or_initial(
+            self.command_glyph(command).as_ref(),
+            command.title,
+            selected,
+        )
+    }
+
+    /// The glyph [`Self::command_icon`] draws.
+    pub(super) fn command_glyph(
+        &self,
+        command: &compass_core::commands::BuiltinCommand,
+    ) -> Option<crate::icons::Glyph> {
+        self.icons
+            .then(|| crate::icons::command_glyph(command, self.palette().accent))
     }
 
     /// A window's icon slot: its application's icon, else `AppWindow`
@@ -539,18 +545,13 @@ impl LauncherApp {
         item.icon().and_then(|name| self.icon_cache.cached(name))
     }
 
-    /// A root row's `ImageURL` drawn in its icon slot, once warmed, else
-    /// `title`'s initial.
-    pub(super) fn url_icon(
+    /// The glyph [`Self::url_icon`] draws.
+    pub(super) fn url_glyph(
         &self,
         url: Option<&compass_core::image_url::ImageUrl>,
-        title: &str,
-        selected: bool,
-    ) -> Element<'_, Message> {
-        let glyph = url
-            .filter(|_| self.icons)
-            .and_then(|url| self.url_glyphs.get(&url.to_url())?.as_ref());
-        self.glyph_or_initial(glyph, title, selected)
+    ) -> Option<crate::icons::Glyph> {
+        url.filter(|_| self.icons)
+            .and_then(|url| self.url_glyphs.get(&url.to_url())?.clone())
     }
 
     /// An extension command's icon URL, once warmed.
