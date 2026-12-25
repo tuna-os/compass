@@ -1,9 +1,10 @@
 //! What a list view draws beside its rows' words: each row's icon and the
 //! section heading above it, chosen as the Iced views choose them.
 
+use super::row_picture::RowPicture;
 use super::{LauncherApp, Page, RootIcon};
 use crate::icons::Glyph;
-use crate::{apps_page, store_page};
+use crate::{apps_page, fonts_page, store_page};
 
 /// One row's icon and heading, in the order the view's rows come.
 #[derive(Debug, Clone)]
@@ -34,7 +35,94 @@ impl RowArt {
     }
 }
 
+/// One run of a grid view's tiles, under its title.
+#[derive(Debug, Clone)]
+pub struct TileSection {
+    /// The heading above the tiles.
+    pub title: Option<String>,
+    /// How many tiles make a row.
+    pub columns: usize,
+    /// The tiles, in order.
+    pub tiles: Vec<Tile>,
+}
+
+/// One tile of a grid view: its art over its title.
+#[derive(Debug, Clone)]
+pub struct Tile {
+    /// Where it comes in the view's selection order.
+    pub position: usize,
+    /// The name under it.
+    pub title: String,
+    /// What the tile draws.
+    pub picture: RowPicture,
+    /// The font family a text picture is drawn in, when it has its own.
+    pub family: Option<&'static str>,
+}
+
 impl LauncherApp {
+    /// The tiles of a view that is a grid: an extension's, or Browse Fonts.
+    pub(super) fn view_grid(&self) -> Option<Vec<TileSection>> {
+        match &self.page {
+            Page::Fonts(page) if page.status == fonts_page::Status::Ready => {
+                let (title, families) = page.shown();
+                let tiles: Vec<Tile> = families
+                    .iter()
+                    .enumerate()
+                    .map(|(position, family)| {
+                        let preview = compass_core::font_browser::preview(family);
+                        Tile {
+                            position,
+                            title: family.name.clone(),
+                            family: (!preview.family.is_empty())
+                                .then(|| fonts_page::static_family(&family.family)),
+                            picture: RowPicture::Text(preview.glyph),
+                        }
+                    })
+                    .collect();
+                (!tiles.is_empty()).then(|| {
+                    vec![TileSection {
+                        title: Some(title.to_owned()),
+                        columns: compass_core::font_browser::COLUMNS,
+                        tiles,
+                    }]
+                })
+            }
+            Page::Extension(page) if page.alert.is_none() => {
+                let Some(compass_extension_api::View::Grid(_)) = &page.view else {
+                    return None;
+                };
+                let sections = page.list().map_or(&[][..], |list| &list.sections[..]);
+                let grid: Vec<TileSection> = page
+                    .grid_groups()
+                    .into_iter()
+                    .map(|(section, positions)| TileSection {
+                        title: sections.get(section).and_then(|s| s.title.clone()),
+                        columns: page.section_columns(section),
+                        tiles: positions
+                            .into_iter()
+                            .filter_map(|position| {
+                                let &(s, i) = page.shown.get(position)?;
+                                let item = sections.get(s)?.items.get(i)?;
+                                let icon = page
+                                    .icon(s, i)
+                                    .cloned()
+                                    .map_or(RootIcon::Initial, RootIcon::Extension);
+                                Some(Tile {
+                                    position,
+                                    title: item.title.clone(),
+                                    picture: self.row_picture(&icon),
+                                    family: None,
+                                })
+                            })
+                            .collect(),
+                    })
+                    .collect();
+                (!grid.is_empty()).then_some(grid)
+            }
+            _ => None,
+        }
+    }
+
     /// The art of the `count` rows of the view on screen. A view with no
     /// icons of its own gets initials.
     pub(super) fn view_art(&self, count: usize) -> Vec<RowArt> {
@@ -246,5 +334,27 @@ mod tests {
             }))
             .as_deref()
         );
+    }
+
+    #[test]
+    fn browse_fonts_is_a_grid_of_each_family_in_itself() {
+        let mut app = LauncherApp::with_index(compass_core::AppIndex::builder().build());
+        let mut page = fonts_page::FontsPage {
+            status: fonts_page::Status::Ready,
+            ..Default::default()
+        };
+        page.apply(Ok(crate::backend::FontList {
+            fonts: vec![crate::backend::FontListEntry {
+                name: "Example Sans".into(),
+                family: "Example Sans".into(),
+                ..Default::default()
+            }],
+            categories: Vec::new(),
+        }));
+        app.page = Page::Fonts(page);
+        let grid = app.view_grid().expect("a grid");
+        assert_eq!(grid[0].columns, compass_core::font_browser::COLUMNS);
+        assert_eq!(grid[0].tiles[0].title, "Example Sans");
+        assert!(matches!(grid[0].tiles[0].picture, RowPicture::Text(_)));
     }
 }

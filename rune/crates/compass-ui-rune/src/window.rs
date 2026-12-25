@@ -27,7 +27,8 @@ use compass_ui::task::Effect;
 use compass_ui::window::Id;
 use compass_ui::{
     AppFlags, EngineLink, LauncherApp, Message, PanelLine, PanelModel, Question, RootBody,
-    RootFooter, RootListRow, RowArt, RunError, UiCommand, ViewBody, ViewFilter, ViewModel,
+    RootFooter, RootListRow, RowArt, RowPicture, RunError, Tile, TileSection, UiCommand, ViewBody,
+    ViewFilter, ViewModel,
 };
 use futures_util::StreamExt as _;
 use rune::tok::{Family, TextStyle};
@@ -1000,6 +1001,10 @@ fn page(
             view_rows(launcher, items, art, selected, palette, geometry),
             LIST,
         )),
+        ViewBody::Grid { sections, selected } => Some(scrolls(
+            view_tiles(launcher, sections, selected, palette, geometry),
+            LIST,
+        )),
         ViewBody::Document(shown) => Some(scrolls(document(shown, palette, geometry), LIST)),
         ViewBody::Form(shown) => Some(scrolls(form(launcher, shown, palette, geometry), LIST)),
         ViewBody::Settings {
@@ -1084,6 +1089,110 @@ fn page(
         .children(status)
         .children(main)
         .children(footer)
+}
+
+/// How tall a tile's art is, its name under it.
+const TILE_ART: f32 = 72.0;
+
+/// A grid view's tiles, in their sections' rows.
+fn view_tiles(
+    launcher: &Launcher,
+    sections: Vec<TileSection>,
+    selected: usize,
+    palette: &Palette,
+    geometry: &Geometry,
+) -> El {
+    let mut grid = col().w_full().px(6.0).gap(8.0);
+    for section in sections {
+        if let Some(title) = section.title {
+            grid = grid.child(
+                row()
+                    .w_full()
+                    .px(6.0)
+                    .pt(6.0)
+                    .child(text(title).font(type_at(12.0)).color(color(palette.muted))),
+            );
+        }
+        let columns = section.columns.max(1);
+        // Every tile of a row the same width, however long its name is.
+        #[allow(clippy::cast_precision_loss)]
+        let width =
+            (f32::from(geometry.card_width) - 28.0 - 8.0 * (columns - 1) as f32) / columns as f32;
+        let mut tiles = section.tiles.into_iter().peekable();
+        while tiles.peek().is_some() {
+            let mut line = row().w_full().gap(8.0);
+            for tile in tiles.by_ref().take(columns) {
+                let chosen = tile.position == selected;
+                let cell = tile_cell(launcher, tile, chosen, palette, geometry);
+                line = line.child(col().w(width).child(cell));
+            }
+            grid = grid.child(line);
+        }
+    }
+    grid
+}
+
+/// One tile: its art in an outlined square, its name under it.
+fn tile_cell(
+    launcher: &Launcher,
+    tile: Tile,
+    chosen: bool,
+    palette: &Palette,
+    geometry: &Geometry,
+) -> El {
+    let art = match &tile.picture {
+        RowPicture::Text(glyph) => {
+            let mut face = type_at(34.0);
+            if let Some(family) = tile.family.and_then(Family::try_intern) {
+                face.family = family;
+            }
+            text(glyph.clone())
+                .font(face)
+                .color(color(palette.text))
+                .max_lines(1)
+        }
+        picture => launcher
+            .pictures
+            .icon(picture, &tile.title, false, palette, geometry),
+    };
+    let position = tile.position;
+    let shown = col()
+        .w_full()
+        .gap(4.0)
+        .label(tile.title.clone())
+        .on_press(move |launcher: &mut Launcher, tx: &mut Tx| {
+            if let Some(click) = launcher.app.item_click(position) {
+                launcher.send(click);
+            }
+            launcher.finish(tx);
+        })
+        .child(
+            col()
+                .w_full()
+                .h(TILE_ART)
+                .center()
+                .radius(f32::from(geometry.row_radius))
+                .border(
+                    if chosen { 2.0 } else { 1.0 },
+                    color(if chosen {
+                        palette.accent
+                    } else {
+                        palette.border
+                    }),
+                )
+                .child(art),
+        )
+        .child(
+            text(tile.title)
+                .font(type_at(12.0))
+                .color(color(palette.muted))
+                .max_lines(1),
+        );
+    if chosen {
+        shown.key(SELECTED)
+    } else {
+        shown.key(format!("tile-{position}"))
+    }
 }
 
 /// How tall a previewed image is drawn.
@@ -1439,7 +1548,7 @@ fn form(launcher: &Launcher, shown: Form, palette: &Palette, geometry: &Geometry
 
 /// The view's filter: each choice a chip, the one in force filled.
 fn filter_row(filter: ViewFilter, palette: &Palette, geometry: &Geometry) -> El {
-    let mut chips = row().w_full().px(10.0).gap(4.0);
+    let mut chips = row().w_full().px(10.0).gap(4.0).flex_wrap();
     for label in filter.options {
         let chosen = label == filter.chosen;
         let ink = if chosen {
