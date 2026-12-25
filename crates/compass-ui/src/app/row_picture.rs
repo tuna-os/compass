@@ -90,6 +90,12 @@ impl LauncherApp {
         drawn.unwrap_or(RowPicture::Initial)
     }
 
+    /// The builtin icon `name`, for a symbol drawn outside a row.
+    #[must_use]
+    pub fn builtin_picture(&self, name: &str) -> Option<PictureSource> {
+        self.builtin_file(name).map(PictureSource::File)
+    }
+
     fn glyph_picture(&self, glyph: &Glyph) -> Option<RowPicture> {
         match glyph {
             Glyph::Text(text) => Some(RowPicture::Text(text.clone())),

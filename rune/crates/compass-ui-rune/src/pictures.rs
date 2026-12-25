@@ -50,6 +50,15 @@ impl Pictures {
             .clone()
     }
 
+    /// `source`, decoded before this returns: for a surface that nothing
+    /// redraws when the pixels arrive.
+    pub fn ready(&self, source: &PictureSource, points: f32) -> Image {
+        let image = self.image(source, points);
+        // A file that will not decode draws as nothing.
+        let _ = image.wait();
+        image
+    }
+
     /// `source` as large as fits a box `height` tall across the pane.
     pub fn preview(&self, source: &PictureSource, height: f32) -> El {
         let mut previewed = self.previewed.borrow_mut();

@@ -33,9 +33,9 @@ use compass_ui::{
 use futures_util::StreamExt as _;
 use rune::tok::{Family, TextStyle};
 use rune::{
-    Align, App, AppHandle, AppSpec, Availability, Color, Cx, El, ExclusiveZone, KeyEvent,
+    Align, App, AppHandle, AppSpec, Availability, Color, Cx, El, ExclusiveZone, Image, KeyEvent,
     KeyPolicy, OverlayHandle, OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec,
-    ScrollSpec, Side, TextEdit, Tx, WaylandLayer, col, el, row, text, text_input,
+    ScrollSpec, Side, SurfaceFit, TextEdit, Tx, WaylandLayer, col, el, row, text, text_input,
 };
 use rune::{SecretInput, secret_input};
 
@@ -91,11 +91,33 @@ pub type OnHidden = Box<dyn FnOnce(&mut Launcher) + Send>;
 pub struct Pill {
     /// The line of text.
     pub text: String,
-    /// An emoji before it. A builtin icon is not drawn yet.
-    pub icon: Option<String>,
+    /// What is drawn before it.
+    pub icon: Option<PillIcon>,
     family: Family,
     palette: Palette,
 }
+
+/// The pill's icon: an emoji, or a builtin symbol in the text's colour.
+#[derive(Debug, Clone)]
+pub enum PillIcon {
+    /// An emoji.
+    Text(String),
+    /// A decoded symbol.
+    Symbol(Image),
+}
+
+impl PartialEq for PillIcon {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Text(a), Self::Text(b)) => a == b,
+            (Self::Symbol(a), Self::Symbol(b)) => a.id() == b.id(),
+            _ => false,
+        }
+    }
+}
+
+/// How large the pill draws a symbol.
+const PILL_SYMBOL: f32 = 16.0;
 
 /// The HUD: the pill in the middle of its own see-through surface.
 fn pill_view(shown: &Option<Pill>, _: &mut Cx<Option<Pill>>) -> El {
@@ -121,7 +143,16 @@ fn pill_view(shown: &Option<Pill>, _: &mut Cx<Option<Pill>>) -> El {
             ..color(pill.palette.surface)
         })
         .border(1.0, color(pill.palette.border))
-        .children(pill.icon.clone().map(line))
+        .children(pill.icon.as_ref().map(|icon| {
+            match icon {
+                PillIcon::Text(glyph) => line(glyph.clone()),
+                PillIcon::Symbol(image) => el()
+                    .w(PILL_SYMBOL)
+                    .h(PILL_SYMBOL)
+                    .pixels_fit(image.pixels(), SurfaceFit::Fit)
+                    .pixels_tint(color(pill.palette.text)),
+            }
+        }))
         .child(col().min_w(0.0).child(line(pill.text.clone())));
     col().w_full().h_full().center().child(drawn)
 }
@@ -624,9 +655,16 @@ impl Launcher {
         let Some(content) = self.app.hud_content() else {
             return;
         };
+        let icon = content.icon.as_deref().and_then(|icon| {
+            if !content.icon_is_builtin() {
+                return Some(PillIcon::Text(icon.to_owned()));
+            }
+            let source = self.app.builtin_picture(icon)?;
+            Some(PillIcon::Symbol(self.pictures.ready(&source, PILL_SYMBOL)))
+        });
         let pill = Pill {
             text: content.text.clone(),
-            icon: content.icon.clone().filter(|_| !content.icon_is_builtin()),
+            icon,
             family: self
                 .app
                 .font_family()
