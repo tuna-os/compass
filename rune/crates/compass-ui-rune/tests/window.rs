@@ -11,6 +11,7 @@ use compass_ui::{
 use compass_ui_rune::window::{
     CARD, PANEL_FIELD, PANEL_SELECTED, QUESTION, SEARCH_FIELD, SELECTED,
 };
+use rune::PointerButton;
 use rune::{Key, KeyEvent, Mods};
 use support::{OUTPUT, World};
 
@@ -376,4 +377,32 @@ fn copying_an_answer_puts_the_hud_up_until_its_time_is_out() {
     world.until("the HUD to go", |world| {
         world.compositor.overlay().hud.is_none()
     });
+}
+
+#[test]
+fn a_click_beside_the_card_closes_the_launcher_and_one_on_it_does_not() {
+    let mut world = World::driven(
+        AppFlags {
+            close_on_focus_loss: true,
+            ..AppFlags::default()
+        },
+        true,
+    );
+    world.runtime.state.command(UiCommand::Show);
+    world.until("shown", |world| world.runtime.state.app().is_visible());
+    world.runtime.frame(0.1);
+    let click = |world: &mut World, x: f32, y: f32| {
+        world.runtime.pointer_move(x, y);
+        world.runtime.frame(0.1);
+        world.runtime.button_down(x, y, PointerButton::Primary);
+        world.runtime.frame(0.1);
+        world.runtime.button_up(x, y, PointerButton::Primary);
+        world.compositor.catch_up(&mut world.runtime.state);
+        world.deliver();
+    };
+    let (width, height) = support::OUTPUT;
+    click(&mut world, width / 2.0, height / 2.0);
+    assert!(world.runtime.state.app().is_visible(), "on the card");
+    click(&mut world, 200.0, height / 2.0);
+    world.until("hidden", |world| !world.runtime.state.app().is_visible());
 }
