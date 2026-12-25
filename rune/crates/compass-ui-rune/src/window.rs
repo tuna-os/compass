@@ -882,15 +882,20 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
         .placeholder(app.field().0, color(palette.muted))
         .on_edit(Launcher::field)
         .on_input_key(on_key);
-    let field = row()
-        .w_full()
-        .h(f32::from(geometry.field_height))
-        .px(14.0)
-        .center_y()
-        .radius(f32::from(geometry.field_radius))
-        .fill(color(palette.field))
-        .border(1.0, color(palette.border))
-        .child(input);
+    // Where no field shows, it is still there to take the keys.
+    let field = if app.shows_search_field() {
+        row()
+            .w_full()
+            .h(f32::from(geometry.field_height))
+            .px(14.0)
+            .center_y()
+            .radius(f32::from(geometry.field_radius))
+            .fill(color(palette.field))
+            .border(1.0, color(palette.border))
+            .child(input)
+    } else {
+        row().w_full().h(0.0).clip_rounded(0.0).child(input)
+    };
     let (card_width, card_max_height) = app.card_size();
     #[allow(clippy::cast_precision_loss)]
     let (card_width, card_max_height) = (card_width as f32, card_max_height as f32);

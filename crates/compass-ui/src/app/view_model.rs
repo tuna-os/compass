@@ -191,6 +191,13 @@ impl LauncherApp {
         })
     }
 
+    /// Whether the search field is drawn: not on the first-run flow, which has
+    /// nothing to search.
+    #[must_use]
+    pub fn shows_search_field(&self) -> bool {
+        !matches!(self.page, Page::Onboarding(_))
+    }
+
     /// Narrows the view to the filter's `label`.
     pub fn filter_press(&mut self, label: &str) -> Task<Message> {
         let label = label.to_owned();
