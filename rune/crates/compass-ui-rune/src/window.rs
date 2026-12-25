@@ -85,6 +85,46 @@ pub type OnPresented = Box<dyn FnOnce(&mut Launcher, bool) + Send>;
 /// What a surface calls once it has gone.
 pub type OnHidden = Box<dyn FnOnce(&mut Launcher) + Send>;
 
+/// What the HUD's pill says, and in what colours.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pill {
+    /// The line of text.
+    pub text: String,
+    /// An emoji before it. A builtin icon is not drawn yet.
+    pub icon: Option<String>,
+    family: Family,
+    palette: Palette,
+}
+
+/// The HUD: the pill in the middle of its own see-through surface.
+fn pill_view(shown: &Option<Pill>, _: &mut Cx<Option<Pill>>) -> El {
+    let Some(pill) = shown else {
+        return el();
+    };
+    FAMILY.set(pill.family);
+    let line = |contents: String| {
+        text(contents)
+            .font(type_at(13.0))
+            .color(color(pill.palette.text))
+            .max_lines(1)
+    };
+    let drawn = row()
+        .gap(5.0)
+        .px(15.0)
+        .py(10.0)
+        .max_w(300.0)
+        .center_y()
+        .radius(999.0)
+        .fill(Color {
+            a: 0.9,
+            ..color(pill.palette.surface)
+        })
+        .border(1.0, color(pill.palette.border))
+        .children(pill.icon.clone().map(line))
+        .child(col().min_w(0.0).child(line(pill.text.clone())));
+    col().w_full().h_full().center().child(drawn)
+}
+
 /// What the launcher asks of the surface it is drawn on: the part of Rune's
 /// overlay it uses, so a test can stand in for the compositor.
 pub trait Surface: Send {
@@ -101,12 +141,18 @@ pub trait Surface: Send {
     fn failure(&self) -> Option<String>;
     /// Ends the process.
     fn quit(&self);
+    /// Puts `pill` up over the desktop, or changes what it says. It takes
+    /// neither the keyboard nor the pointer.
+    fn show_hud(&self, pill: Pill);
+    /// Takes the pill down.
+    fn hide_hud(&self);
 }
 
 /// Rune's end of the window.
 struct Window {
     overlay: OverlayHandle<Launcher>,
     app: AppHandle<()>,
+    hud: OverlayHandle<Option<Pill>>,
 }
 
 impl Surface for Window {
@@ -134,6 +180,15 @@ impl Surface for Window {
 
     fn quit(&self) {
         self.app.quit();
+    }
+
+    fn show_hud(&self, pill: Pill) {
+        self.hud.update(move |shown, _| *shown = Some(pill));
+        self.hud.show();
+    }
+
+    fn hide_hud(&self) {
+        self.hud.hide();
     }
 }
 
@@ -191,6 +246,9 @@ pub struct Launcher {
     pictures: Pictures,
     /// Sends the second's tick while the clock shows.
     clock: Option<tokio::task::AbortHandle>,
+    /// The HUD's surface as the state knows it, and what is on it.
+    hud: Option<(Id, Option<Pill>)>,
+    hud_ticker: Option<tokio::task::AbortHandle>,
     /// What the next frame's [`Tx`] has to do.
     reveal: bool,
     clipboard: Option<String>,
@@ -240,7 +298,10 @@ impl Launcher {
         let link = flags.link.clone();
         let onboarding = flags.onboarding.clone();
         let hidden = flags.start_hidden && flags.link.is_some();
-        let (mut app, task) = app(flags);
+        let (app, task) = app(flags);
+        // The launcher needs a layer shell, so there is always somewhere to
+        // put the HUD.
+        let mut app = app.with_hud(true);
         app.first_run(onboarding, hidden);
         let mut query = TextEdit::new("");
         query.focused = true;
@@ -259,6 +320,8 @@ impl Launcher {
             pictures: Pictures::new(Arc::clone(&post)),
             post,
             clock: None,
+            hud: None,
+            hud_ticker: None,
             reveal: false,
             clipboard: None,
             fatal: Arc::default(),
@@ -380,6 +443,7 @@ impl Launcher {
         }
         self.follow_panel();
         self.follow_form();
+        self.follow_hud();
         self.keep_time();
     }
 
@@ -522,6 +586,20 @@ impl Launcher {
     fn perform(&mut self, effect: Effect) {
         match effect {
             Effect::OpenWindow { id, .. } => self.open(id),
+            Effect::OpenHud(id) => {
+                self.hud = Some((id, None));
+                self.follow_hud();
+                self.tick_hud();
+            }
+            Effect::CloseWindow(id) if self.hud.as_ref().is_some_and(|(hud, _)| *hud == id) => {
+                self.hud = None;
+                if let Some(ticker) = self.hud_ticker.take() {
+                    ticker.abort();
+                }
+                if let Some(surface) = &self.surface {
+                    surface.hide_hud();
+                }
+            }
             Effect::CloseWindow(id) => self.close(id),
             Effect::Reveal { .. } | Effect::ScrollToStart(_) => self.reveal = true,
             Effect::WriteClipboard(contents) => self.clipboard = Some(contents),
@@ -535,6 +613,50 @@ impl Launcher {
             // are not ported.
             _ => {}
         }
+    }
+
+    /// Puts what the HUD says now on its surface, when that has changed.
+    fn follow_hud(&mut self) {
+        let Some((_, shown)) = &mut self.hud else {
+            return;
+        };
+        let Some(content) = self.app.hud_content() else {
+            return;
+        };
+        let pill = Pill {
+            text: content.text.clone(),
+            icon: content.icon.clone().filter(|_| !content.icon_is_builtin()),
+            family: self
+                .app
+                .font_family()
+                .and_then(Family::try_intern)
+                .unwrap_or_default(),
+            palette: self.app.card_palette(),
+        };
+        if shown.as_ref() != Some(&pill) {
+            if let Some(surface) = &self.surface {
+                surface.show_hud(pill.clone());
+            }
+            *shown = Some(pill);
+        }
+    }
+
+    /// Tells the state the time while the HUD is up, so it closes on time.
+    fn tick_hud(&mut self) {
+        if self.hud_ticker.is_some() {
+            return;
+        }
+        let post = Arc::clone(&self.post);
+        let ticking = self.runtime.spawn(async move {
+            let mut every = tokio::time::interval(std::time::Duration::from_millis(100));
+            loop {
+                every.tick().await;
+                post(vec![Step::Deliver(Message::HudTick(
+                    std::time::Instant::now(),
+                ))]);
+            }
+        });
+        self.hud_ticker = Some(ticking.abort_handle());
     }
 
     fn open(&mut self, id: Id) {
@@ -1628,10 +1750,21 @@ pub fn run(flags: AppFlags) -> Result<(), RunError> {
         .args([])
         .windowless();
     let overlay = app.overlay(overlay_spec, launcher);
+    let hud_spec = OverlaySpec::new(compass_ui::hud::NAMESPACE, (0.0, 0.0), pill_view)
+        .options(OverlayOptions {
+            placement: Some(OverlayPlacement::FullScreen),
+            keys: KeyPolicy::None,
+            input: OverlayInput::None,
+            ..OverlayOptions::default()
+        })
+        .wayland_layer(WaylandLayer::Top)
+        .exclusive_zone(ExclusiveZone::None);
+    let hud = app.overlay(hud_spec, None);
     *target.lock().unwrap_or_else(PoisonError::into_inner) = Some(overlay.clone());
     let window = Window {
         overlay: overlay.clone(),
         app: app.handle(),
+        hud,
     };
     let started = Arc::new(AtomicBool::new(false));
     let running = Arc::clone(&started);

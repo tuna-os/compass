@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use compass_ui::keys::{Key, KeyEvent, Modifiers, Named};
 use compass_ui::{AppFlags, EngineLink, Message, UiOutcome};
 use compass_ui_rune::tasks::{Post, Step};
-use compass_ui_rune::window::{Launcher, OnHidden, OnPresented, Surface, view};
+use compass_ui_rune::window::{Launcher, OnHidden, OnPresented, Pill, Surface, view};
 use rune::{Env, Runtime};
 use tokio::sync::mpsc;
 
@@ -26,6 +26,8 @@ pub struct Overlay {
     discarded: Vec<OnPresented>,
     hidden: Vec<OnHidden>,
     pub quit: bool,
+    /// What the HUD says, while it is up.
+    pub hud: Option<String>,
 }
 
 impl Overlay {
@@ -86,6 +88,14 @@ impl Surface for Compositor {
 
     fn quit(&self) {
         self.overlay().quit = true;
+    }
+
+    fn show_hud(&self, pill: Pill) {
+        self.overlay().hud = Some(pill.text);
+    }
+
+    fn hide_hud(&self) {
+        self.overlay().hud = None;
     }
 }
 

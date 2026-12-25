@@ -356,3 +356,24 @@ fn the_first_run_flow_is_what_a_new_launcher_shows() {
         .map(|model| model.body);
     assert!(matches!(body, Some(ViewBody::Form(_))), "{body:?}");
 }
+
+#[test]
+fn copying_an_answer_puts_the_hud_up_until_its_time_is_out() {
+    // Only a launcher that stays resident has anything to show one from.
+    let mut world = World::driven(AppFlags::default(), true);
+    world.runtime.state.command(UiCommand::Show);
+    world.until("shown", |world| world.runtime.state.app().is_visible());
+    world.runtime.frame(0.1);
+    press(&mut world, Key::Text("6*7".into()));
+    world.until("the answer", |world| !titles(world).is_empty());
+    press(&mut world, Key::Enter);
+    world.until("the HUD", |world| world.compositor.overlay().hud.is_some());
+    assert_eq!(
+        world.compositor.overlay().hud.as_deref(),
+        Some("Answer copied to clipboard")
+    );
+    assert!(!world.runtime.state.app().is_visible());
+    world.until("the HUD to go", |world| {
+        world.compositor.overlay().hud.is_none()
+    });
+}

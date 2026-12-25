@@ -210,10 +210,8 @@ pub(crate) fn iced_resize(id: window::Id, size: iced::Size) -> iced::Task<Messag
 /// `HudWindowLayerShell.qml`. Nothing on a toplevel presentation, which has
 /// no HUD (`crate::hud`).
 pub(crate) fn open_hud(id: window::Id) -> Task<Message> {
-    match presentation() {
-        Presentation::LayerShell => Task::Effect(Effect::OpenHud(id)),
-        Presentation::Toplevel => Task::none(),
-    }
+    // Only asked for where `crate::hud::HudState` has a HUD to show.
+    Task::Effect(Effect::OpenHud(id))
 }
 
 /// [`open_hud`] as Iced carries it out.
