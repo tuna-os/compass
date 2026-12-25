@@ -331,6 +331,15 @@ impl Launcher {
         let onboarding = flags.onboarding.clone();
         let hidden = flags.start_hidden && flags.link.is_some();
         let (app, task) = app(flags);
+        // What a screen reader asks of the tree the state publishes.
+        if let Some(mut requests) = compass_ui::accessibility::take_requests() {
+            let post = Arc::clone(&post);
+            runtime.spawn(async move {
+                while let Some(request) = requests.recv().await {
+                    post(vec![Step::Deliver(Message::Accessibility(request))]);
+                }
+            });
+        }
         // The launcher needs a layer shell, so there is always somewhere to
         // put the HUD.
         let mut app = app.with_hud(true);
@@ -722,6 +731,9 @@ impl Launcher {
             });
             launcher.watch(id);
             launcher.send(Message::Opened(id));
+            // The surface takes the keyboard exclusively, and Rune does not
+            // report focus: a screen reader is told the window has it.
+            launcher.send(Message::WindowFocusChanged(true));
             launcher.send(Message::FrameDrawn);
         }));
     }

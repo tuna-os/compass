@@ -500,16 +500,16 @@ fn run_on(cli: Cli, front_end: Option<FrontEnd>) -> Result<ExitCode> {
             ..compass_ui::AppFlags::default()
         };
 
+        // The window's accessibility tree on AT-SPI (ADR-0022 §1), for
+        // either surface and either front end. It watches the session bus from
+        // the first window on, and exports nothing until assistive technology
+        // turns accessibility on.
+        compass_ui::accessibility::install(Box::new(compass_a11y_linux::AtspiTree::new()));
+
         if let Some(front_end) = front_end {
             front_end(flags, launcher_surface())?;
             return Ok(ExitCode::from(EXIT_OK));
         }
-
-        // The window's accessibility tree on AT-SPI (ADR-0022 §1), for
-        // either surface. It watches the session bus from the first window
-        // on, and exports nothing until assistive technology turns
-        // accessibility on.
-        compass_ui::accessibility::install(Box::new(compass_a11y_linux::AtspiTree::new()));
 
         // The surface: a layer surface on the wlroots family, an
         // `xdg_toplevel` everywhere else, and always on GNOME.

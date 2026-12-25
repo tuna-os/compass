@@ -142,8 +142,8 @@ of the three `unsafe` exceptions, go with it.
   the status bar with its clock, the action panel, the confirm questions, and, as rows with their icons and section headings, every list,
   text view and preference, argument or extension form. It takes `Dmenu`, `Launch` and `Deeplink` as Iced does, and follows
   later changes to the appearance, text size and `compass.json`. It draws the settings as a sidebar and a form, and
-  the first-run flow as a form. It uses the configured font. It shows the HUD, without its builtin icon. It does not yet describe
-  anything to a screen reader.
+  the first-run flow as a form. It uses the configured font. It shows the HUD with its icon. It describes itself to a screen
+  reader through the same tree as the Iced launcher; the Orca gate has not run on it.
 
 ## What would change this
 
