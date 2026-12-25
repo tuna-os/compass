@@ -27,7 +27,7 @@ use compass_ui::task::Effect;
 use compass_ui::window::Id;
 use compass_ui::{
     AppFlags, EngineLink, LauncherApp, Message, PanelLine, PanelModel, Question, RootBody,
-    RootFooter, RootListRow, RunError, UiCommand, ViewBody, ViewModel,
+    RootFooter, RootListRow, RunError, UiCommand, ViewBody, ViewFilter, ViewModel,
 };
 use futures_util::StreamExt as _;
 use rune::tok::{Family, TextStyle};
@@ -966,7 +966,26 @@ fn page(
                 .wrap(),
         )
     });
-    let room = room - status.as_ref().map_or(0.0, |_| STATUS_LINE);
+    let filter = model
+        .filter
+        .map(|filter| filter_row(filter, palette, geometry));
+    let footer = model.footer.map(|footer| {
+        let mark = if footer.failure { "⚠ " } else { "" };
+        row().w_full().px(12.0).py(4.0).child(
+            text(format!("{mark}{}", footer.text))
+                .font(type_at(12.0))
+                .color(color(palette.text))
+                .w_full()
+                .wrap(),
+        )
+    });
+    let lines = [status.is_some(), filter.is_some(), footer.is_some()];
+    let room = room
+        - lines
+            .iter()
+            .filter(|line| **line)
+            .map(|_| STATUS_LINE)
+            .sum::<f32>();
     let scrolls = |el: El, key: &'static str| {
         el.key(key).max_h(room).scroll(ScrollSpec {
             stick_bottom: false,
@@ -1080,7 +1099,12 @@ fn page(
         ),
         (main, _) => main,
     };
-    col().w_full().children(status).children(main)
+    col()
+        .w_full()
+        .children(filter)
+        .children(status)
+        .children(main)
+        .children(footer)
 }
 
 /// One row of a view: a title and what describes it.
@@ -1384,6 +1408,37 @@ fn form(launcher: &Launcher, shown: Form, palette: &Palette, geometry: &Geometry
         });
     }
     column
+}
+
+/// The view's filter: each choice a chip, the one in force filled.
+fn filter_row(filter: ViewFilter, palette: &Palette, geometry: &Geometry) -> El {
+    let mut chips = row().w_full().px(10.0).gap(4.0);
+    for label in filter.options {
+        let chosen = label == filter.chosen;
+        let ink = if chosen {
+            palette.selection_text
+        } else {
+            palette.muted
+        };
+        let pressed = label.clone();
+        let chip = row()
+            .px(8.0)
+            .py(2.0)
+            .radius(f32::from(geometry.row_radius))
+            .label(label.clone())
+            .on_press(move |launcher: &mut Launcher, tx: &mut Tx| {
+                let task = launcher.app.filter_press(&pressed);
+                launcher.run(task);
+                launcher.finish(tx);
+            })
+            .child(text(label).font(type_at(12.0)).color(color(ink)));
+        chips = chips.child(if chosen {
+            chip.fill(color(palette.selection))
+        } else {
+            chip
+        });
+    }
+    chips
 }
 
 /// A question in the list's place. Enter and Escape answer it.

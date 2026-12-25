@@ -96,7 +96,7 @@ pub use question::Question;
 pub use root_model::{RootBody, RootFooter, RootIcon, RootListRow};
 pub use row_picture::{PictureSource, RowPicture, Symbol};
 pub use view_art::RowArt;
-pub use view_model::{ViewBody, ViewModel};
+pub use view_model::{ViewBody, ViewFilter, ViewFooter, ViewModel};
 mod runtime;
 mod scripts;
 mod search;

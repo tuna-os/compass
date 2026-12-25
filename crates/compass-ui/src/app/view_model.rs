@@ -4,6 +4,7 @@
 
 use super::view_art::RowArt;
 use super::{LauncherApp, Page};
+use crate::clipboard_page;
 use crate::message::Message;
 use crate::preferences_page::{FieldKey, FieldValue};
 use crate::semantics::{Body, Dialog, Document, FieldKind, FieldTarget, Form, Item, List};
@@ -49,6 +50,28 @@ pub struct ViewModel {
     pub body: ViewBody,
     /// The pane beside the rows.
     pub detail: Option<Document>,
+    /// The view's own filter, above the rows: the clipboard's kinds.
+    pub filter: Option<ViewFilter>,
+    /// A line under the rows: an extension's toast.
+    pub footer: Option<ViewFooter>,
+}
+
+/// One choice of several that narrows a view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViewFilter {
+    /// The choices, by their label.
+    pub options: Vec<String>,
+    /// The one in force.
+    pub chosen: String,
+}
+
+/// An extension's toast.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViewFooter {
+    /// Its title and message.
+    pub text: String,
+    /// Whether it reports a failure.
+    pub failure: bool,
 }
 
 impl LauncherApp {
@@ -86,7 +109,46 @@ impl LauncherApp {
             status: described.status,
             body,
             detail: described.detail,
+            filter: self.view_filter(),
+            footer: self.view_footer(),
         })
+    }
+
+    fn view_filter(&self) -> Option<ViewFilter> {
+        let Page::Clipboard(page) = &self.page else {
+            return None;
+        };
+        Some(ViewFilter {
+            options: clipboard_page::KIND_FILTERS
+                .iter()
+                .map(|(label, _, _)| (*label).to_owned())
+                .collect(),
+            chosen: clipboard_page::filter_for_kind(page.kind).0.to_owned(),
+        })
+    }
+
+    pub(super) fn view_footer(&self) -> Option<ViewFooter> {
+        let Page::Extension(page) = &self.page else {
+            return None;
+        };
+        let toast = page.toast.as_ref()?;
+        let mut text = toast.title.clone();
+        if !toast.message.is_empty() {
+            text.push_str(" — ");
+            text.push_str(&toast.message);
+        }
+        if toast.animated {
+            text.push('…');
+        }
+        Some(ViewFooter {
+            text,
+            failure: toast.failure,
+        })
+    }
+
+    /// Narrows the view to the filter's `label`.
+    pub fn filter_press(&mut self, label: &str) -> Task<Message> {
+        self.update(Message::ClipboardKindChanged(label.to_owned()))
     }
 
     /// The extension form's field the keyboard is on: where Tab left it, or
@@ -417,5 +479,20 @@ mod tests {
             .expect("a control");
         let _ = app.control_press(at, None);
         assert_eq!(shown(&app).1.focused, Some(at));
+    }
+
+    #[test]
+    fn the_clipboard_has_a_filter_that_a_press_narrows() {
+        let mut app = LauncherApp::with_index(compass_core::AppIndex::builder().build());
+        app.page = Page::Clipboard(Default::default());
+        let chosen = |app: &LauncherApp| {
+            app.view_model()
+                .and_then(|model| model.filter)
+                .expect("a filter")
+                .chosen
+        };
+        assert_eq!(chosen(&app), "All");
+        let _ = app.filter_press("Images");
+        assert_eq!(chosen(&app), "Images");
     }
 }
