@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use compass_ui::design::{Geometry, Palette, Rgb};
-use compass_ui::{PictureSource, RootListRow, RowPicture, Symbol};
+use compass_ui::{PictureSource, RowPicture, Symbol};
 use rune::{Color, El, Image, ImageCache, SurfaceFit, col, el, row, text};
 
 use crate::tasks::Post;
@@ -64,12 +64,13 @@ impl Pictures {
     pub fn icon(
         &self,
         picture: &RowPicture,
-        entry: &RootListRow,
+        title: &str,
+        selected: bool,
         palette: &Palette,
         geometry: &Geometry,
     ) -> El {
         let side = f32::from(geometry.icon_size);
-        let ink = if entry.selected {
+        let ink = if selected {
             palette.selection_text
         } else {
             palette.text
@@ -87,8 +88,7 @@ impl Pictures {
             RowPicture::Swatch(fill) => slot.radius(side * 0.25).fill(color(*fill)),
             RowPicture::Text(glyph) => slot.child(letters(glyph.clone())),
             RowPicture::Initial => {
-                let first = entry
-                    .title
+                let first = title
                     .chars()
                     .next()
                     .map_or_else(String::new, |first| first.to_uppercase().to_string());

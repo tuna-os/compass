@@ -139,7 +139,7 @@ of the three `unsafe` exceptions, go with it.
 - `the_seam_holds` reads the manifests of both workspaces.
 - The Rune window draws `LauncherApp`'s state, the one Iced draws: both take the root list from
   `LauncherApp::root_body`. Step 3 has ported the root list and its icons (without the shadow under a tile's glyph),
-  the status bar with its clock, the action panel, the confirm questions, and, as plain rows and text, every list,
+  the status bar with its clock, the action panel, the confirm questions, and, as rows with their icons and section headings, every list,
   text view and preference, argument or extension form. It takes `Dmenu`, `Launch` and `Deeplink` as Iced does, and follows
   later changes to the appearance, text size and `compass.json`. It draws the settings as a sidebar and a form, and
   the first-run flow as a form. It uses the configured font. It does not yet show a HUD, or describe anything to a

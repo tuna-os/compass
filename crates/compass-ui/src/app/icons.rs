@@ -297,7 +297,7 @@ impl LauncherApp {
     }
 
     /// The application a window belongs to, when the engine recognised it.
-    fn window_app(&self, window: &crate::backend::WindowRow) -> Option<&AppItem> {
+    pub(super) fn window_app(&self, window: &crate::backend::WindowRow) -> Option<&AppItem> {
         if !window.app_known {
             return None;
         }

@@ -2,6 +2,7 @@
 //! the description assistive technology is given
 //! ([`crate::semantics`]), which a front end can draw as rows and text.
 
+use super::view_art::RowArt;
 use super::{LauncherApp, Page};
 use crate::message::Message;
 use crate::preferences_page::{FieldKey, FieldValue};
@@ -10,12 +11,14 @@ use crate::settings_page::{Control, SettingsMessage, alias_key};
 use crate::task::Task;
 
 /// What the card shows under the search field on a view.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum ViewBody {
     /// Rows to choose from.
     Rows {
         /// The rows, in order.
         items: Vec<Item>,
+        /// Each row's icon and heading, in the same order.
+        art: Vec<RowArt>,
         /// The selected one.
         selected: Option<usize>,
     },
@@ -38,7 +41,7 @@ pub enum ViewBody {
 }
 
 /// A view as rows or text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ViewModel {
     /// What the view says about itself: loading, empty, failed, a count.
     pub status: Option<String>,
@@ -59,6 +62,7 @@ impl LauncherApp {
         let described = self.semantics();
         let body = match described.body {
             Body::List(list) => ViewBody::Rows {
+                art: self.view_art(list.items.len()),
                 items: list.items,
                 selected: list.selected,
             },
