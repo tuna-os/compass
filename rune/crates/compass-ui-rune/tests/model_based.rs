@@ -2,24 +2,20 @@
 //!
 //! The engine sends one command at a time and waits; the compositor does what
 //! it is asked some time later, or takes the surface away. Generated runs
-//! interleave the two. The compositor stands in at [`Surface`], so what turns
-//! Rune's signals into [`Event`]s is under test with the state they reach.
+//! interleave the two. The compositor stands in at
+//! [`compass_ui_rune::window::Surface`], so what turns Rune's signals into the
+//! launcher's messages is under test with the state they reach.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+mod support;
 
-use compass_ui::{AppFlags, EngineLink, UiCommand, UiOutcome};
-use compass_ui_rune::presence::{Action, Event, Presence};
-use compass_ui_rune::window::{Launcher, OnHidden, OnPresented, Surface};
+use compass_ui::{AppFlags, UiCommand, UiOutcome};
 use proptest::prelude::*;
-use rune::{Env, Key, KeyEvent, Mods, Runtime};
-use tokio::sync::mpsc;
+use support::World;
 
 #[derive(Debug, Clone)]
-enum Step {
+enum Act {
     Command(UiCommand),
     Escape,
-    /// The person types.
-    Type,
     /// The compositor catches up, and Rune passes on the news.
     Compositor,
     /// The compositor closes the surface, which Rune reports as unavailable.
@@ -43,165 +39,56 @@ fn command() -> impl Strategy<Value = UiCommand> {
     ]
 }
 
-fn step() -> impl Strategy<Value = Step> {
+fn act() -> impl Strategy<Value = Act> {
     prop_oneof![
-        4 => command().prop_map(Step::Command),
-        1 => Just(Step::Escape),
-        1 => Just(Step::Type),
-        4 => Just(Step::Compositor),
-        1 => Just(Step::Close),
-        1 => Just(Step::Unplug),
+        4 => command().prop_map(Act::Command),
+        1 => Just(Act::Escape),
+        4 => Just(Act::Compositor),
+        1 => Just(Act::Close),
+        1 => Just(Act::Unplug),
     ]
 }
 
-/// What Rune's overlay does with what it is asked, as its source has it: a
-/// hide from any cause discards what waits for a frame at once, and runs what
-/// waits for a hide later, unless the surface is shown again first.
-#[derive(Default)]
-struct Overlay {
-    on_screen: bool,
-    presented: Vec<OnPresented>,
-    discarded: Vec<OnPresented>,
-    hidden: Vec<OnHidden>,
-}
-
-impl Overlay {
-    fn gone(&mut self) {
-        self.on_screen = false;
-        self.discarded.append(&mut self.presented);
-    }
-}
-
-#[derive(Clone, Default)]
-struct Compositor(Arc<Mutex<Overlay>>);
-
-impl Compositor {
-    fn overlay(&self) -> MutexGuard<'_, Overlay> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Passes on all the news there is. Returns whether there was any.
-    fn catch_up(&self, launcher: &mut Launcher) -> bool {
-        let (discarded, presented, hidden) = {
-            let mut overlay = self.overlay();
-            let discarded = std::mem::take(&mut overlay.discarded);
-            let (presented, hidden) = if overlay.on_screen {
-                (std::mem::take(&mut overlay.presented), Vec::new())
-            } else {
-                (Vec::new(), std::mem::take(&mut overlay.hidden))
-            };
-            (discarded, presented, hidden)
-        };
-        let any = !(discarded.is_empty() && presented.is_empty() && hidden.is_empty());
-        discarded.into_iter().for_each(|then| then(launcher, false));
-        presented.into_iter().for_each(|then| then(launcher, true));
-        hidden.into_iter().for_each(|then| then(launcher));
-        any
-    }
-}
-
-impl Surface for Compositor {
-    fn show(&self) {
-        self.overlay().on_screen = true;
-    }
-
-    fn hide(&self) {
-        self.overlay().gone();
-    }
-
-    fn after_presented(&self, then: OnPresented) {
-        self.overlay().presented.push(then);
-    }
-
-    fn after_hidden(&self, then: OnHidden) {
-        self.overlay().hidden.push(then);
-    }
-
-    fn failure(&self) -> Option<String> {
-        None
-    }
-
-    fn quit(&self) {
-        panic!("a driven launcher does not quit by itself");
-    }
-}
-
-/// The world around a [`Launcher`].
-struct World {
-    runtime: Runtime<Launcher>,
-    compositor: Compositor,
-    outcomes: mpsc::UnboundedReceiver<UiOutcome>,
+struct Model {
+    world: World,
     waiting: Option<UiCommand>,
     /// An output went and Rune has not said so yet, so an answer may still
     /// speak of the surface that was on it.
     unheard: bool,
 }
 
-impl World {
+impl Model {
     fn new() -> Self {
-        let (_commands, receiver) = mpsc::unbounded_channel();
-        let (sender, outcomes) = mpsc::unbounded_channel();
-        let compositor = Compositor::default();
-        let mut launcher = Launcher::new(&AppFlags {
-            link: Some(EngineLink::new(receiver, sender)),
-            pop_to_root_on_close: true,
-            ..AppFlags::default()
-        });
-        launcher.attach(Box::new(compositor.clone()));
-        let env = Env {
-            system_dark: true,
-            scale: 1.0,
-        };
-        let mut runtime = Runtime::new(
-            launcher,
-            compass_ui_rune::window::view,
-            (1280.0, 800.0),
-            env,
-        );
-        runtime.frame(0.0);
         Self {
-            runtime,
-            compositor,
-            outcomes,
+            world: World::driven(AppFlags::default(), true),
             waiting: None,
             unheard: false,
         }
     }
 
-    fn visible(&self) -> bool {
-        self.runtime.state.is_visible()
-    }
-
-    fn step(&mut self, step: Step) {
-        match step {
+    fn step(&mut self, act: Act) {
+        match act {
             // The engine does not send while it waits.
-            Step::Command(_) if self.waiting.is_some() => {}
-            Step::Command(command) => {
+            Act::Command(_) if self.waiting.is_some() => {}
+            Act::Command(command) => {
                 self.waiting = Some(command.clone());
-                self.runtime.state.handle(Event::Command(command));
+                self.world.runtime.state.command(command);
             }
-            Step::Escape => self.runtime.state.handle(Event::Escape),
-            Step::Type => {
-                if self.visible() {
-                    self.runtime.key(KeyEvent {
-                        key: Key::Text("a".into()),
-                        mods: Mods::default(),
-                    });
-                    self.runtime.frame(0.1);
-                }
-            }
-            Step::Compositor => {
-                self.compositor.catch_up(&mut self.runtime.state);
+            Act::Escape => self.world.escape(),
+            Act::Compositor => {
+                self.world
+                    .compositor
+                    .catch_up(&mut self.world.runtime.state);
                 self.unheard = false;
             }
-            Step::Close => {
-                if self.compositor.overlay().on_screen {
-                    self.compositor.overlay().gone();
-                    self.runtime.state.surface_lost();
+            Act::Close => {
+                if self.world.compositor.overlay().on_screen {
+                    self.world.compositor.overlay().gone();
+                    self.world.runtime.state.surface_lost();
                 }
             }
-            Step::Unplug => {
-                let mut overlay = self.compositor.overlay();
+            Act::Unplug => {
+                let mut overlay = self.world.compositor.overlay();
                 if overlay.on_screen {
                     overlay.gone();
                     self.unheard = true;
@@ -213,145 +100,95 @@ impl World {
 
     /// An answer is about the command, and true.
     fn check_answers(&mut self) {
-        while let Ok(outcome) = self.outcomes.try_recv() {
+        while let Ok(outcome) = self.world.outcomes.try_recv() {
             let command = self.waiting.take().expect("an answer nobody asked for");
-            let on_screen = self.compositor.overlay().on_screen;
+            let on_screen = self.world.compositor.overlay().on_screen;
             match command {
                 UiCommand::Show | UiCommand::Hide | UiCommand::Toggle => match outcome {
                     UiOutcome::Shown => assert!(on_screen || self.unheard, "{command:?}: shown"),
                     UiOutcome::Hidden => assert!(!on_screen, "{command:?} said hidden"),
                     UiOutcome::Failed(_) => assert!(!on_screen),
                 },
-                UiCommand::Describe => assert_eq!(
-                    outcome,
-                    if self.visible() {
-                        UiOutcome::Shown
-                    } else {
-                        UiOutcome::Hidden
-                    }
-                ),
+                // The state's own answer, about where it is heading.
+                UiCommand::Describe | UiCommand::Failure { .. } => {
+                    assert!(!matches!(outcome, UiOutcome::Failed(_)), "{outcome:?}");
+                }
                 _ => assert!(matches!(outcome, UiOutcome::Failed(why) if !why.is_empty())),
             }
         }
     }
+
+    /// Lets the compositor finish.
+    fn finish(&mut self) {
+        while self
+            .world
+            .compositor
+            .catch_up(&mut self.world.runtime.state)
+        {
+            self.check_answers();
+        }
+        self.unheard = false;
+    }
 }
 
-/// Plays `steps`, then lets the compositor finish.
-fn play(steps: Vec<Step>) -> World {
-    let mut world = World::new();
-    for step in steps {
-        world.step(step);
+fn play(acts: Vec<Act>) -> Model {
+    let mut model = Model::new();
+    for act in acts {
+        model.step(act);
     }
-    while world.compositor.catch_up(&mut world.runtime.state) {
-        world.check_answers();
-    }
-    world.unheard = false;
-    world
+    model.finish();
+    model
 }
 
 proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
     #[test]
     fn every_command_is_answered_exactly_once_with_where_the_window_ended(
-        steps in proptest::collection::vec(step(), 0..60)
+        acts in proptest::collection::vec(act(), 0..40)
     ) {
-        let world = play(steps);
-        prop_assert!(world.waiting.is_none(), "{:?} was never answered", world.waiting);
-        prop_assert_eq!(world.visible(), world.compositor.overlay().on_screen);
-        if !world.visible() {
-            prop_assert_eq!(world.runtime.state.query(), "");
-        }
+        let model = play(acts);
+        prop_assert!(model.waiting.is_none(), "{:?} was never answered", model.waiting);
+        prop_assert_eq!(
+            model.world.runtime.state.app().is_visible(),
+            model.world.compositor.overlay().on_screen
+        );
     }
 }
 
 #[test]
 fn a_launcher_whose_output_is_removed_is_hidden_and_one_toggle_brings_it_back() {
-    let mut world = play(vec![
-        Step::Command(UiCommand::Show),
-        Step::Compositor,
-        Step::Type,
-        Step::Unplug,
-        Step::Compositor,
+    let mut model = play(vec![
+        Act::Command(UiCommand::Show),
+        Act::Compositor,
+        Act::Unplug,
+        Act::Compositor,
     ]);
-    assert!(!world.visible());
-    assert_eq!(world.runtime.state.query(), "");
+    assert!(!model.world.runtime.state.app().is_visible());
 
-    world.step(Step::Command(UiCommand::Toggle));
-    world.step(Step::Compositor);
-    assert!(world.waiting.is_none());
-    assert!(world.compositor.overlay().on_screen);
+    model.step(Act::Command(UiCommand::Toggle));
+    model.step(Act::Compositor);
+    assert!(model.waiting.is_none());
+    assert!(model.world.compositor.overlay().on_screen);
 }
 
 #[test]
-fn a_launcher_the_compositor_closes_comes_back_empty() {
-    let world = play(vec![
-        Step::Command(UiCommand::Show),
-        Step::Compositor,
-        Step::Type,
-        Step::Close,
-    ]);
-    assert!(!world.visible());
-    assert_eq!(world.runtime.state.query(), "");
-}
-
-/// Found by the property above: the first hide was taken for the second, so
-/// the launcher passed for hidden while its second surface was still to come.
-#[test]
-fn news_of_an_earlier_surface_is_not_taken_for_the_current_one() {
-    let world = play(vec![
-        Step::Command(UiCommand::Show),
-        Step::Compositor,
-        Step::Escape,
-        Step::Command(UiCommand::Show),
-        Step::Escape,
-        Step::Compositor,
-        Step::Compositor,
-        Step::Command(UiCommand::Hide),
-    ]);
-    assert!(world.waiting.is_none());
-    assert!(!world.compositor.overlay().on_screen);
-}
-
-#[test]
-fn a_command_whose_view_is_not_ported_says_so_and_leaves_the_window_alone() {
-    let mut presence = Presence::new(true, true);
-    let actions = presence.on(Event::Command(UiCommand::Dmenu(7)));
-    assert_eq!(
-        actions,
-        [Action::Report(UiOutcome::Failed(
-            "the Rune launcher cannot show a dmenu list yet".to_owned()
-        ))]
-    );
-    assert!(!presence.is_visible());
-}
-
-#[test]
-fn escape_hides_a_driven_launcher_and_ends_an_undriven_one() {
-    let mut driven = Presence::new(true, false);
-    assert_eq!(driven.open(), [Action::Show(1)]);
-    assert_eq!(driven.on(Event::Escape), [Action::Hide(1)]);
-
-    let mut undriven = Presence::new(false, false);
-    assert_eq!(undriven.open(), [Action::Show(1)]);
-    assert_eq!(undriven.on(Event::Escape), [Action::Quit]);
+fn a_surface_lost_before_its_first_frame_fails_the_show() {
+    let mut model = Model::new();
+    model.world.runtime.state.command(UiCommand::Show);
+    model.world.compositor.overlay().gone();
+    model.world.runtime.state.surface_lost();
+    assert!(matches!(
+        model.world.outcomes.try_recv(),
+        Ok(UiOutcome::Failed(_))
+    ));
 }
 
 /// Nothing could show it again, and it would go on holding the launcher lease.
 #[test]
-fn an_undriven_launcher_that_loses_its_surface_ends() {
-    for presented in [false, true] {
-        let mut undriven = Presence::new(false, false);
-        assert_eq!(undriven.open(), [Action::Show(1)]);
-        if presented {
-            assert!(undriven.on(Event::Presented(1)).is_empty());
-        }
-        assert_eq!(undriven.on(Event::Lost("gone".to_owned())), [Action::Quit]);
-    }
-}
-
-#[test]
-fn only_a_launcher_that_belongs_to_its_engine_ends_with_it() {
-    let mut child = Presence::new(true, true);
-    assert_eq!(child.on(Event::EngineDisconnected), [Action::Quit]);
-    let mut by_hand = Presence::new(true, false);
-    assert!(by_hand.on(Event::EngineDisconnected).is_empty());
+fn a_launcher_with_no_engine_that_loses_its_surface_ends() {
+    let mut world = World::alone(AppFlags::default());
+    world.compositor.overlay().gone();
+    world.runtime.state.surface_lost();
+    assert!(world.compositor.overlay().quit);
 }

@@ -12,7 +12,7 @@ use crate::backend::UpdateOffer;
 pub(super) const UPDATE_HEADING: &str = "Update";
 
 /// The row's accessory.
-const ACCESSORY: &str = "Update";
+pub(super) const ACCESSORY: &str = "Update";
 
 const RELEASE_NOTES: &str = "update.release-notes";
 const SKIP: &str = "update.skip";
@@ -146,22 +146,6 @@ impl LauncherApp {
         };
         self.panel = None;
         Some(task)
-    }
-
-    /// The Update row, drawn.
-    pub(super) fn update_row(&self, selected: bool) -> Option<iced::Element<'_, Message>> {
-        let offer = self.update.as_ref()?;
-        let glyph = self
-            .icons
-            .then(|| crate::icons::update_glyph(self.palette().accent));
-        let title = title(offer);
-        Some(self.list_row_with(
-            self.glyph_or_initial(glyph.as_ref(), &title, selected),
-            title,
-            Some(subtitle(offer)),
-            Some(ACCESSORY.to_owned()),
-            selected,
-        ))
     }
 }
 

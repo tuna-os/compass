@@ -585,6 +585,8 @@ pub enum Message {
     /// Distinct from [`Message::Dismiss`]: this is the window telling us it is
     /// gone, not a request to make it go.
     Closed(crate::window::Id),
+    /// A window asked for could not be put on screen, and why.
+    OpenFailed(crate::window::Id, String),
     /// The card was laid out at this size: shown, resized, or its
     /// translucency or corner radius changed. Where the blur goes (see
     /// `crate::material`).

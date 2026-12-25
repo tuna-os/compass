@@ -106,7 +106,9 @@ fn mixed_result_rows_center_their_labels_and_render_resolved_icons() {
             });
             let _ = app.update(Message::QueryChanged("Test".into()));
             for row in &app.results {
-                let RootRow::App(index) = row else { continue };
+                let crate::app::RootRow::App(index) = row else {
+                    continue;
+                };
                 let item = &app.app_index.items()[*index];
                 assert!(matches!(
                     app.row_art(item),

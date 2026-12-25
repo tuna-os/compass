@@ -137,9 +137,11 @@ of the three `unsafe` exceptions, go with it.
 - CI has a job for the Rune workspace (`rune.yaml`), on its own toolchain. It runs for a change to any crate,
   because the Rune launcher builds nearly all of them.
 - `the_seam_holds` reads the manifests of both workspaces.
-- Until step 3 ports `LauncherApp`'s state, the Rune window has its own: whether it is on screen, and the query. It
-  takes its colours and sizes at start and does not follow later changes to them, and it describes nothing to a
-  screen reader.
+- The Rune window draws `LauncherApp`'s state, the one Iced draws: both take the root list from
+  `LauncherApp::root_body`. Step 3 has ported the root list with the letter badge for an icon; every other view
+  says it is not there yet, and `Dmenu`, `Launch` and `Deeplink` are refused. It does not yet follow later changes
+  to the appearance or `compass.json`, draw the clock or the status bar, run the first-run flow, or describe
+  anything to a screen reader.
 
 ## What would change this
 
