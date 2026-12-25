@@ -908,6 +908,76 @@ fn settings_at(row: usize) -> World {
     world
 }
 
+/// `item`, a settings message's `Debug`, without the command or provider
+/// entrypoint it names, so that one row stands for every control of its kind.
+fn any_entrypoint(item: &str) -> String {
+    let provider = |rest: &str| rest.split([':', '"']).next().unwrap_or_default().to_owned();
+    if let Some(rest) = item.strip_prefix("ItemToggled(\"") {
+        format!("ItemToggled(\"{}:*\", _)", provider(rest))
+    } else if let Some(rest) = item.strip_prefix("Record(Item(\"") {
+        format!("Record(Item(\"{}:*\"))", provider(rest))
+    } else if let Some((_, value)) = item
+        .strip_prefix("Changed(\"providers.")
+        .and_then(|rest| rest.split_once("\", "))
+    {
+        let kind = value.split('(').next().unwrap_or_default();
+        format!("Changed(\"providers.*\", {kind}(_))")
+    } else {
+        item.to_owned()
+    }
+}
+
+/// The settings inventory from what the grid sampled: each control's sidebar
+/// row, its row in the table, ordered by page and then by name. The order the
+/// grid finds controls in differs between machines, so it is not kept.
+fn settings_inventory(sampled: Vec<(usize, String, Row)>) -> Vec<Row> {
+    let mut rows: Vec<(usize, Row)> = sampled
+        .into_iter()
+        .map(|(at, label, mut row)| {
+            row.item = format!("{label} › {}", any_entrypoint(&row.item));
+            (at, row)
+        })
+        .collect();
+    rows.sort_by(|(a, x), (b, y)| (a, &x.item, &x.effect).cmp(&(b, &y.item, &y.effect)));
+    rows.dedup();
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
+/// Which of a long page's per-entrypoint rows the grid hits depends on font
+/// metrics; the inventory must not.
+#[test]
+fn the_settings_inventory_does_not_depend_on_which_entrypoints_are_sampled() {
+    let sample = |id: &str, preference: &str, value: bool| {
+        [
+            format!("ItemToggled(\"commands:{id}\", {value})"),
+            format!("Record(Item(\"commands:{id}\"))"),
+            format!("Changed(\"providers.{preference}\", Bool({value}))"),
+            "Changed(\"launcher.clock.enabled\", Bool(false))".to_owned(),
+        ]
+        .map(|item| {
+            let row = Row {
+                item,
+                effect: "changes Settings".to_owned(),
+                test: "t",
+            };
+            (1, "Commands".to_owned(), row)
+        })
+        .to_vec()
+    };
+    let one = settings_inventory(sample(
+        "reboot",
+        "power.entrypoints.hibernate.preferences.confirm",
+        false,
+    ));
+    let other = [
+        sample("sleep", "snippets.preferences.undo", true),
+        sample("logout", "files.preferences.autoIndexing", false),
+    ]
+    .concat();
+    assert_eq!(one, settings_inventory(other));
+    assert_eq!(one.len(), 4, "{one:#?}");
+}
+
 #[test]
 fn every_control_in_the_settings_view_does_something() {
     const TEST: &str = "every_control_in_the_settings_view_does_something";
@@ -940,10 +1010,7 @@ fn every_control_in_the_settings_view_does_something() {
         found.len() > tabs.len(),
         "the grid found too little: {found:?}"
     );
-    // Which controls the grid hits depends on text metrics, so the order it
-    // finds them in differs between machines; the inventory lists them by
-    // page, then by name.
-    let mut rows: Vec<(usize, Row)> = found
+    let sampled: Vec<(usize, String, Row)> = found
         .into_iter()
         .map(|(row, label, message)| {
             let item = format!("{message:?}");
@@ -967,18 +1034,22 @@ fn every_control_in_the_settings_view_does_something() {
             };
             let mut world = settings_at(from);
             let effects = world.run(|app| app.update(message));
-            (
-                row,
-                Row {
-                    item: format!("{label} › {item}"),
-                    effect: describe(&effects),
-                    test: TEST,
-                },
-            )
+            let row_seen = Row {
+                item,
+                effect: describe(&effects),
+                test: TEST,
+            };
+            (row, label, row_seen)
         })
         .collect();
-    rows.sort_by(|(a, x), (b, y)| a.cmp(b).then_with(|| x.item.cmp(&y.item)));
-    let rows: Vec<Row> = rows.into_iter().map(|(_, row)| row).collect();
-    assert_none_dead(&rows);
-    check_inventory("settings", &rows);
+    // Every sampled control, before any are folded into one row.
+    let every: Vec<Row> = sampled
+        .iter()
+        .map(|(_, label, row)| Row {
+            item: format!("{label} › {}", row.item),
+            ..row.clone()
+        })
+        .collect();
+    assert_none_dead(&every);
+    check_inventory("settings", &settings_inventory(sampled));
 }
