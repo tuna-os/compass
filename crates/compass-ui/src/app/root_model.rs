@@ -3,8 +3,11 @@
 
 use super::icons::shortcut_url;
 use super::{Fallback, LauncherApp, Page, RootRow};
+use crate::Message;
 use crate::extension_page::RowIcon;
 use crate::icons::Glyph;
+use crate::watch_link::WatchLink;
+use iced::futures::stream::{BoxStream, StreamExt, unfold};
 
 /// The icon slot of a row.
 #[derive(Debug, Clone)]
@@ -34,6 +37,15 @@ pub struct RootListRow {
     pub accessory: Option<String>,
     /// Whether Enter acts on it.
     pub selected: bool,
+}
+
+/// The root page's status bar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RootFooter {
+    /// The clock, when `compass.json` asks for one.
+    pub title: Option<String>,
+    /// What Enter does to the selected row.
+    pub primary: Option<&'static str>,
 }
 
 /// What the card shows under the search field on the root page.
@@ -72,6 +84,48 @@ impl LauncherApp {
                     .collect(),
             )
         })
+    }
+
+    /// Whether the card carries the root page's status bar.
+    pub(super) fn shows_root_footer(&self) -> bool {
+        matches!(self.page, Page::Root) && self.confirm.is_none() && self.power_confirm.is_none()
+    }
+
+    /// The root page's status bar, when the card carries one.
+    #[must_use]
+    pub fn root_footer(&self) -> Option<RootFooter> {
+        self.shows_root_footer().then(|| RootFooter {
+            title: self.clock_text.clone(),
+            primary: self.root_primary_action(),
+        })
+    }
+
+    /// Whether a [`Message::ClockTick`] each second would show on screen.
+    #[must_use]
+    pub fn wants_clock(&self) -> bool {
+        self.clock.is_some() && matches!(self.page, Page::Root)
+    }
+
+    /// The host's live settings (appearance, text size, interface and
+    /// `compass.json`) as the messages they become, for a front end that runs
+    /// no Iced subscriptions. Each can be taken once.
+    #[must_use]
+    pub fn live_updates(&self) -> Vec<BoxStream<'static, Message>> {
+        [
+            feed(
+                self.view.appearance_link.as_ref(),
+                Message::AppearanceChanged,
+            ),
+            feed(
+                self.view.typography_link.as_ref(),
+                Message::TypographyChanged,
+            ),
+            feed(self.view.interface_link.as_ref(), Message::InterfaceChanged),
+            feed(self.config_link.as_ref(), Message::ConfigReloaded),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 
     /// The text in the search field.
@@ -231,4 +285,19 @@ impl LauncherApp {
     pub fn root_placeholder(&self) -> &str {
         self.search_field().0
     }
+}
+
+/// What `link` delivers, each as `message` of it.
+fn feed<T: Send + 'static>(
+    link: Option<&WatchLink<T>>,
+    message: fn(T) -> Message,
+) -> Option<BoxStream<'static, Message>> {
+    let updates = link?.take_updates()?;
+    Some(
+        unfold(updates, move |mut updates| async move {
+            let next = updates.recv().await?;
+            Some((message(next), updates))
+        })
+        .boxed(),
+    )
 }

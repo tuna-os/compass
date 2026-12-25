@@ -87,7 +87,7 @@ mod root;
 mod root_model;
 mod row_picture;
 
-pub use root_model::{RootBody, RootIcon, RootListRow};
+pub use root_model::{RootBody, RootFooter, RootIcon, RootListRow};
 pub use row_picture::{PictureSource, RowPicture, Symbol};
 mod runtime;
 mod scripts;
