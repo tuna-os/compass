@@ -116,6 +116,9 @@ pub struct ExtensionPage {
     /// How many times the person has edited each field, for `onChange`'s
     /// echo count (ADR-0009).
     pub form_edits: std::collections::BTreeMap<String, u64>,
+    /// The form field Tab has moved to, by position, for a front end whose
+    /// toolkit does not keep the focus itself (ADR-0025).
+    pub form_focus: Option<usize>,
     /// Each text area's editor, by field name: a multi-line field keeps its
     /// cursor and selection here, and its text in `form_values`.
     pub editors: std::collections::BTreeMap<String, iced::widget::text_editor::Content>,
@@ -171,6 +174,7 @@ impl ExtensionPage {
             depth: 1,
             markdown: Vec::new(),
             form_values: serde_json::Map::new(),
+            form_focus: None,
             form_edits: std::collections::BTreeMap::new(),
             editors: std::collections::BTreeMap::new(),
             assets: None,
