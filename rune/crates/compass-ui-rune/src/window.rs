@@ -14,6 +14,7 @@
 //! compositor a while (ADR-0015), so `Opened` and `Closed` are sent when Rune
 //! says the frame was presented and the surface is gone.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -29,7 +30,7 @@ use compass_ui::{
     RootFooter, RootListRow, RunError, UiCommand, ViewBody, ViewModel,
 };
 use futures_util::StreamExt as _;
-use rune::tok::TextStyle;
+use rune::tok::{Family, TextStyle};
 use rune::{
     Align, App, AppHandle, AppSpec, Availability, Color, Cx, El, ExclusiveZone, KeyEvent,
     KeyPolicy, OverlayHandle, OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec,
@@ -714,20 +715,23 @@ impl Launcher {
 /// The overlay's view: the card in the middle of the output.
 pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
     let app = &launcher.app;
+    // A family Rune cannot find falls back to its sans.
+    FAMILY.set(
+        app.font_family()
+            .and_then(Family::try_intern)
+            .unwrap_or_default(),
+    );
     let (palette, geometry) = (app.card_palette(), app.card_geometry());
     let query_size = f32::from(geometry.query_size);
-    let input = text_input(
-        &launcher.query,
-        TextStyle::new(query_size, 400.0).lh(query_size * 1.3),
-    )
-    .key(SEARCH_FIELD)
-    .label("Search")
-    .single_line()
-    .grow(1.0)
-    .color(color(palette.text))
-    .placeholder(app.field().0, color(palette.muted))
-    .on_edit(Launcher::field)
-    .on_input_key(on_key);
+    let input = text_input(&launcher.query, type_at(query_size))
+        .key(SEARCH_FIELD)
+        .label("Search")
+        .single_line()
+        .grow(1.0)
+        .color(color(palette.text))
+        .placeholder(app.field().0, color(palette.muted))
+        .on_edit(Launcher::field)
+        .on_input_key(on_key);
     let field = row()
         .w_full()
         .h(f32::from(geometry.field_height))
@@ -1059,11 +1063,7 @@ fn question(asked: Question, palette: &Palette, geometry: &Geometry) -> El {
         .w_full()
         .padding(18.0)
         .gap(8.0)
-        .child(line(
-            asked.title,
-            TextStyle::new(16.0, 700.0).lh(21.0),
-            palette.text,
-        ))
+        .child(line(asked.title, face(16.0, 700.0).lh(21.0), palette.text))
         .child(line(
             asked.message,
             type_at(f32::from(geometry.title_size)),
@@ -1250,9 +1250,21 @@ fn action(
     }
 }
 
+thread_local! {
+    // The launcher's font, for the view being built.
+    static FAMILY: Cell<Family> = const { Cell::new(Family::Sans) };
+}
+
 /// Regular text of `size`, with the line height the field has.
 fn type_at(size: f32) -> TextStyle {
-    TextStyle::new(size, 400.0).lh(size * 1.3)
+    face(size, 400.0).lh(size * 1.3)
+}
+
+/// The launcher's font at `size` and `weight`.
+pub(crate) fn face(size: f32, weight: f32) -> TextStyle {
+    let mut style = TextStyle::new(size, weight);
+    style.family = FAMILY.get();
+    style
 }
 
 fn notice(message: &str, palette: &Palette, geometry: &Geometry) -> El {
