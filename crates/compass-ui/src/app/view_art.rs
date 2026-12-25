@@ -226,6 +226,17 @@ impl LauncherApp {
                 })
                 .collect(),
             Page::Apps(page) => self.apps_art(page),
+            Page::Dmenu(page) => {
+                let mut art: Vec<RowArt> = page
+                    .shown
+                    .iter()
+                    .map(|_| RowArt::new(RootIcon::Initial))
+                    .collect();
+                if let Some(first) = art.first_mut() {
+                    first.heading = page.heading();
+                }
+                art
+            }
             Page::Store(page) => self.store_art(page),
             Page::Icons(page) => {
                 let names = compass_core::builtin_icon::names();

@@ -891,7 +891,10 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
         .fill(color(palette.field))
         .border(1.0, color(palette.border))
         .child(input);
-    let room = f32::from(geometry.card_max_height)
+    let (card_width, card_max_height) = app.card_size();
+    #[allow(clippy::cast_precision_loss)]
+    let (card_width, card_max_height) = (card_width as f32, card_max_height as f32);
+    let room = card_max_height
         - 2.0 * f32::from(geometry.card_padding)
         - f32::from(geometry.field_height)
         - LIST_MARGIN;
@@ -926,7 +929,7 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
     let card = col()
         .key(CARD)
         .hit()
-        .w(f32::from(geometry.card_width))
+        .w(card_width)
         .padding(f32::from(geometry.card_padding))
         .gap(6.0)
         .radius(f32::from(geometry.card_radius))
