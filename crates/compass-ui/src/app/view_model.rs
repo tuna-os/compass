@@ -5,7 +5,9 @@
 use super::{LauncherApp, Page};
 use crate::message::Message;
 use crate::preferences_page::{FieldKey, FieldValue};
-use crate::semantics::{Body, Dialog, Document, FieldKind, FieldTarget, Form, Item};
+use crate::semantics::{Body, Dialog, Document, FieldKind, FieldTarget, Form, Item, List};
+use crate::settings_page::{Control, SettingsMessage, alias_key};
+use crate::task::Task;
 
 /// What the card shows under the search field on a view.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +24,13 @@ pub enum ViewBody {
     /// A preference, argument or extension form. The keys that move through
     /// it and submit it are the state's.
     Form(Form),
+    /// The settings: the sidebar's pages, and the page shown as a form.
+    Settings {
+        /// The pages; a press goes to [`super::LauncherApp::sidebar_press`].
+        sidebar: List,
+        /// The page shown.
+        form: Form,
+    },
     /// An extension's alert, which Enter and Escape answer.
     Alert(Dialog),
     /// Nothing but the status line.
@@ -41,8 +50,7 @@ pub struct ViewModel {
 
 impl LauncherApp {
     /// The view on screen as rows, text, a form or an alert. `None` on the
-    /// root page, while a question is asked, and on the settings and first-run
-    /// forms, which this does not describe well enough to work.
+    /// root page and while a question is asked.
     #[must_use]
     pub fn view_model(&self) -> Option<ViewModel> {
         if self.question().is_some() || matches!(self.page, Page::Root) {
@@ -63,6 +71,10 @@ impl LauncherApp {
             }
             Body::Dialog(alert) if matches!(self.page, Page::Extension(_)) => {
                 ViewBody::Alert(alert)
+            }
+            Body::Form(form) if matches!(self.page, Page::Onboarding(_)) => ViewBody::Form(form),
+            Body::ListAndForm(sidebar, form) if matches!(self.page, Page::Settings(_)) => {
+                ViewBody::Settings { sidebar, form }
             }
             Body::Dialog(_) | Body::Form(_) | Body::ListAndForm(..) => return None,
         };
@@ -95,9 +107,57 @@ impl LauncherApp {
     /// The form on screen, as [`Self::view_model`] gives it.
     fn shown_form(&self) -> Option<Form> {
         match self.view_model()?.body {
-            ViewBody::Form(form) => Some(form),
+            ViewBody::Form(form) | ViewBody::Settings { form, .. } => Some(form),
             _ => None,
         }
+    }
+
+    /// The settings control the keyboard is on that holds text, by the key
+    /// its draft is kept under.
+    fn focused_draft(&self) -> Option<String> {
+        let Page::Settings(page) = &self.page else {
+            return None;
+        };
+        match page.focused.as_ref()? {
+            control @ Control::Setting(key) if control.field_id().is_some() => Some(key.clone()),
+            Control::ItemAlias(id) => Some(alias_key(id)),
+            _ => None,
+        }
+    }
+
+    /// What Enter in a settings text field sends: the draft, to be saved.
+    #[must_use]
+    pub fn form_submit(&self) -> Option<Message> {
+        self.focused_draft()
+            .map(|key| Message::Settings(SettingsMessage::DraftSubmitted(key)))
+    }
+
+    /// A click on the settings' or the first-run flow's control at `position`
+    /// of the form shown, or on its dropdown's `option`.
+    pub fn control_press(&mut self, position: usize, option: Option<usize>) -> Task<Message> {
+        let Some(field) = self
+            .shown_form()
+            .and_then(|form| form.fields.into_iter().nth(position))
+        else {
+            return Task::none();
+        };
+        let FieldTarget::Control(control) = field.target else {
+            return Task::none();
+        };
+        let action = match field.kind {
+            FieldKind::Text { .. } => accesskit::Action::Focus,
+            _ => accesskit::Action::Click,
+        };
+        match self.page {
+            Page::Settings(_) => self.settings_request(control, option, action, None),
+            Page::Onboarding(_) => self.onboarding_request(control, option, action),
+            _ => Task::none(),
+        }
+    }
+
+    /// A click on the settings sidebar's `position`th page.
+    pub fn sidebar_press(&mut self, position: usize) -> Task<Message> {
+        self.settings_sidebar_request(position, accesskit::Action::Click)
     }
 
     /// Moves an extension form's keyboard to the next (or previous) field
@@ -131,6 +191,17 @@ impl LauncherApp {
             return Some(Message::PreferenceEdited(position, FieldValue::Text(text)));
         }
         let field = self.shown_form()?.fields.into_iter().nth(position)?;
+        if let FieldTarget::Control(control) = field.target {
+            let release = self.release_url();
+            let Page::Settings(page) = &mut self.page else {
+                return None;
+            };
+            page.focused = page.controls(release.as_deref()).get(control).cloned();
+            page.menu = None;
+            return self
+                .focused_draft()
+                .map(|key| Message::Settings(SettingsMessage::DraftEdited(key, text)));
+        }
         let FieldTarget::Extension(name) = field.target else {
             return None;
         };
@@ -306,5 +377,41 @@ mod tests {
         let unticked = app.form_space().expect("Space on the checkbox");
         let _ = app.update(unticked);
         assert_eq!(value(&app, "done"), Some(false.into()));
+    }
+
+    fn settings() -> LauncherApp {
+        let mut app = LauncherApp::with_index(compass_core::AppIndex::builder().build());
+        app.page = Page::Settings(Box::new(crate::settings_page::SettingsPage::new(
+            compass_core::Config::default(),
+            Vec::new(),
+            Vec::new(),
+            None,
+        )));
+        app
+    }
+
+    #[test]
+    fn the_settings_are_a_sidebar_and_a_form_that_a_click_works() {
+        let mut app = settings();
+        let shown = |app: &LauncherApp| match app.view_model().map(|model| model.body) {
+            Some(ViewBody::Settings { sidebar, form }) => (sidebar, form),
+            other => panic!("expected the settings, got {other:?}"),
+        };
+        let (sidebar, form) = shown(&app);
+        assert_eq!(sidebar.selected, Some(0));
+        let general = form.label;
+
+        let _ = app.sidebar_press(1);
+        let (sidebar, form) = shown(&app);
+        assert_eq!(sidebar.selected, Some(1));
+        assert_ne!(form.label, general);
+
+        let at = form
+            .fields
+            .iter()
+            .position(|field| field.target != FieldTarget::None)
+            .expect("a control");
+        let _ = app.control_press(at, None);
+        assert_eq!(shown(&app).1.focused, Some(at));
     }
 }

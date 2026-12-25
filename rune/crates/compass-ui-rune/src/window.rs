@@ -51,7 +51,8 @@ pub const CARD: &str = "card";
 /// Key of the search field.
 pub const SEARCH_FIELD: &str = "search-field";
 /// Key of the list.
-pub const LIST: &str = "results";
+pub const SIDEBAR: &str = "settings-sidebar";
+const LIST: &str = "results";
 /// Key of the selected row.
 pub const SELECTED: &str = "selected-row";
 
@@ -411,7 +412,7 @@ impl Launcher {
     fn follow_form(&mut self) {
         let form = match self.app.view_model() {
             Some(ViewModel {
-                body: ViewBody::Form(form),
+                body: ViewBody::Form(form) | ViewBody::Settings { form, .. },
                 ..
             }) => Some(form),
             _ => None,
@@ -448,7 +449,8 @@ impl Launcher {
                     edit.focused = form.focused == Some(*position);
                 }
             }
-            self.query.focused = false;
+            // On no field at all, the settings' search has the keyboard.
+            self.query.focused = form.focused.is_none() && self.filter.is_none();
             self.reveal = true;
         }
     }
@@ -465,6 +467,12 @@ impl Launcher {
 
     /// A click on a form's field, or on one of its options.
     fn form_pressed(&mut self, position: usize, option: Option<usize>) {
+        // The settings' and first-run controls answer with work to run.
+        let task = self.app.control_press(position, option);
+        if !matches!(task, compass_ui::task::Task::None) {
+            self.run(task);
+            return;
+        }
         match self.app.form_press(position, option) {
             Some(message) => self.send(message),
             // Changed in place: only the widgets have to follow.
@@ -633,6 +641,11 @@ impl Launcher {
         }
         // What was typed before this key comes first.
         self.pass_on_typing();
+        if key == Key::Named(Named::Enter)
+            && let Some(message) = self.app.form_submit()
+        {
+            self.send(message);
+        }
         if key == Key::Named(Named::Space)
             && let Some(message) = self.app.form_space()
         {
@@ -850,6 +863,52 @@ fn page(
         }
         ViewBody::Document(shown) => Some(scrolls(document(shown, palette, geometry), LIST)),
         ViewBody::Form(shown) => Some(scrolls(form(launcher, shown, palette, geometry), LIST)),
+        ViewBody::Settings {
+            sidebar,
+            form: shown,
+        } => {
+            let size = f32::from(geometry.title_size);
+            let mut pages = col().w_full().padding(6.0).gap(2.0);
+            for (position, item) in sidebar.items.into_iter().enumerate() {
+                let entry = row()
+                    .w_full()
+                    .px(10.0)
+                    .py(5.0)
+                    .radius(f32::from(geometry.row_radius))
+                    .label(item.name.clone())
+                    .on_press(move |launcher: &mut Launcher, tx: &mut Tx| {
+                        let task = launcher.app.sidebar_press(position);
+                        launcher.run(task);
+                        launcher.finish(tx);
+                    })
+                    .child(
+                        text(item.name)
+                            .font(type_at(size))
+                            .color(color(if sidebar.selected == Some(position) {
+                                palette.selection_text
+                            } else {
+                                palette.text
+                            }))
+                            .w_full(),
+                    );
+                pages = pages.child(if sidebar.selected == Some(position) {
+                    entry.fill(color(palette.selection))
+                } else {
+                    entry
+                });
+            }
+            Some(
+                row()
+                    .w_full()
+                    .child(col().w(180.0).child(scrolls(pages, SIDEBAR)))
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .child(scrolls(form(launcher, shown, palette, geometry), LIST)),
+                    ),
+            )
+        }
         ViewBody::Alert(alert) => Some(question(
             Question {
                 title: alert.title,
@@ -962,6 +1021,69 @@ fn document(shown: Document, palette: &Palette, geometry: &Geometry) -> El {
     column
 }
 
+/// A dropdown's options, the highlighted one filled as a selected row is.
+fn dropdown_list(
+    position: usize,
+    options: &[String],
+    highlighted: Option<usize>,
+    palette: &Palette,
+    size: f32,
+) -> El {
+    let mut list = col().w_full().gap(2.0);
+    for (option, title) in options.iter().enumerate() {
+        let ink = if highlighted == Some(option) {
+            palette.selection_text
+        } else {
+            palette.text
+        };
+        let entry = row()
+            .w_full()
+            .px(10.0)
+            .py(2.0)
+            .label(title.clone())
+            .on_press(move |launcher: &mut Launcher, tx: &mut Tx| {
+                launcher.form_pressed(position, Some(option));
+                launcher.finish(tx);
+            })
+            .child(
+                text(title.clone())
+                    .font(type_at(size))
+                    .color(color(ink))
+                    .w_full(),
+            );
+        list = list.child(if highlighted == Some(option) {
+            entry.fill(color(palette.selection))
+        } else {
+            entry
+        });
+    }
+    row().w_full().child(list)
+}
+
+/// A tag picker's tags, each ticked or not.
+fn tag_list(position: usize, options: &[(String, bool)], palette: &Palette, size: f32) -> El {
+    let mut tags = col().w_full().gap(4.0);
+    for (option, (title, chosen)) in options.iter().enumerate() {
+        let mark = if *chosen { "☑" } else { "☐" };
+        tags = tags.child(
+            row()
+                .w_full()
+                .label(title.clone())
+                .on_press(move |launcher: &mut Launcher, tx: &mut Tx| {
+                    launcher.form_pressed(position, Some(option));
+                    launcher.finish(tx);
+                })
+                .child(
+                    text(format!("{mark} {title}"))
+                        .font(type_at(size))
+                        .color(color(palette.text))
+                        .w_full(),
+                ),
+        );
+    }
+    row().w_full().child(tags)
+}
+
 /// A preference or argument form: each field's label, its control, and its
 /// help.
 fn form(launcher: &Launcher, shown: Form, palette: &Palette, geometry: &Geometry) -> El {
@@ -1042,9 +1164,24 @@ fn form(launcher: &Launcher, shown: Form, palette: &Palette, geometry: &Geometry
             FieldKind::Checkbox { checked } => {
                 Some(choice(if *checked { "☑ On" } else { "☐ Off" }.to_owned()))
             }
-            FieldKind::Dropdown { value, .. } => Some(choice(
-                value.clone().unwrap_or_else(|| "Choose…".to_owned()),
-            )),
+            FieldKind::Dropdown {
+                value,
+                options,
+                expanded,
+                highlighted,
+            } => {
+                let shut = choice(value.clone().unwrap_or_else(|| "Choose…".to_owned()));
+                if *expanded == Some(true) {
+                    let list = dropdown_list(position, options, *highlighted, palette, size);
+                    Some(
+                        row()
+                            .w_full()
+                            .child(col().w_full().gap(2.0).child(shut).child(list)),
+                    )
+                } else {
+                    Some(shut)
+                }
+            }
             FieldKind::Date { format, .. } => {
                 let input = match launcher.fields.get(&position) {
                     Some((Entry::Plain(edit), _)) => Some(
@@ -1063,29 +1200,17 @@ fn form(launcher: &Launcher, shown: Form, palette: &Palette, geometry: &Geometry
                 Some(boxed(None).children(input))
             }
             FieldKind::Tags { options } => {
-                let mut tags = col().w_full().gap(4.0);
-                for (option, (title, chosen)) in options.iter().enumerate() {
-                    let mark = if *chosen { "☑" } else { "☐" };
-                    tags = tags.child(
-                        row()
-                            .w_full()
-                            .label(title.clone())
-                            .on_press(move |launcher: &mut Launcher, tx: &mut Tx| {
-                                launcher.form_pressed(position, Some(option));
-                                launcher.finish(tx);
-                            })
-                            .child(line(format!("{mark} {title}"), size, palette.text)),
-                    );
-                }
-                Some(boxed(None).child(tags))
+                Some(boxed(None).child(tag_list(position, options, palette, size)))
             }
             FieldKind::Files { chosen } => Some(choice(if chosen.is_empty() {
                 "Choose files…".to_owned()
             } else {
                 chosen.join(", ")
             })),
-            // The settings' own controls, whose pages are not drawn.
-            FieldKind::Switch { .. } | FieldKind::Button { .. } => None,
+            FieldKind::Switch { on } => Some(choice(if *on { "☑ On" } else { "☐ Off" }.to_owned())),
+            FieldKind::Button { value } => {
+                Some(choice(value.clone().unwrap_or_else(|| field.label.clone())))
+            }
             FieldKind::Note { text } => Some(row().w_full().child(line(
                 text.clone(),
                 size,
@@ -1103,7 +1228,7 @@ fn form(launcher: &Launcher, shown: Form, palette: &Palette, geometry: &Geometry
             .child(line(label, 12.0, palette.muted))
             .children(control);
         if let Some(help) = field.description {
-            entry = entry.child(line(help, 12.0, palette.muted));
+            entry = entry.child(line(help, 12.0, palette.muted).wrap());
         }
         column = column.child(if focused {
             entry.key(SELECTED)
