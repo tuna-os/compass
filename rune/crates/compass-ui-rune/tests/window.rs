@@ -240,7 +240,9 @@ fn a_view_is_drawn_with_its_own_field_and_rows_and_escape_leaves_it() {
     press(&mut world, Key::Enter);
     let rows = |world: &World| match world.runtime.state.app().view_model() {
         Some(ViewModel {
-            body: ViewBody::Rows { items, selected },
+            body: ViewBody::Rows {
+                items, selected, ..
+            },
             ..
         }) => Some((items.len(), selected)),
         _ => None,

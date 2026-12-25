@@ -848,13 +848,33 @@ fn page(
         })
     };
     let main = match model.body {
-        ViewBody::Rows { items, selected } => {
+        ViewBody::Rows {
+            items,
+            art,
+            selected,
+        } => {
             let mut rows = col().w_full().gap(f32::from(geometry.row_spacing));
-            for (position, item) in items.into_iter().enumerate() {
+            for (position, (item, art)) in items.into_iter().zip(art).enumerate() {
+                if let Some(heading) = art.heading {
+                    rows = rows.child(
+                        row().w_full().px(12.0).pt(6.0).child(
+                            text(heading)
+                                .font(type_at(12.0))
+                                .color(color(palette.muted)),
+                        ),
+                    );
+                }
+                let is_selected = selected == Some(position);
+                let picture = launcher.app.row_picture(&art.icon);
+                let icon =
+                    launcher
+                        .pictures
+                        .icon(&picture, &item.name, is_selected, palette, geometry);
                 rows = rows.child(plain_row(
                     position,
                     item,
-                    selected == Some(position),
+                    icon,
+                    is_selected,
                     palette,
                     geometry,
                 ));
@@ -942,6 +962,7 @@ fn page(
 fn plain_row(
     position: usize,
     item: Item,
+    icon: El,
     selected: bool,
     palette: &Palette,
     geometry: &Geometry,
@@ -978,6 +999,8 @@ fn plain_row(
             }
             launcher.finish(tx);
         })
+        .gap(10.0)
+        .child(icon)
         .child(labels);
     if selected {
         shown.key(SELECTED).fill(color(palette.selection))
@@ -1474,7 +1497,10 @@ fn list(launcher: &Launcher, rows: Vec<RootListRow>, palette: &Palette, geometry
             );
         }
         let picture = launcher.app.row_picture(&entry.icon);
-        let icon = launcher.pictures.icon(&picture, &entry, palette, geometry);
+        let icon =
+            launcher
+                .pictures
+                .icon(&picture, &entry.title, entry.selected, palette, geometry);
         list = list.child(result(entry, icon, palette, geometry));
     }
     list
