@@ -613,7 +613,7 @@ impl LauncherApp {
     /// What choosing `option` of the extension form's field `name` sends, as
     /// clicking it does: a dropdown's value, a tag toggled, or the file
     /// chooser for a file picker (which has no options).
-    fn extension_choice(&self, name: &str, option: Option<usize>) -> Option<Message> {
+    pub(super) fn extension_choice(&self, name: &str, option: Option<usize>) -> Option<Message> {
         use compass_extension_api::View;
         use compass_extension_api::view::{FieldKind as Kind, FormItem};
         let Page::Extension(page) = &self.page else {

@@ -5,7 +5,7 @@
 use super::{LauncherApp, Page};
 use crate::message::Message;
 use crate::preferences_page::{FieldKey, FieldValue};
-use crate::semantics::{Body, Document, Form, Item};
+use crate::semantics::{Body, Dialog, Document, FieldKind, FieldTarget, Form, Item};
 
 /// What the card shows under the search field on a view.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,9 +19,11 @@ pub enum ViewBody {
     },
     /// Text to read.
     Document(Document),
-    /// A preference or argument form. The keys that move through it and
-    /// submit it are the state's.
+    /// A preference, argument or extension form. The keys that move through
+    /// it and submit it are the state's.
     Form(Form),
+    /// An extension's alert, which Enter and Escape answer.
+    Alert(Dialog),
     /// Nothing but the status line.
     Empty,
 }
@@ -38,9 +40,9 @@ pub struct ViewModel {
 }
 
 impl LauncherApp {
-    /// The view on screen as rows, text or a form. `None` on the root page,
-    /// while a question is asked, and on the settings and extension forms,
-    /// which this does not describe well enough to work.
+    /// The view on screen as rows, text, a form or an alert. `None` on the
+    /// root page, while a question is asked, and on the settings and first-run
+    /// forms, which this does not describe well enough to work.
     #[must_use]
     pub fn view_model(&self) -> Option<ViewModel> {
         if self.question().is_some() || matches!(self.page, Page::Root) {
@@ -55,6 +57,13 @@ impl LauncherApp {
             Body::Document(document) => ViewBody::Document(document),
             Body::Empty | Body::Pending => ViewBody::Empty,
             Body::Form(form) if matches!(self.page, Page::Preferences(_)) => ViewBody::Form(form),
+            Body::Form(mut form) if matches!(self.page, Page::Extension(_)) => {
+                form.focused = self.extension_focus(&form);
+                ViewBody::Form(form)
+            }
+            Body::Dialog(alert) if matches!(self.page, Page::Extension(_)) => {
+                ViewBody::Alert(alert)
+            }
             Body::Dialog(_) | Body::Form(_) | Body::ListAndForm(..) => return None,
         };
         Some(ViewModel {
@@ -64,32 +73,130 @@ impl LauncherApp {
         })
     }
 
-    /// What the text field at `position` of a preference form sends when
-    /// it holds `text`. The keyboard is then on it.
-    #[must_use]
-    pub fn form_typed(&mut self, position: usize, text: String) -> Option<Message> {
-        let Page::Preferences(page) = &mut self.page else {
+    /// The extension form's field the keyboard is on: where Tab left it, or
+    /// else the first that takes anything.
+    fn extension_focus(&self, form: &Form) -> Option<usize> {
+        let Page::Extension(page) = &self.page else {
             return None;
         };
-        if !page.is_text(position) {
-            return None;
-        }
-        page.focus = Some(position);
-        Some(Message::PreferenceEdited(position, FieldValue::Text(text)))
+        page.form_focus
+            .filter(|&at| {
+                form.fields
+                    .get(at)
+                    .is_some_and(|field| field.target != FieldTarget::None)
+            })
+            .or_else(|| {
+                form.fields
+                    .iter()
+                    .position(|field| field.target != FieldTarget::None)
+            })
     }
 
-    /// A click on the field at `position` of a preference form: the keyboard
-    /// goes there, a checkbox is ticked or unticked, and a dropdown takes its
-    /// next option.
-    pub fn form_press(&mut self, position: usize) {
-        let Page::Preferences(page) = &mut self.page else {
+    /// The form on screen, as [`Self::view_model`] gives it.
+    fn shown_form(&self) -> Option<Form> {
+        match self.view_model()?.body {
+            ViewBody::Form(form) => Some(form),
+            _ => None,
+        }
+    }
+
+    /// Moves an extension form's keyboard to the next (or previous) field
+    /// that takes anything, wrapping round.
+    pub(super) fn step_form_focus(&mut self, forward: bool) {
+        let Some(form) = self.shown_form() else {
             return;
         };
-        if position < page.fields.len() {
-            page.focus = Some(position);
+        let order: Vec<usize> = (0..form.fields.len())
+            .filter(|&at| form.fields[at].target != FieldTarget::None)
+            .collect();
+        let at = form
+            .focused
+            .and_then(|focused| order.iter().position(|&field| field == focused));
+        let count = order.len();
+        let next = at.map(|at| order[(at + if forward { 1 } else { count - 1 }) % count]);
+        if let Page::Extension(page) = &mut self.page {
+            page.form_focus = next;
+        }
+    }
+
+    /// What the text field at `position` of a form sends when it holds
+    /// `text`. The keyboard is then on it.
+    #[must_use]
+    pub fn form_typed(&mut self, position: usize, text: String) -> Option<Message> {
+        if let Page::Preferences(page) = &mut self.page {
             if !page.is_text(position) {
-                page.field_key(FieldKey::Toggle);
+                return None;
             }
+            page.focus = Some(position);
+            return Some(Message::PreferenceEdited(position, FieldValue::Text(text)));
+        }
+        let field = self.shown_form()?.fields.into_iter().nth(position)?;
+        let FieldTarget::Extension(name) = field.target else {
+            return None;
+        };
+        let message = match field.kind {
+            FieldKind::Text { .. } => Message::ExtensionFieldEdited(name, text.into()),
+            FieldKind::Date { .. } => Message::ExtensionDateEdited(name, text),
+            _ => return None,
+        };
+        if let Page::Extension(page) = &mut self.page {
+            page.form_focus = Some(position);
+        }
+        Some(message)
+    }
+
+    /// A click on the field at `position` of a form, or on its `option`: the
+    /// keyboard goes there, a checkbox is ticked or unticked, a dropdown takes
+    /// its next option, a tag is toggled and a file picker opens the chooser.
+    /// Returns what is left to send.
+    #[must_use]
+    pub fn form_press(&mut self, position: usize, option: Option<usize>) -> Option<Message> {
+        if let Page::Preferences(page) = &mut self.page {
+            if position < page.fields.len() {
+                page.focus = Some(position);
+                if !page.is_text(position) {
+                    page.field_key(FieldKey::Toggle);
+                }
+            }
+            return None;
+        }
+        let field = self.shown_form()?.fields.into_iter().nth(position)?;
+        let FieldTarget::Extension(name) = field.target else {
+            return None;
+        };
+        if let Page::Extension(page) = &mut self.page {
+            page.form_focus = Some(position);
+        }
+        match field.kind {
+            FieldKind::Checkbox { checked } => {
+                Some(Message::ExtensionFieldEdited(name, (!checked).into()))
+            }
+            FieldKind::Dropdown { value, options, .. } => {
+                let next = value
+                    .and_then(|value| options.iter().position(|title| *title == value))
+                    .map_or(0, |at| (at + 1) % options.len().max(1));
+                self.extension_choice(&name, Some(next))
+            }
+            FieldKind::Tags { .. } => self.extension_choice(&name, Some(option?)),
+            FieldKind::Files { .. } => self.extension_choice(&name, None),
+            _ => None,
+        }
+    }
+
+    /// What Space sends on an extension form's focused checkbox, dropdown or
+    /// file picker. A preference form's Space is the state's own.
+    #[must_use]
+    pub fn form_space(&mut self) -> Option<Message> {
+        if !matches!(self.page, Page::Extension(_)) {
+            return None;
+        }
+        let form = self.shown_form()?;
+        let at = form.focused?;
+        match form.fields.get(at)?.kind {
+            FieldKind::Checkbox { .. } | FieldKind::Dropdown { .. } | FieldKind::Files { .. } => {
+                self.form_press(at, None)
+            }
+            _ => None,
         }
     }
 
@@ -112,5 +219,92 @@ impl LauncherApp {
     #[must_use]
     pub fn typed(&self, text: String) -> Option<Message> {
         self.search_field().2.map(|typed| typed(text))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::test_support::pressed;
+    use crate::keys::Named;
+    use compass_extension_api::View;
+    use compass_extension_api::view::{FieldKind as Kind, FormField, FormItem, FormView};
+
+    fn field(name: &str, kind: Kind) -> FormItem {
+        FormItem::Field(Box::new(FormField {
+            id: Default::default(),
+            name: name.to_owned(),
+            title: Some(name.to_owned()),
+            error: None,
+            info: None,
+            autofocus: false,
+            value: None,
+            echo: None,
+            on_change: None,
+            kind,
+        }))
+    }
+
+    fn app() -> LauncherApp {
+        let form = FormView {
+            items: vec![
+                field("title", Kind::Text { placeholder: None }),
+                FormItem::Description {
+                    id: Default::default(),
+                    title: None,
+                    text: "A note.".to_owned(),
+                },
+                field("done", Kind::Checkbox { label: None }),
+            ],
+            ..FormView::default()
+        };
+        let mut page = crate::extension_page::ExtensionPage::new(1, "Note");
+        page.apply(crate::backend::ExtensionViewState {
+            version: 1,
+            view: Some(Box::new(View::Form(form))),
+            depth: 1,
+            ..Default::default()
+        });
+        let mut app = LauncherApp::with_index(compass_core::AppIndex::builder().build());
+        app.page = Page::Extension(Box::new(page));
+        app
+    }
+
+    fn form(app: &LauncherApp) -> Form {
+        app.shown_form().expect("a form")
+    }
+
+    fn value(app: &LauncherApp, name: &str) -> Option<serde_json::Value> {
+        match &app.page {
+            Page::Extension(page) => page.form_values.get(name).cloned(),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn an_extension_forms_keyboard_starts_on_a_field_and_tab_skips_notes() {
+        let mut app = app();
+        assert_eq!(form(&app).focused, Some(0));
+        let _ = app.update(pressed(Named::Tab));
+        assert_eq!(form(&app).focused, Some(2));
+        let _ = app.update(pressed(Named::Tab));
+        assert_eq!(form(&app).focused, Some(0));
+    }
+
+    #[test]
+    fn typing_and_clicking_an_extension_form_set_its_values() {
+        let mut app = app();
+        let typed = app.form_typed(0, "milk".to_owned()).expect("a message");
+        let _ = app.update(typed);
+        assert_eq!(value(&app, "title"), Some("milk".into()));
+
+        let ticked = app.form_press(2, None).expect("a message");
+        let _ = app.update(ticked);
+        assert_eq!(value(&app, "done"), Some(true.into()));
+        assert_eq!(form(&app).focused, Some(2));
+
+        let unticked = app.form_space().expect("Space on the checkbox");
+        let _ = app.update(unticked);
+        assert_eq!(value(&app, "done"), Some(false.into()));
     }
 }

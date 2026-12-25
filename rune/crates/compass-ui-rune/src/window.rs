@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use compass_core::AppIndex;
 use compass_ui::design::{Geometry, Palette, Rgb, panel_metric};
 use compass_ui::keys::{Key, KeyEvent as LauncherKey, Named};
-use compass_ui::semantics::{Document, Field, FieldKind, FieldTarget, Form, Item};
+use compass_ui::semantics::{Document, Field, FieldKind, Form, Item};
 use compass_ui::task::Effect;
 use compass_ui::window::Id;
 use compass_ui::{
@@ -150,11 +150,10 @@ enum Entry {
 }
 
 /// The text a form field holds, and whether it is hidden.
-fn text_of(field: &Field) -> Option<(usize, &str, bool)> {
-    match (&field.target, &field.kind) {
-        (FieldTarget::Preference(position), FieldKind::Text { value, secret, .. }) => {
-            Some((*position, value, *secret))
-        }
+fn text_of((position, field): (usize, &Field)) -> Option<(usize, &str, bool)> {
+    match &field.kind {
+        FieldKind::Text { value, secret, .. } => Some((position, value, *secret)),
+        FieldKind::Date { value, .. } => Some((position, value, false)),
         _ => None,
     }
 }
@@ -427,7 +426,7 @@ impl Launcher {
         };
         let moved = form.focused != self.on_field;
         self.on_field = form.focused;
-        for (position, value, secret) in form.fields.iter().filter_map(text_of) {
+        for (position, value, secret) in form.fields.iter().enumerate().filter_map(text_of) {
             let stale = self
                 .fields
                 .get(&position)
@@ -461,6 +460,15 @@ impl Launcher {
             Some((Entry::Plain(edit), _)) => edit,
             // Gone since the view that asked was built.
             _ => &mut self.query,
+        }
+    }
+
+    /// A click on a form's field, or on one of its options.
+    fn form_pressed(&mut self, position: usize, option: Option<usize>) {
+        match self.app.form_press(position, option) {
+            Some(message) => self.send(message),
+            // Changed in place: only the widgets have to follow.
+            None => self.work(VecDeque::new()),
         }
     }
 
@@ -625,6 +633,11 @@ impl Launcher {
         }
         // What was typed before this key comes first.
         self.pass_on_typing();
+        if key == Key::Named(Named::Space)
+            && let Some(message) = self.app.form_space()
+        {
+            self.send(message);
+        }
         self.send(Message::Keyboard(LauncherKey::KeyPressed {
             key,
             modifiers,
@@ -837,6 +850,15 @@ fn page(
         }
         ViewBody::Document(shown) => Some(scrolls(document(shown, palette, geometry), LIST)),
         ViewBody::Form(shown) => Some(scrolls(form(launcher, shown, palette, geometry), LIST)),
+        ViewBody::Alert(alert) => Some(question(
+            Question {
+                title: alert.title,
+                message: alert.message,
+                keys: alert.keys,
+            },
+            palette,
+            geometry,
+        )),
         ViewBody::Empty => None,
     };
     let main = match (main, model.detail) {
@@ -975,8 +997,7 @@ fn form(launcher: &Launcher, shown: Form, palette: &Palette, geometry: &Geometry
             boxed(None)
                 .label(field.label.clone())
                 .on_press(move |launcher: &mut Launcher, tx: &mut Tx| {
-                    launcher.app.form_press(position);
-                    launcher.work(VecDeque::new());
+                    launcher.form_pressed(position, None);
                     launcher.finish(tx);
                 })
                 .child(line(value, size, palette.text))
@@ -1024,12 +1045,52 @@ fn form(launcher: &Launcher, shown: Form, palette: &Palette, geometry: &Geometry
             FieldKind::Dropdown { value, .. } => Some(choice(
                 value.clone().unwrap_or_else(|| "Choose…".to_owned()),
             )),
+            FieldKind::Date { format, .. } => {
+                let input = match launcher.fields.get(&position) {
+                    Some((Entry::Plain(edit), _)) => Some(
+                        text_input(edit, type_at(size))
+                            .on_edit(move |launcher: &mut Launcher| launcher.plain_field(position))
+                            .single_line()
+                            .key(format!("{FIELD}{position}"))
+                            .label(field.label.clone())
+                            .grow(1.0)
+                            .color(color(palette.text))
+                            .placeholder(format.clone(), color(palette.muted))
+                            .on_input_key(on_key),
+                    ),
+                    _ => None,
+                };
+                Some(boxed(None).children(input))
+            }
+            FieldKind::Tags { options } => {
+                let mut tags = col().w_full().gap(4.0);
+                for (option, (title, chosen)) in options.iter().enumerate() {
+                    let mark = if *chosen { "☑" } else { "☐" };
+                    tags = tags.child(
+                        row()
+                            .w_full()
+                            .label(title.clone())
+                            .on_press(move |launcher: &mut Launcher, tx: &mut Tx| {
+                                launcher.form_pressed(position, Some(option));
+                                launcher.finish(tx);
+                            })
+                            .child(line(format!("{mark} {title}"), size, palette.text)),
+                    );
+                }
+                Some(boxed(None).child(tags))
+            }
+            FieldKind::Files { chosen } => Some(choice(if chosen.is_empty() {
+                "Choose files…".to_owned()
+            } else {
+                chosen.join(", ")
+            })),
+            // The settings' own controls, whose pages are not drawn.
+            FieldKind::Switch { .. } | FieldKind::Button { .. } => None,
             FieldKind::Note { text } => Some(row().w_full().child(line(
                 text.clone(),
                 size,
                 palette.muted,
             ))),
-            _ => None,
         };
         let label = if field.required {
             format!("{} *", field.label)

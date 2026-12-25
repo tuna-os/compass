@@ -197,6 +197,7 @@ impl LauncherApp {
                 }
                 if !panel_key && let Page::Extension(page) = &mut self.page {
                     if page.form().is_some() && key.as_ref() == Key::Named(Named::Tab) {
+                        self.step_form_focus(!modifiers.shift());
                         return if modifiers.shift() {
                             crate::task::focus_previous()
                         } else {
