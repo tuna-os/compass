@@ -537,18 +537,10 @@ impl LauncherApp {
         page: &'a crate::extension_page::ExtensionPage,
     ) -> Element<'a, Message> {
         let body = self.extension_view_body(page);
-        let Some(toast) = &page.toast else {
+        let Some(toast) = self.view_footer() else {
             return body;
         };
-        let mut line = toast.title.clone();
-        if !toast.message.is_empty() {
-            line.push_str(" — ");
-            line.push_str(&toast.message);
-        }
-        if toast.animated {
-            line.push('…');
-        }
-        let mut footer = iced::widget::text(line).font(self.font()).size(12);
+        let mut footer = iced::widget::text(toast.text).font(self.font()).size(12);
         if toast.failure {
             footer = footer.color(self.theme().palette().danger);
         }
