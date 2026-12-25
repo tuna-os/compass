@@ -146,7 +146,7 @@ mod tests {
     #[test]
     fn each_emoji_row_has_its_glyph_and_each_category_one_heading() {
         let mut app = LauncherApp::with_index(compass_core::AppIndex::builder().build());
-        app.page = Page::Emoji(Box::new(crate::emoji_page::EmojiPage::new()));
+        app.page = Page::Emoji(crate::emoji_page::EmojiPage::new());
         let count = match &app.page {
             Page::Emoji(page) => page.shown.len(),
             _ => unreachable!(),
