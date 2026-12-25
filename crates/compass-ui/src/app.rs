@@ -82,6 +82,7 @@ mod panel_model;
 mod preferences;
 mod preview;
 mod programs;
+mod question;
 mod release_check;
 mod rhai;
 mod root;
@@ -89,6 +90,7 @@ mod root_model;
 mod row_picture;
 
 pub use panel_model::{PanelLine, PanelModel};
+pub use question::Question;
 pub use root_model::{RootBody, RootFooter, RootIcon, RootListRow};
 pub use row_picture::{PictureSource, RowPicture, Symbol};
 mod runtime;
