@@ -88,11 +88,13 @@ mod rhai;
 mod root;
 mod root_model;
 mod row_picture;
+mod view_model;
 
 pub use panel_model::{PanelLine, PanelModel};
 pub use question::Question;
 pub use root_model::{RootBody, RootFooter, RootIcon, RootListRow};
 pub use row_picture::{PictureSource, RowPicture, Symbol};
+pub use view_model::{ViewBody, ViewModel};
 mod runtime;
 mod scripts;
 mod search;

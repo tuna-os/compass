@@ -13,9 +13,7 @@
 use crate::task::Task;
 use accesskit::{Action, ActionData, ActionRequest};
 
-use super::{
-    Fallback, LauncherApp, Page, RootRow, alert_keys, answer_keys, focus_search, form_focus,
-};
+use super::{Fallback, LauncherApp, Page, RootRow, alert_keys, focus_search, form_focus};
 use crate::message::Message;
 use crate::semantics::{
     Body, Dialog, Document, Field, FieldKind, FieldTarget, Form, Item, List, Menu, MenuItem,
@@ -179,18 +177,13 @@ impl LauncherApp {
             body: Body::Dialog(dialog),
             ..PageSemantics::default()
         };
-        if let Some(confirm) = &self.confirm {
+        // Every question the card asks, the ones about links and programs
+        // included.
+        if let Some(question) = self.question() {
             return dialog(Dialog {
-                title: confirm.title.clone(),
-                message: confirm.message.clone(),
-                keys: answer_keys(&confirm.confirm_text),
-            });
-        }
-        if let Some(power) = self.power_confirm {
-            return dialog(Dialog {
-                title: compass_core::power_commands::CONFIRM_TITLE.to_owned(),
-                message: compass_core::power_commands::CONFIRM_BODY.to_owned(),
-                keys: answer_keys(power.name),
+                title: question.title,
+                message: question.message,
+                keys: question.keys,
             });
         }
         match &self.page {
@@ -449,7 +442,7 @@ impl LauncherApp {
 
     /// What clicking the `position`th item of the view's list sends, as a
     /// click on its row does; `None` for a view without one.
-    fn item_click(&self, position: usize) -> Option<Message> {
+    pub fn item_click(&self, position: usize) -> Option<Message> {
         Some(match &self.page {
             Page::Root => Message::ResultClicked(position),
             Page::Extension(_) => Message::ExtensionItemSelected(position),

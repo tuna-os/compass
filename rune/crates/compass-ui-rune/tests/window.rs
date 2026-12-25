@@ -4,7 +4,8 @@ mod support;
 
 use compass_ui::design::Appearance;
 use compass_ui::{
-    AppFlags, AppearanceLink, ClockSettings, PanelModel, RootBody, UiCommand, UiOutcome,
+    AppFlags, AppearanceLink, ClockSettings, PanelModel, RootBody, UiCommand, UiOutcome, ViewBody,
+    ViewModel,
 };
 use compass_ui_rune::window::{
     CARD, PANEL_FIELD, PANEL_SELECTED, QUESTION, SEARCH_FIELD, SELECTED,
@@ -224,4 +225,43 @@ fn a_power_command_asks_on_the_card_before_anything_runs() {
     assert!(world.runtime.state.app().question().is_none());
     assert!(world.runtime.find(QUESTION).is_none());
     assert!(world.runtime.state.is_on_screen());
+}
+
+#[test]
+fn a_view_is_drawn_with_its_own_field_and_rows_and_escape_leaves_it() {
+    let mut world = shown();
+    press(&mut world, Key::Text("set theme".into()));
+    world.until("the theme command", |world| {
+        titles(world)
+            .first()
+            .is_some_and(|title| title.contains("Theme"))
+    });
+    press(&mut world, Key::Enter);
+    let rows = |world: &World| match world.runtime.state.app().view_model() {
+        Some(ViewModel {
+            body: ViewBody::Rows { items, selected },
+            ..
+        }) => Some((items.len(), selected)),
+        _ => None,
+    };
+    world.until("the themes", |world| rows(world).is_some());
+    world.redraw();
+    let (all, first) = rows(&world).expect("rows");
+    assert_eq!(world.runtime.state.app().field().1, "", "its own field");
+    assert!(world.runtime.find(SELECTED).is_some());
+
+    press(&mut world, Key::Down);
+    assert_eq!(rows(&world).expect("rows").1, first.map(|at| at + 1));
+
+    press(&mut world, Key::Text("nord".into()));
+    world.until("fewer rows", |world| {
+        rows(world).is_some_and(|(left, _)| left < all)
+    });
+    assert_eq!(world.runtime.state.app().field().1, "nord");
+
+    press(&mut world, Key::Escape);
+    press(&mut world, Key::Escape);
+    world.until("the root again", |world| {
+        world.runtime.state.app().root_body().is_some()
+    });
 }
