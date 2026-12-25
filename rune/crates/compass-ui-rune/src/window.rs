@@ -1176,9 +1176,13 @@ fn tile_cell(
                 .color(color(palette.text))
                 .max_lines(1)
         }
-        picture => launcher
-            .pictures
-            .icon(picture, &tile.title, false, palette, geometry),
+        picture => clipped(
+            launcher
+                .pictures
+                .icon(picture, &tile.title, false, palette, geometry),
+            tile.rounding,
+            geometry,
+        ),
     };
     let position = tile.position;
     let shown = col()
@@ -1220,6 +1224,15 @@ fn tile_cell(
     }
 }
 
+/// `icon` with its corners rounded off, as `Image.mask` asks.
+fn clipped(icon: El, rounding: Option<f32>, geometry: &Geometry) -> El {
+    let Some(share) = rounding else {
+        return icon;
+    };
+    let side = f32::from(geometry.icon_size);
+    el().w(side).h(side).clip_rounded(side * share).child(icon)
+}
+
 /// How tall a previewed image is drawn.
 const PREVIEW_HEIGHT: f32 = 220.0;
 
@@ -1248,6 +1261,7 @@ fn view_rows(
         let icon = launcher
             .pictures
             .icon(&picture, &item.name, is_selected, palette, geometry);
+        let icon = clipped(icon, art.rounding, geometry);
         let mut item = item;
         if art.accessory.is_some() {
             item.description = art.subtitle;

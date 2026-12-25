@@ -5,6 +5,7 @@ use super::row_picture::RowPicture;
 use super::{LauncherApp, Page, RootIcon};
 use crate::icons::Glyph;
 use crate::{apps_page, fonts_page, store_page};
+use compass_core::image_url::ImageMask;
 
 /// One row's icon and heading, in the order the view's rows come.
 #[derive(Debug, Clone)]
@@ -18,6 +19,18 @@ pub struct RowArt {
     pub accessory: Option<String>,
     /// The second line, for a row with an accessory.
     pub subtitle: Option<String>,
+    /// How far the icon's corners are rounded off, as a share of its side.
+    pub rounding: Option<f32>,
+}
+
+/// The corner rounding `Image.mask` asks for, in the shares
+/// `applyCircleMask` and `applyRoundedRectMask` use.
+fn rounding(mask: ImageMask) -> Option<f32> {
+    match mask {
+        ImageMask::None => None,
+        ImageMask::Circle => Some(0.5),
+        ImageMask::RoundedRectangle => Some(0.25),
+    }
 }
 
 impl RowArt {
@@ -27,6 +40,7 @@ impl RowArt {
             heading: None,
             accessory: None,
             subtitle: None,
+            rounding: None,
         }
     }
 
@@ -57,6 +71,8 @@ pub struct Tile {
     pub picture: RowPicture,
     /// The font family a text picture is drawn in, when it has its own.
     pub family: Option<&'static str>,
+    /// As [`RowArt::rounding`].
+    pub rounding: Option<f32>,
 }
 
 impl LauncherApp {
@@ -76,6 +92,7 @@ impl LauncherApp {
                             family: (!preview.family.is_empty())
                                 .then(|| fonts_page::static_family(&family.family)),
                             picture: RowPicture::Text(preview.glyph),
+                            rounding: None,
                         }
                     })
                     .collect();
@@ -111,6 +128,7 @@ impl LauncherApp {
                                     position,
                                     title: item.title.clone(),
                                     picture: self.row_picture(&icon),
+                                    rounding: rounding(page.mask(s, i)),
                                     family: None,
                                 })
                             })
@@ -207,6 +225,7 @@ impl LauncherApp {
                                 .cloned()
                                 .map_or(RootIcon::Initial, RootIcon::Extension),
                             heading,
+                            rounding: rounding(page.mask(section, item)),
                             ..RowArt::new(RootIcon::Initial)
                         }
                     })
@@ -322,6 +341,13 @@ mod tests {
         assert!(matches!(art[0].icon, RootIcon::Glyph(Glyph::Text(_))));
         assert!(art[0].heading.is_some());
         assert!(art[1].heading.is_none());
+    }
+
+    #[test]
+    fn a_mask_rounds_the_icon_as_much_as_it_clips_it() {
+        assert_eq!(rounding(ImageMask::None), None);
+        assert_eq!(rounding(ImageMask::Circle), Some(0.5));
+        assert_eq!(rounding(ImageMask::RoundedRectangle), Some(0.25));
     }
 
     #[test]
