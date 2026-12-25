@@ -1,0 +1,164 @@
+//! Draws a row's icon, and keeps the images it decoded.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use compass_ui::design::{Geometry, Palette, Rgb};
+use compass_ui::{PictureSource, RootListRow, RowPicture, Symbol};
+use rune::tok::TextStyle;
+use rune::{Color, El, Image, ImageCache, SurfaceFit, col, el, row, text};
+
+use crate::tasks::Post;
+use crate::window::color;
+
+/// How many pixels an icon is decoded at for each point it covers, so it
+/// stays sharp on a scaled output.
+const SCALE: f32 = 2.0;
+
+/// The images on hand. Dropping a handle frees its pixels, so what has been
+/// drawn is kept: there are as many as the machine has icons.
+pub struct Pictures {
+    cache: ImageCache,
+    held: RefCell<HashMap<(PictureSource, u32), Image>>,
+}
+
+impl Pictures {
+    /// An empty set. `post` redraws the window once an image is decoded.
+    pub fn new(post: Post) -> Self {
+        Self {
+            cache: ImageCache::new(Arc::new(move || post(Vec::new()))),
+            held: RefCell::default(),
+        }
+    }
+
+    fn image(&self, source: &PictureSource, points: f32) -> Image {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let key = (source.clone(), points.round() as u32);
+        self.held
+            .borrow_mut()
+            .entry(key)
+            .or_insert_with(|| match source {
+                PictureSource::File(path) => self.cache.file(path, points, SCALE),
+                PictureSource::Bytes(bytes) => {
+                    self.cache.load_scaled(Arc::clone(bytes), points, SCALE)
+                }
+            })
+            .clone()
+    }
+
+    /// `source` in a square of `side`, in `ink` rather than its own colours
+    /// when there is one.
+    fn square(&self, source: &PictureSource, side: f32, ink: Option<Color>) -> El {
+        let image = self.image(source, side);
+        let drawn = el()
+            .w(side)
+            .h(side)
+            .pixels_fit(image.pixels(), SurfaceFit::Fit);
+        match ink {
+            Some(ink) => drawn.pixels_tint(ink),
+            None => drawn,
+        }
+    }
+
+    /// The icon slot of `entry`.
+    pub fn icon(
+        &self,
+        picture: &RowPicture,
+        entry: &RootListRow,
+        palette: &Palette,
+        geometry: &Geometry,
+    ) -> El {
+        let side = f32::from(geometry.icon_size);
+        let ink = if entry.selected {
+            palette.selection_text
+        } else {
+            palette.text
+        };
+        let slot = el().w(side).h(side).center();
+        let letters = |letters: String| {
+            text(letters)
+                .font(TextStyle::new(side * 0.5, 400.0).lh(side * 0.65))
+                .color(color(ink))
+                .max_lines(1)
+        };
+        match picture {
+            RowPicture::Image(source) => self.square(source, side, None),
+            RowPicture::Symbol(symbol) => self.symbol(symbol, side, ink, palette),
+            RowPicture::Swatch(fill) => slot.radius(side * 0.25).fill(color(*fill)),
+            RowPicture::Text(glyph) => slot.child(letters(glyph.clone())),
+            RowPicture::Initial => {
+                let first = entry
+                    .title
+                    .chars()
+                    .next()
+                    .map_or_else(String::new, |first| first.to_uppercase().to_string());
+                slot.radius(side * 0.25)
+                    .fill(Color {
+                        a: 0.18,
+                        ..color(palette.accent)
+                    })
+                    .child(letters(first))
+            }
+        }
+    }
+
+    fn symbol(&self, symbol: &Symbol, side: f32, ink: Rgb, palette: &Palette) -> El {
+        let white = Rgb::new(255, 255, 255);
+        let Some((top, bottom)) = symbol.tile else {
+            let fill = color(symbol.fill.unwrap_or(ink));
+            return el().w(side).h(side).center().child(self.square(
+                &symbol.image,
+                side * 0.8,
+                Some(fill),
+            ));
+        };
+        // The glyph is inset by 19% of the tile, as in the Iced launcher. A
+        // badge takes the bottom-right corner, over the tile.
+        let fill = color(symbol.fill.unwrap_or(white));
+        let tile = col()
+            .w(side)
+            .h(side)
+            .radius(side * 0.25)
+            .gradient(color(top), color(bottom))
+            .border(
+                (side / 32.0).max(1.0),
+                Color {
+                    a: 0.12,
+                    ..color(white)
+                },
+            );
+        let Some(badge) = &symbol.badge else {
+            return tile
+                .center()
+                .child(self.square(&symbol.image, side * 0.62, Some(fill)));
+        };
+        let diameter = side * 0.4;
+        let disc = el()
+            .w(diameter)
+            .h(diameter)
+            .center()
+            .radius(diameter / 2.0)
+            .fill(color(palette.accent))
+            // Set off from the tile as GNOME does, with a ring of the card's
+            // colour.
+            .border((side / 20.0).max(1.0), color(palette.card()))
+            .child(self.square(badge, diameter * 0.75, Some(color(white))));
+        // Rows, not layers: the glyph sits a little high, leaving the
+        // bottom-right corner to the badge.
+        tile.child(el().h(side * 0.08))
+            .child(row().w_full().h(side * 0.5).center().child(self.square(
+                &symbol.image,
+                side * 0.5,
+                Some(fill),
+            )))
+            .child(
+                row()
+                    .w_full()
+                    .h(diameter)
+                    .px(side * 0.03)
+                    .child(el().grow(1.0))
+                    .child(disc),
+            )
+    }
+}

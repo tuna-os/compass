@@ -684,7 +684,7 @@ pub fn rasterize(art: &IconArt, side: u32, tint: Option<[u8; 3]>) -> Option<(u32
 
 /// The encoded bytes a [`iced::widget::image::Handle`] made by
 /// [`load`] carries.
-fn image_bytes(handle: &iced::widget::image::Handle) -> Option<&[u8]> {
+pub(crate) fn image_bytes(handle: &iced::widget::image::Handle) -> Option<&[u8]> {
     match handle {
         iced::widget::image::Handle::Bytes(_, bytes) => Some(bytes.as_ref()),
         _ => None,
@@ -692,7 +692,7 @@ fn image_bytes(handle: &iced::widget::image::Handle) -> Option<&[u8]> {
 }
 
 /// The encoded bytes an SVG handle made by [`load`] carries.
-fn svg_bytes(handle: &iced::widget::svg::Handle) -> Option<&[u8]> {
+pub(crate) fn svg_bytes(handle: &iced::widget::svg::Handle) -> Option<&[u8]> {
     match handle.data() {
         iced_core::svg::Data::Bytes(bytes) => Some(bytes.as_ref()),
         iced_core::svg::Data::Path(_) => None,

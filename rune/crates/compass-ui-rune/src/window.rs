@@ -24,8 +24,8 @@ use compass_ui::keys::KeyEvent as LauncherKey;
 use compass_ui::task::Effect;
 use compass_ui::window::Id;
 use compass_ui::{
-    AppFlags, EngineLink, LauncherApp, Message, RootBody, RootIcon, RootListRow, RunError,
-    UiCommand, UiOutcome,
+    AppFlags, EngineLink, LauncherApp, Message, RootBody, RootListRow, RunError, UiCommand,
+    UiOutcome,
 };
 use rune::tok::TextStyle;
 use rune::{
@@ -35,6 +35,7 @@ use rune::{
 };
 
 use crate::keys;
+use crate::pictures::Pictures;
 use crate::tasks::{self, Post, Step};
 
 /// The layer-shell namespace, the one the Iced launcher's surface has, so a
@@ -138,6 +139,7 @@ pub struct Launcher {
     link: Option<EngineLink>,
     runtime: tokio::runtime::Handle,
     post: Post,
+    pictures: Pictures,
     /// What the next frame's [`Tx`] has to do.
     reveal: bool,
     clipboard: Option<String>,
@@ -199,6 +201,7 @@ impl Launcher {
             surface: None,
             link,
             runtime,
+            pictures: Pictures::new(Arc::clone(&post)),
             post,
             reveal: false,
             clipboard: None,
@@ -482,7 +485,7 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
         - f32::from(geometry.field_height)
         - LIST_MARGIN;
     let body = match app.root_body() {
-        Some(RootBody::Rows(rows)) => list(rows, &palette, &geometry)
+        Some(RootBody::Rows(rows)) => list(launcher, rows, &palette, &geometry)
             .key(LIST)
             .max_h(room)
             .scroll(ScrollSpec {
@@ -522,7 +525,7 @@ fn notice(message: &str, palette: &Palette, geometry: &Geometry) -> El {
     )
 }
 
-fn list(rows: Vec<RootListRow>, palette: &Palette, geometry: &Geometry) -> El {
+fn list(launcher: &Launcher, rows: Vec<RootListRow>, palette: &Palette, geometry: &Geometry) -> El {
     let mut list = col().w_full().gap(f32::from(geometry.row_spacing));
     for entry in rows {
         if let Some(heading) = &entry.heading {
@@ -534,12 +537,14 @@ fn list(rows: Vec<RootListRow>, palette: &Palette, geometry: &Geometry) -> El {
                 ),
             );
         }
-        list = list.child(result(entry, palette, geometry));
+        let picture = launcher.app.row_picture(&entry.icon);
+        let icon = launcher.pictures.icon(&picture, &entry, palette, geometry);
+        list = list.child(result(entry, icon, palette, geometry));
     }
     list
 }
 
-fn result(entry: RootListRow, palette: &Palette, geometry: &Geometry) -> El {
+fn result(entry: RootListRow, icon: El, palette: &Palette, geometry: &Geometry) -> El {
     let (title_color, muted) = if entry.selected {
         (palette.selection_text, palette.selection_text)
     } else {
@@ -552,26 +557,6 @@ fn result(entry: RootListRow, palette: &Palette, geometry: &Geometry) -> El {
             .color(color(ink))
             .max_lines(1)
     };
-    // Art and builtin icons are not drawn yet; a text glyph is.
-    let mark = match &entry.icon {
-        RootIcon::Glyph(compass_ui::icons::Glyph::Text(glyph)) => glyph.clone(),
-        _ => entry
-            .title
-            .chars()
-            .next()
-            .map_or_else(String::new, |first| first.to_uppercase().to_string()),
-    };
-    let side = f32::from(geometry.icon_size);
-    let icon = el()
-        .w(side)
-        .h(side)
-        .center()
-        .radius(side * 0.25)
-        .fill(Color {
-            a: 0.18,
-            ..color(palette.accent)
-        })
-        .child(line(mark, geometry.icon_size / 2, title_color));
     let mut labels = col().grow(1.0).min_w(0.0).child(line(
         entry.title.clone(),
         geometry.title_size,
@@ -612,7 +597,7 @@ fn on_key(launcher: &mut Launcher, event: &KeyEvent, tx: &mut Tx) -> bool {
     taken
 }
 
-fn color(rgb: Rgb) -> Color {
+pub(crate) fn color(rgb: Rgb) -> Color {
     let channel = |value: u8| f32::from(value) / 255.0;
     Color {
         r: channel(rgb.r),
