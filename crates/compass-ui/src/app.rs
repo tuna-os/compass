@@ -772,6 +772,17 @@ impl LauncherApp {
         self.open_window()
     }
 
+    /// Shows the first-run flow recorded at `onboarding`, when it is due: now,
+    /// or for a launcher that starts `hidden` (`compass start --hidden`, at
+    /// login) the first time someone opens it.
+    pub fn first_run(&mut self, onboarding: Option<std::path::PathBuf>, hidden: bool) {
+        if hidden {
+            self.pending_onboarding = onboarding;
+        } else if let Some(path) = onboarding {
+            self.open_onboarding(path);
+        }
+    }
+
     /// Builds the state and opens the first window, for [`crate::run_resident`].
     ///
     /// Distinct from [`LauncherApp::new`] because `iced::daemon` starts with no
@@ -781,14 +792,9 @@ impl LauncherApp {
         let onboarding = flags.onboarding.clone();
         let hidden = flags.start_hidden && flags.link.is_some();
         let (mut app, task) = Self::new(flags);
+        app.first_run(onboarding, hidden);
         if hidden {
-            // `compass start --hidden` runs at login: the flow waits for the
-            // first time someone opens the launcher.
-            app.pending_onboarding = onboarding;
             return (app, task);
-        }
-        if let Some(path) = onboarding {
-            app.open_onboarding(path);
         }
         let opened = app.open_window();
         (app, Task::batch([task, opened]))

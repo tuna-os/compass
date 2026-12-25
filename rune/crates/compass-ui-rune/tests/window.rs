@@ -339,3 +339,20 @@ fn the_engines_dmenu_request_opens_its_view() {
         "{status:?}"
     );
 }
+
+#[test]
+fn the_first_run_flow_is_what_a_new_launcher_shows() {
+    // Nothing is written until the flow is finished, which this does not do.
+    let record = std::env::temp_dir().join("compass-rune-first-run-never-written.json");
+    let world = World::alone(AppFlags {
+        onboarding: Some(record),
+        ..AppFlags::default()
+    });
+    let body = world
+        .runtime
+        .state
+        .app()
+        .view_model()
+        .map(|model| model.body);
+    assert!(matches!(body, Some(ViewBody::Form(_))), "{body:?}");
+}

@@ -232,15 +232,16 @@ impl Launcher {
     }
 
     fn build(
-        mut flags: AppFlags,
+        flags: AppFlags,
         app: impl FnOnce(AppFlags) -> (LauncherApp, compass_ui::task::Task<Message>),
         runtime: tokio::runtime::Handle,
         post: Post,
     ) -> Self {
-        // The first-run flow is a view that has not been ported.
-        flags.onboarding = None;
         let link = flags.link.clone();
-        let (app, task) = app(flags);
+        let onboarding = flags.onboarding.clone();
+        let hidden = flags.start_hidden && flags.link.is_some();
+        let (mut app, task) = app(flags);
+        app.first_run(onboarding, hidden);
         let mut query = TextEdit::new("");
         query.focused = true;
         let mut launcher = Self {
@@ -835,11 +836,13 @@ fn page(
     geometry: &Geometry,
 ) -> El {
     let status = model.status.map(|status| {
-        row()
-            .w_full()
-            .px(12.0)
-            .py(4.0)
-            .child(text(status).font(type_at(12.0)).color(color(palette.muted)))
+        row().w_full().px(12.0).py(4.0).child(
+            text(status)
+                .font(type_at(12.0))
+                .color(color(palette.muted))
+                .w_full()
+                .wrap(),
+        )
     });
     let room = room - status.as_ref().map_or(0.0, |_| STATUS_LINE);
     let scrolls = |el: El, key: &'static str| {
@@ -1245,11 +1248,10 @@ fn form(launcher: &Launcher, shown: Form, palette: &Palette, geometry: &Geometry
         } else {
             field.label.clone()
         };
-        let mut entry = col()
-            .w_full()
-            .gap(4.0)
-            .child(line(label, 12.0, palette.muted))
-            .children(control);
+        // A button with nothing to show wears its label itself.
+        let heading = (!matches!(field.kind, FieldKind::Button { value: None }))
+            .then(|| line(label, 12.0, palette.muted));
+        let mut entry = col().w_full().gap(4.0).children(heading).children(control);
         if let Some(help) = field.description {
             entry = entry.child(line(help, 12.0, palette.muted).wrap());
         }
