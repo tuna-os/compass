@@ -14,14 +14,14 @@
 //! compositor a while (ADR-0015), so `Opened` and `Closed` are sent when Rune
 //! says the frame was presented and the surface is gone.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use compass_core::AppIndex;
 use compass_ui::design::{Geometry, Palette, Rgb, panel_metric};
 use compass_ui::keys::{Key, KeyEvent as LauncherKey, Named};
-use compass_ui::semantics::{Document, Item};
+use compass_ui::semantics::{Document, Field, FieldKind, FieldTarget, Form, Item};
 use compass_ui::task::Effect;
 use compass_ui::window::Id;
 use compass_ui::{
@@ -35,6 +35,7 @@ use rune::{
     KeyPolicy, OverlayHandle, OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec,
     ScrollSpec, Side, TextEdit, Tx, WaylandLayer, col, el, row, text, text_input,
 };
+use rune::{SecretInput, secret_input};
 
 use crate::keys;
 use crate::pictures::Pictures;
@@ -55,6 +56,8 @@ pub const SELECTED: &str = "selected-row";
 
 /// Key of a question the card is asking.
 pub const QUESTION: &str = "question";
+/// Key of a form's text field, before its position.
+pub const FIELD: &str = "field-";
 /// Key of the pane beside a view's rows.
 pub const DETAIL: &str = "detail";
 /// The height of a view's status line.
@@ -138,6 +141,23 @@ impl std::fmt::Debug for dyn Surface {
     }
 }
 
+/// A form's text field. A password's is one Rune never shows, copies or
+/// keeps an undo history of.
+enum Entry {
+    Plain(TextEdit),
+    Secret(SecretInput),
+}
+
+/// The text a form field holds, and whether it is hidden.
+fn text_of(field: &Field) -> Option<(usize, &str, bool)> {
+    match (&field.target, &field.kind) {
+        (FieldTarget::Preference(position), FieldKind::Text { value, secret, .. }) => {
+            Some((*position, value, *secret))
+        }
+        _ => None,
+    }
+}
+
 /// The window the launcher's state has asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Shown {
@@ -155,6 +175,11 @@ pub struct Launcher {
     /// The action panel's filter, and what was agreed about it, while the
     /// panel is open.
     filter: Option<(TextEdit, String)>,
+    /// The text fields of the form on screen, by position, and what was
+    /// agreed about each.
+    fields: BTreeMap<usize, (Entry, String)>,
+    /// The form field the state last had the keyboard on.
+    on_field: Option<usize>,
     /// Whether a field has been touched since the fields were last read.
     query_touched: bool,
     window: Option<Shown>,
@@ -222,6 +247,8 @@ impl Launcher {
             query,
             agreed: String::new(),
             filter: None,
+            fields: BTreeMap::new(),
+            on_field: None,
             query_touched: false,
             window: None,
             surface: None,
@@ -362,6 +389,7 @@ impl Launcher {
             }
         }
         self.follow_panel();
+        self.follow_form();
         self.keep_time();
     }
 
@@ -388,6 +416,101 @@ impl Launcher {
             self.query.focused = false;
             self.filter = Some((field, wanted));
         }
+    }
+
+    /// Keeps a widget for each of the form's text fields, with the keyboard
+    /// on the one the state has it on.
+    fn follow_form(&mut self) {
+        let form = match self.app.view_model() {
+            Some(ViewModel {
+                body: ViewBody::Form(form),
+                ..
+            }) => Some(form),
+            _ => None,
+        };
+        let Some(form) = form else {
+            if !self.fields.is_empty() || self.on_field.is_some() {
+                self.fields.clear();
+                self.on_field = None;
+                self.query.focused = self.filter.is_none();
+            }
+            return;
+        };
+        let moved = form.focused != self.on_field;
+        self.on_field = form.focused;
+        for (position, value, secret) in form.fields.iter().filter_map(text_of) {
+            let stale = self
+                .fields
+                .get(&position)
+                .is_none_or(|(_, agreed)| agreed != value);
+            if stale {
+                let entry = if secret {
+                    Entry::Secret(SecretInput::new(value.to_owned()).single_line())
+                } else {
+                    let mut edit = TextEdit::new(value.to_owned());
+                    edit.focused = form.focused == Some(position);
+                    Entry::Plain(edit)
+                };
+                self.fields.insert(position, (entry, value.to_owned()));
+            }
+        }
+        if moved {
+            for (position, (entry, _)) in &mut self.fields {
+                if let Entry::Plain(edit) = entry {
+                    edit.focused = form.focused == Some(*position);
+                }
+            }
+            self.query.focused = false;
+            self.reveal = true;
+        }
+    }
+
+    /// [`Self::field`] for a form's text field.
+    fn plain_field(&mut self, position: usize) -> &mut TextEdit {
+        self.touched();
+        match self.fields.get_mut(&position) {
+            Some((Entry::Plain(edit), _)) => edit,
+            // Gone since the view that asked was built.
+            _ => &mut self.query,
+        }
+    }
+
+    /// [`Self::plain_field`] for a password.
+    fn secret_field(&mut self, position: usize) -> &mut SecretInput {
+        self.touched();
+        let (entry, _) = self
+            .fields
+            .entry(position)
+            .or_insert_with(|| (Entry::Secret(SecretInput::default()), String::new()));
+        if !matches!(entry, Entry::Secret(_)) {
+            *entry = Entry::Secret(SecretInput::default());
+        }
+        match entry {
+            Entry::Secret(secret) => secret,
+            Entry::Plain(_) => unreachable!("just made a secret"),
+        }
+    }
+
+    /// Whether Enter belongs to the field being typed in, as a new line.
+    fn typing_lines(&self) -> bool {
+        let Some(ViewModel {
+            body: ViewBody::Form(form),
+            ..
+        }) = self.app.view_model()
+        else {
+            return false;
+        };
+        form.focused
+            .and_then(|at| form.fields.get(at))
+            .is_some_and(|field| {
+                matches!(
+                    field.kind,
+                    FieldKind::Text {
+                        multiline: true,
+                        ..
+                    }
+                )
+            })
     }
 
     fn perform(&mut self, effect: Effect) {
@@ -507,6 +630,10 @@ impl Launcher {
         if !drawn && key != Key::Named(Named::Escape) {
             return keys::is_the_launchers(event);
         }
+        // A new line in a text area is the field's, not the form's submit.
+        if key == Key::Named(Named::Enter) && !modifiers.control() && self.typing_lines() {
+            return false;
+        }
         // What was typed before this key comes first.
         self.pass_on_typing();
         self.send(Message::Keyboard(LauncherKey::KeyPressed {
@@ -556,6 +683,23 @@ impl Launcher {
                 // A read-only field keeps what it said.
                 self.query = TextEdit::new(self.agreed.clone());
                 self.query.focused = self.filter.is_none();
+            }
+        }
+        let mut typed = Vec::new();
+        for (position, (entry, agreed)) in &mut self.fields {
+            let text = match entry {
+                Entry::Plain(edit) => edit.text.clone(),
+                Entry::Secret(secret) => secret.expose_secret(str::to_owned),
+            };
+            if text != *agreed {
+                agreed.clone_from(&text);
+                typed.push((*position, text));
+            }
+        }
+        for (position, text) in typed {
+            if let Some(message) = self.app.form_typed(position, text) {
+                self.on_field = Some(position);
+                self.send(message);
             }
         }
         if let Some((field, agreed)) = &mut self.filter
@@ -624,7 +768,7 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
             col().children(asked.map(|asked| question(asked, &palette, &geometry)))
         }
         None => match app.view_model() {
-            Some(model) => page(model, room, &palette, &geometry),
+            Some(model) => page(launcher, model, room, &palette, &geometry),
             None => notice(
                 "This view is not in the Rune launcher yet. Press Escape to go back.",
                 &palette,
@@ -665,7 +809,13 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
 
 /// A view drawn from its description: a status line, then its rows or text,
 /// with the selected row's detail beside them.
-fn page(model: ViewModel, room: f32, palette: &Palette, geometry: &Geometry) -> El {
+fn page(
+    launcher: &Launcher,
+    model: ViewModel,
+    room: f32,
+    palette: &Palette,
+    geometry: &Geometry,
+) -> El {
     let status = model.status.map(|status| {
         row()
             .w_full()
@@ -694,6 +844,7 @@ fn page(model: ViewModel, room: f32, palette: &Palette, geometry: &Geometry) -> 
             Some(scrolls(rows, LIST))
         }
         ViewBody::Document(shown) => Some(scrolls(document(shown, palette, geometry), LIST)),
+        ViewBody::Form(shown) => Some(scrolls(form(launcher, shown, palette, geometry), LIST)),
         ViewBody::Empty => None,
     };
     let main = match (main, model.detail) {
@@ -793,6 +944,119 @@ fn document(shown: Document, palette: &Palette, geometry: &Geometry) -> El {
                         .max_lines(1),
                 ),
         );
+    }
+    column
+}
+
+/// A preference or argument form: each field's label, its control, and its
+/// help.
+fn form(launcher: &Launcher, shown: Form, palette: &Palette, geometry: &Geometry) -> El {
+    let line = |contents: String, size: f32, ink: Rgb| {
+        text(contents)
+            .font(type_at(size))
+            .color(color(ink))
+            .w_full()
+    };
+    let size = f32::from(geometry.title_size);
+    let mut column = col().w_full().padding(12.0).gap(12.0);
+    for (position, field) in shown.fields.into_iter().enumerate() {
+        let focused = shown.focused == Some(position);
+        let ink = if focused {
+            palette.accent
+        } else {
+            palette.border
+        };
+        let boxed = |height: Option<f32>| {
+            let boxed = row()
+                .w_full()
+                .px(10.0)
+                .py(6.0)
+                .radius(f32::from(geometry.row_radius))
+                .fill(color(palette.field))
+                .border(1.0, color(ink));
+            match height {
+                Some(height) => boxed.min_h(height),
+                None => boxed,
+            }
+        };
+        let choice = |value: String| {
+            boxed(None)
+                .label(field.label.clone())
+                .on_press(move |launcher: &mut Launcher, tx: &mut Tx| {
+                    launcher.app.form_press(position);
+                    launcher.work(VecDeque::new());
+                    launcher.finish(tx);
+                })
+                .child(line(value, size, palette.text))
+        };
+        let control = match &field.kind {
+            FieldKind::Text {
+                placeholder,
+                multiline,
+                ..
+            } => {
+                let input = match launcher.fields.get(&position) {
+                    Some((Entry::Plain(edit), _)) => {
+                        let input = text_input(edit, type_at(size))
+                            .on_edit(move |launcher: &mut Launcher| launcher.plain_field(position));
+                        Some(if *multiline {
+                            input
+                        } else {
+                            input.single_line()
+                        })
+                    }
+                    Some((Entry::Secret(secret), _)) => {
+                        Some(secret_input(secret, type_at(size)).on_secret_edit(
+                            move |launcher: &mut Launcher| launcher.secret_field(position),
+                        ))
+                    }
+                    None => None,
+                };
+                let input = input.map(|input| {
+                    input
+                        .key(format!("{FIELD}{position}"))
+                        .label(field.label.clone())
+                        .grow(1.0)
+                        .color(color(palette.text))
+                        .placeholder(
+                            placeholder.clone().unwrap_or_default(),
+                            color(palette.muted),
+                        )
+                        .on_input_key(on_key)
+                });
+                Some(boxed(multiline.then_some(72.0)).children(input))
+            }
+            FieldKind::Checkbox { checked } => {
+                Some(choice(if *checked { "☑ On" } else { "☐ Off" }.to_owned()))
+            }
+            FieldKind::Dropdown { value, .. } => Some(choice(
+                value.clone().unwrap_or_else(|| "Choose…".to_owned()),
+            )),
+            FieldKind::Note { text } => Some(row().w_full().child(line(
+                text.clone(),
+                size,
+                palette.muted,
+            ))),
+            _ => None,
+        };
+        let label = if field.required {
+            format!("{} *", field.label)
+        } else {
+            field.label.clone()
+        };
+        let mut entry = col()
+            .w_full()
+            .gap(4.0)
+            .child(line(label, 12.0, palette.muted))
+            .children(control);
+        if let Some(help) = field.description {
+            entry = entry.child(line(help, 12.0, palette.muted));
+        }
+        column = column.child(if focused {
+            entry.key(SELECTED)
+        } else {
+            entry.key(format!("entry-{position}"))
+        });
     }
     column
 }

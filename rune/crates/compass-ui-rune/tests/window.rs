@@ -3,6 +3,7 @@
 mod support;
 
 use compass_ui::design::Appearance;
+use compass_ui::semantics::FieldKind;
 use compass_ui::{
     AppFlags, AppearanceLink, ClockSettings, PanelModel, RootBody, UiCommand, UiOutcome, ViewBody,
     ViewModel,
@@ -260,6 +261,56 @@ fn a_view_is_drawn_with_its_own_field_and_rows_and_escape_leaves_it() {
     assert_eq!(world.runtime.state.app().field().1, "nord");
 
     press(&mut world, Key::Escape);
+    press(&mut world, Key::Escape);
+    world.until("the root again", |world| {
+        world.runtime.state.app().root_body().is_some()
+    });
+}
+
+#[test]
+fn a_form_takes_typing_in_its_own_fields_and_tab_moves_between_them() {
+    let mut world = shown();
+    press(&mut world, Key::Text("create extension".into()));
+    world.until("the create command", |world| {
+        titles(world)
+            .first()
+            .is_some_and(|title| title == "Create Extension")
+    });
+    press(&mut world, Key::Enter);
+    world.redraw();
+    let form = |world: &World| match world.runtime.state.app().view_model() {
+        Some(ViewModel {
+            body: ViewBody::Form(form),
+            ..
+        }) => form,
+        other => panic!("no form: {other:?}"),
+    };
+    let texts = |world: &World| {
+        form(world)
+            .fields
+            .into_iter()
+            .filter_map(|field| match field.kind {
+                FieldKind::Text { value, .. } => Some(value),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = form(&world).focused.expect("a field has the keyboard");
+    assert!(world.runtime.find(SELECTED).is_some());
+
+    press(&mut world, Key::Text("octo".into()));
+    world.runtime.state.read_field();
+    world.redraw();
+    assert!(
+        texts(&world).iter().any(|text| text.ends_with("octo")),
+        "typed into the form: {:?}",
+        texts(&world)
+    );
+
+    press(&mut world, Key::Tab);
+    world.redraw();
+    assert_ne!(form(&world).focused, Some(first), "Tab moves on");
+
     press(&mut world, Key::Escape);
     world.until("the root again", |world| {
         world.runtime.state.app().root_body().is_some()
