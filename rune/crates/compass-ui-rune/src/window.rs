@@ -21,11 +21,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use compass_core::AppIndex;
 use compass_ui::design::{Geometry, Palette, Rgb, panel_metric};
 use compass_ui::keys::{Key, KeyEvent as LauncherKey, Named};
+use compass_ui::semantics::{Document, Item};
 use compass_ui::task::Effect;
 use compass_ui::window::Id;
 use compass_ui::{
     AppFlags, EngineLink, LauncherApp, Message, PanelLine, PanelModel, Question, RootBody,
-    RootFooter, RootListRow, RunError, UiCommand, UiOutcome,
+    RootFooter, RootListRow, RunError, UiCommand, UiOutcome, ViewBody, ViewModel,
 };
 use futures_util::StreamExt as _;
 use rune::tok::TextStyle;
@@ -54,6 +55,10 @@ pub const SELECTED: &str = "selected-row";
 
 /// Key of a question the card is asking.
 pub const QUESTION: &str = "question";
+/// Key of the pane beside a view's rows.
+pub const DETAIL: &str = "detail";
+/// The height of a view's status line.
+const STATUS_LINE: f32 = 24.0;
 /// Key of the status bar, which the action panel sits above.
 pub const STATUS_BAR: &str = "status-bar";
 /// Key of the action panel.
@@ -347,9 +352,10 @@ impl Launcher {
                 steps.push_front(step);
             }
         }
-        // The state may have cleared or replaced the query itself.
-        if self.agreed != self.app.query() {
-            self.agreed = self.app.query().to_owned();
+        // The state may have cleared or replaced the field itself, or gone
+        // to another view with its own.
+        if self.agreed != self.app.field().1 {
+            self.agreed = self.app.field().1.to_owned();
             if self.query.text != self.agreed {
                 self.query = TextEdit::new(self.agreed.clone());
                 self.query.focused = true;
@@ -495,7 +501,9 @@ impl Launcher {
         let (key, modifiers) = keys::convert(event);
         // A view that is not drawn takes no key but the one that leaves it:
         // Enter must not act on something nobody can see.
-        let drawn = self.app.root_body().is_some() || self.app.question().is_some();
+        let drawn = self.app.root_body().is_some()
+            || self.app.question().is_some()
+            || self.app.view_model().is_some();
         if !drawn && key != Key::Named(Named::Escape) {
             return keys::is_the_launchers(event);
         }
@@ -541,8 +549,14 @@ impl Launcher {
 
     fn pass_on_typing(&mut self) {
         if self.query.text != self.agreed {
-            self.agreed = self.query.text.clone();
-            self.send(Message::QueryChanged(self.agreed.clone()));
+            if let Some(typed) = self.app.typed(self.query.text.clone()) {
+                self.agreed = self.query.text.clone();
+                self.send(typed);
+            } else {
+                // A read-only field keeps what it said.
+                self.query = TextEdit::new(self.agreed.clone());
+                self.query.focused = self.filter.is_none();
+            }
         }
         if let Some((field, agreed)) = &mut self.filter
             && field.text != *agreed
@@ -579,7 +593,7 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
     .single_line()
     .grow(1.0)
     .color(color(palette.text))
-    .placeholder(app.root_placeholder(), color(palette.muted))
+    .placeholder(app.field().0, color(palette.muted))
     .on_edit(Launcher::field)
     .on_input_key(on_key);
     let field = row()
@@ -609,11 +623,14 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
         None if asked.is_some() => {
             col().children(asked.map(|asked| question(asked, &palette, &geometry)))
         }
-        None => notice(
-            "This view is not in the Rune launcher yet. Press Escape to go back.",
-            &palette,
-            &geometry,
-        ),
+        None => match app.view_model() {
+            Some(model) => page(model, room, &palette, &geometry),
+            None => notice(
+                "This view is not in the Rune launcher yet. Press Escape to go back.",
+                &palette,
+                &geometry,
+            ),
+        },
     };
     // The panel floats inside the card, which grows to hold it.
     let body = match app.panel_room() {
@@ -630,8 +647,12 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
         .fill(color(palette.card()))
         .border(1.0, color(palette.border))
         .child(field)
-        .child(body)
-        .children(footer.map(|footer| status_bar(footer, &palette)));
+        .child(body);
+    let card = match footer {
+        Some(footer) => card.child(status_bar(footer, &palette)),
+        // The action panel is anchored to the status bar's place.
+        None => card.child(el().key(STATUS_BAR).w_full().h(0.0)),
+    };
     let floating = app
         .panel_model()
         .map(|model| panel(launcher, model, &palette, &geometry));
@@ -640,6 +661,140 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
         .center()
         .child(card)
         .children(floating)
+}
+
+/// A view drawn from its description: a status line, then its rows or text,
+/// with the selected row's detail beside them.
+fn page(model: ViewModel, room: f32, palette: &Palette, geometry: &Geometry) -> El {
+    let status = model.status.map(|status| {
+        row()
+            .w_full()
+            .px(12.0)
+            .py(4.0)
+            .child(text(status).font(type_at(12.0)).color(color(palette.muted)))
+    });
+    let room = room - status.as_ref().map_or(0.0, |_| STATUS_LINE);
+    let scrolls = |el: El, key: &'static str| {
+        el.key(key).max_h(room).scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+    };
+    let main = match model.body {
+        ViewBody::Rows { items, selected } => {
+            let mut rows = col().w_full().gap(f32::from(geometry.row_spacing));
+            for (position, item) in items.into_iter().enumerate() {
+                rows = rows.child(plain_row(
+                    position,
+                    item,
+                    selected == Some(position),
+                    palette,
+                    geometry,
+                ));
+            }
+            Some(scrolls(rows, LIST))
+        }
+        ViewBody::Document(shown) => Some(scrolls(document(shown, palette, geometry), LIST)),
+        ViewBody::Empty => None,
+    };
+    let main = match (main, model.detail) {
+        (Some(main), Some(detail)) => Some(
+            row()
+                .w_full()
+                .gap(8.0)
+                .child(col().grow(1.0).min_w(0.0).child(main))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .child(scrolls(document(detail, palette, geometry), DETAIL)),
+                ),
+        ),
+        (main, _) => main,
+    };
+    col().w_full().children(status).children(main)
+}
+
+/// One row of a view: a title and what describes it.
+fn plain_row(
+    position: usize,
+    item: Item,
+    selected: bool,
+    palette: &Palette,
+    geometry: &Geometry,
+) -> El {
+    let (title_ink, muted) = if selected {
+        (palette.selection_text, palette.selection_text)
+    } else {
+        (palette.text, palette.muted)
+    };
+    let line = |contents: String, size: u16, ink: Rgb| {
+        text(contents)
+            .font(type_at(f32::from(size)))
+            .color(color(ink))
+            .max_lines(1)
+    };
+    let mut labels =
+        col()
+            .grow(1.0)
+            .min_w(0.0)
+            .child(line(item.name.clone(), geometry.title_size, title_ink));
+    if let Some(description) = item.description {
+        labels = labels.child(line(description, geometry.subtitle_size, muted));
+    }
+    let shown = row()
+        .w_full()
+        .h(f32::from(geometry.row_height))
+        .px(12.0)
+        .center_y()
+        .radius(f32::from(geometry.row_radius))
+        .label(item.name)
+        .on_press(move |launcher: &mut Launcher, tx: &mut Tx| {
+            if let Some(click) = launcher.app.item_click(position) {
+                launcher.send(click);
+            }
+            launcher.finish(tx);
+        })
+        .child(labels);
+    if selected {
+        shown.key(SELECTED).fill(color(palette.selection))
+    } else {
+        shown.key(format!("row-{position}"))
+    }
+}
+
+/// Text to read, then the facts listed with it.
+fn document(shown: Document, palette: &Palette, geometry: &Geometry) -> El {
+    let line = |contents: String, size: f32, ink: Rgb| {
+        text(contents)
+            .font(type_at(size))
+            .color(color(ink))
+            .w_full()
+    };
+    let size = f32::from(geometry.title_size);
+    let mut column = col().w_full().padding(12.0).gap(6.0);
+    for block in shown.blocks {
+        column = column.child(line(block.text, size, palette.text));
+    }
+    for fact in shown.metadata {
+        column = column.child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .child(
+                    text(fact.label)
+                        .font(type_at(12.0))
+                        .color(color(palette.muted)),
+                )
+                .child(el().grow(1.0))
+                .child(
+                    text(fact.value)
+                        .font(type_at(12.0))
+                        .color(color(palette.text))
+                        .max_lines(1),
+                ),
+        );
+    }
+    column
 }
 
 /// A question in the list's place. Enter and Escape answer it.

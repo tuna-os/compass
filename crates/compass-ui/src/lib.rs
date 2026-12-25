@@ -125,7 +125,7 @@ pub fn run(flags: AppFlags) -> iced::Result {
 }
 pub use app::{
     PanelLine, PanelModel, PictureSource, Question, RootBody, RootFooter, RootIcon, RootListRow,
-    RowPicture, Symbol,
+    RowPicture, Symbol, ViewBody, ViewModel,
 };
 pub use message::{Direction, Message};
 pub use resident::{EngineLink, UiCommand, UiOutcome};
