@@ -104,7 +104,12 @@ impl Model {
             let command = self.waiting.take().expect("an answer nobody asked for");
             let on_screen = self.world.compositor.overlay().on_screen;
             match command {
-                UiCommand::Show | UiCommand::Hide | UiCommand::Toggle => match outcome {
+                UiCommand::Show
+                | UiCommand::Hide
+                | UiCommand::Toggle
+                | UiCommand::Dmenu(_)
+                | UiCommand::Launch(_)
+                | UiCommand::Deeplink(_) => match outcome {
                     UiOutcome::Shown => assert!(on_screen || self.unheard, "{command:?}: shown"),
                     UiOutcome::Hidden => assert!(!on_screen, "{command:?} said hidden"),
                     UiOutcome::Failed(_) => assert!(!on_screen),
@@ -113,6 +118,7 @@ impl Model {
                 UiCommand::Describe | UiCommand::Failure { .. } => {
                     assert!(!matches!(outcome, UiOutcome::Failed(_)), "{outcome:?}");
                 }
+                // A HUD is a surface of its own, which this window has none of.
                 _ => assert!(matches!(outcome, UiOutcome::Failed(why) if !why.is_empty())),
             }
         }

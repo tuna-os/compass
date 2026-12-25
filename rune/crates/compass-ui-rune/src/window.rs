@@ -26,7 +26,7 @@ use compass_ui::task::Effect;
 use compass_ui::window::Id;
 use compass_ui::{
     AppFlags, EngineLink, LauncherApp, Message, PanelLine, PanelModel, Question, RootBody,
-    RootFooter, RootListRow, RunError, UiCommand, UiOutcome, ViewBody, ViewModel,
+    RootFooter, RootListRow, RunError, UiCommand, ViewBody, ViewModel,
 };
 use futures_util::StreamExt as _;
 use rune::tok::TextStyle;
@@ -328,21 +328,9 @@ impl Launcher {
         self.window.is_some()
     }
 
-    /// Passes the engine's command on, or refuses one whose view is not
-    /// ported.
+    /// Passes the engine's command on.
     pub fn command(&mut self, command: UiCommand) {
-        let refused = match &command {
-            UiCommand::Dmenu(_) => Some("show a dmenu list"),
-            UiCommand::Launch(_) => Some("open what an extension launched"),
-            UiCommand::Deeplink(_) => Some("open links"),
-            _ => None,
-        };
-        match (refused, &self.link) {
-            (Some(what), Some(link)) => link.report(UiOutcome::Failed(format!(
-                "the Rune launcher cannot {what} yet"
-            ))),
-            _ => self.send(Message::Command(command)),
-        }
+        self.send(Message::Command(command));
     }
 
     /// Updates the state with `message` and does what that calls for.
