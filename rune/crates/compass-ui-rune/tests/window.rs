@@ -6,7 +6,9 @@ use compass_ui::design::Appearance;
 use compass_ui::{
     AppFlags, AppearanceLink, ClockSettings, PanelModel, RootBody, UiCommand, UiOutcome,
 };
-use compass_ui_rune::window::{CARD, PANEL_FIELD, PANEL_SELECTED, SEARCH_FIELD, SELECTED};
+use compass_ui_rune::window::{
+    CARD, PANEL_FIELD, PANEL_SELECTED, QUESTION, SEARCH_FIELD, SELECTED,
+};
 use rune::{Key, KeyEvent, Mods};
 use support::{OUTPUT, World};
 
@@ -198,4 +200,28 @@ fn the_action_panel_takes_the_typing_and_escape_gives_it_back() {
     assert!(world.runtime.state.is_on_screen());
     press(&mut world, Key::Text("x".into()));
     assert_eq!(world.runtime.state.app().query(), "reloadx");
+}
+
+#[test]
+fn a_power_command_asks_on_the_card_before_anything_runs() {
+    let mut world = shown();
+    press(&mut world, Key::Text("reboot".into()));
+    world.until("the power command", |world| {
+        titles(world)
+            .first()
+            .is_some_and(|title| title.to_lowercase().contains("reboot"))
+    });
+    press(&mut world, Key::Enter);
+    world.redraw();
+    assert!(
+        world.runtime.state.app().question().is_some(),
+        "Enter asks first"
+    );
+    assert!(world.runtime.find(QUESTION).is_some());
+
+    press(&mut world, Key::Escape);
+    world.redraw();
+    assert!(world.runtime.state.app().question().is_none());
+    assert!(world.runtime.find(QUESTION).is_none());
+    assert!(world.runtime.state.is_on_screen());
 }

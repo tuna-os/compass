@@ -20,12 +20,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use compass_core::AppIndex;
 use compass_ui::design::{Geometry, Palette, Rgb, panel_metric};
-use compass_ui::keys::KeyEvent as LauncherKey;
+use compass_ui::keys::{Key, KeyEvent as LauncherKey, Named};
 use compass_ui::task::Effect;
 use compass_ui::window::Id;
 use compass_ui::{
-    AppFlags, EngineLink, LauncherApp, Message, PanelLine, PanelModel, RootBody, RootFooter,
-    RootListRow, RunError, UiCommand, UiOutcome,
+    AppFlags, EngineLink, LauncherApp, Message, PanelLine, PanelModel, Question, RootBody,
+    RootFooter, RootListRow, RunError, UiCommand, UiOutcome,
 };
 use futures_util::StreamExt as _;
 use rune::tok::TextStyle;
@@ -52,6 +52,8 @@ pub const LIST: &str = "results";
 /// Key of the selected row.
 pub const SELECTED: &str = "selected-row";
 
+/// Key of a question the card is asking.
+pub const QUESTION: &str = "question";
 /// Key of the status bar, which the action panel sits above.
 pub const STATUS_BAR: &str = "status-bar";
 /// Key of the action panel.
@@ -491,6 +493,12 @@ impl Launcher {
 
     fn pressed(&mut self, event: &KeyEvent) -> bool {
         let (key, modifiers) = keys::convert(event);
+        // A view that is not drawn takes no key but the one that leaves it:
+        // Enter must not act on something nobody can see.
+        let drawn = self.app.root_body().is_some() || self.app.question().is_some();
+        if !drawn && key != Key::Named(Named::Escape) {
+            return keys::is_the_launchers(event);
+        }
         // What was typed before this key comes first.
         self.pass_on_typing();
         self.send(Message::Keyboard(LauncherKey::KeyPressed {
@@ -589,6 +597,7 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
         - LIST_MARGIN;
     let footer = app.root_footer();
     let room = room - footer.as_ref().map_or(0.0, |_| FOOTER_HEIGHT + 6.0);
+    let asked = app.question();
     let body = match app.root_body() {
         Some(RootBody::Rows(rows)) => list(launcher, rows, &palette, &geometry)
             .key(LIST)
@@ -597,6 +606,9 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
                 stick_bottom: false,
             }),
         Some(RootBody::Notice(message)) => notice(&message, &palette, &geometry),
+        None if asked.is_some() => {
+            col().children(asked.map(|asked| question(asked, &palette, &geometry)))
+        }
         None => notice(
             "This view is not in the Rune launcher yet. Press Escape to go back.",
             &palette,
@@ -628,6 +640,29 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
         .center()
         .child(card)
         .children(floating)
+}
+
+/// A question in the list's place. Enter and Escape answer it.
+fn question(asked: Question, palette: &Palette, geometry: &Geometry) -> El {
+    let line = |contents: String, style: TextStyle, ink: Rgb| {
+        text(contents).font(style).color(color(ink)).w_full()
+    };
+    col()
+        .key(QUESTION)
+        .w_full()
+        .padding(18.0)
+        .gap(8.0)
+        .child(line(
+            asked.title,
+            TextStyle::new(16.0, 700.0).lh(21.0),
+            palette.text,
+        ))
+        .child(line(
+            asked.message,
+            type_at(f32::from(geometry.title_size)),
+            palette.text,
+        ))
+        .child(line(asked.keys, type_at(12.0), palette.muted))
 }
 
 /// The clock at the left; what Enter does and the panel's chord at the right.

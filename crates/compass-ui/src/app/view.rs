@@ -9,8 +9,8 @@ use super::AppItem;
 use super::root_model::{RootBody, RootIcon, RootListRow};
 use super::{
     Alignment, Border, Color, Element, LauncherApp, Length, Message, Padding, Page, SEARCH_INPUT,
-    Space, TINT_ALPHA, Task, Theme, answer_keys, column, container, design, mouse_area, preview,
-    row, scrollable, sensor, stack, text, text_input,
+    Space, TINT_ALPHA, Task, Theme, column, container, design, mouse_area, preview, row,
+    scrollable, sensor, stack, text, text_input,
 };
 
 /// The gap between the floating action panel and the card's edges.
@@ -389,62 +389,16 @@ impl LauncherApp {
                 ..container::Style::default()
             });
 
-        let body: Element<Message> = if let Some(link) = &self.link_confirm {
+        let body: Element<Message> = if let Some(question) = self.question() {
             column![
-                text(format!("Allow {} to run from a link?", link.title))
+                text(question.title)
                     .font(iced::Font {
                         weight: iced::font::Weight::Bold,
                         ..self.font()
                     })
                     .size(16),
-                text("A link from outside Compass can run this command. Allow Once runs it now, Always Allow remembers this command, and Deny runs nothing.")
-                    .font(self.font()),
-                text(super::link_keys()).font(self.font()).size(12),
-            ]
-            .spacing(8)
-            .padding(Padding::new(18.0))
-            .into()
-        } else if let Some(pending) = &self.agent_confirm {
-            column![
-                text(format!("Allow Compass to open {}?", pending.name))
-                    .font(iced::Font {
-                        weight: iced::font::Weight::Bold,
-                        ..self.font()
-                    })
-                    .size(16),
-                text(format!("This runs {} on your computer, outside Compass's sandbox and with your permissions. Allow Once runs it now, Always Allow remembers it until you take it back in Script Permissions, and Deny runs nothing.", pending.program))
-                    .font(self.font()),
-                text(super::link_keys()).font(self.font()).size(12),
-            ]
-            .spacing(8)
-            .padding(Padding::new(18.0))
-            .into()
-        } else if let Some(confirm) = &self.confirm {
-            column![
-                text(confirm.title.as_str())
-                    .font(iced::Font {
-                        weight: iced::font::Weight::Bold,
-                        ..self.font()
-                    })
-                    .size(16),
-                text(confirm.message.as_str()).font(self.font()),
-                text(answer_keys(&confirm.confirm_text))
-                    .font(self.font())
-                    .size(12),
-            ]
-            .spacing(8)
-            .padding(Padding::new(18.0))
-            .into()
-        } else if let Some(power) = self.power_confirm {
-            column![
-                text(compass_core::power_commands::CONFIRM_TITLE)
-                    .font(iced::Font {
-                        weight: iced::font::Weight::Bold,
-                        ..self.font()
-                    })
-                    .size(16),
-                text(compass_core::power_commands::CONFIRM_BODY).font(self.font()),
-                text(answer_keys(power.name)).font(self.font()).size(12),
+                text(question.message).font(self.font()),
+                text(question.keys).font(self.font()).size(12),
             ]
             .spacing(8)
             .padding(Padding::new(18.0))

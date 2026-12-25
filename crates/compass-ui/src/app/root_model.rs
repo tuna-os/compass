@@ -62,11 +62,7 @@ impl LauncherApp {
     /// view, or a question waiting for an answer.
     #[must_use]
     pub fn root_body(&self) -> Option<RootBody> {
-        let asking = self.link_confirm.is_some()
-            || self.agent_confirm.is_some()
-            || self.confirm.is_some()
-            || self.power_confirm.is_some();
-        if asking || !matches!(self.page, Page::Root) {
+        if self.question().is_some() || !matches!(self.page, Page::Root) {
             return None;
         }
         Some(if let Some(error) = &self.error {
