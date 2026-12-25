@@ -138,10 +138,12 @@ of the three `unsafe` exceptions, go with it.
   because the Rune launcher builds nearly all of them.
 - `the_seam_holds` reads the manifests of both workspaces.
 - The Rune window draws `LauncherApp`'s state, the one Iced draws: both take the root list from
-  `LauncherApp::root_body`. Step 3 has ported the root list and its icons (without the shadow under a tile's glyph);
-  every other view says it is not there yet, and `Dmenu`, `Launch` and `Deeplink` are refused. It follows later
-  changes to the appearance, text size and `compass.json`, and draws the clock, status bar, action panel, the confirm questions and, as plain rows and text, every list, text view and preference or argument form; it does not yet use
-  the configured font, run the first-run flow, or describe anything to a screen reader.
+  `LauncherApp::root_body`. Step 3 has ported the root list and its icons (without the shadow under a tile's glyph),
+  the status bar with its clock, the action panel, the confirm questions, and, as plain rows and text, every list,
+  text view and preference or argument form. It takes `Dmenu`, `Launch` and `Deeplink` as Iced does, and follows
+  later changes to the appearance, text size and `compass.json`. The settings, first-run and extension forms say
+  they are not there yet. It does not yet use the configured font, run the first-run flow, show a HUD, or describe
+  anything to a screen reader.
 
 ## What would change this
 

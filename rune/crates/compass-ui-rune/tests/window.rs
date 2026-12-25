@@ -316,3 +316,24 @@ fn a_form_takes_typing_in_its_own_fields_and_tab_moves_between_them() {
         world.runtime.state.app().root_body().is_some()
     });
 }
+
+#[test]
+fn the_engines_dmenu_request_opens_its_view() {
+    let mut world = World::driven(AppFlags::default(), true);
+    world.runtime.state.command(UiCommand::Dmenu(5));
+    world.until("the window", |world| world.runtime.state.is_on_screen());
+    world.redraw();
+    // With no engine behind it the view says what is missing.
+    let status = world
+        .runtime
+        .state
+        .app()
+        .view_model()
+        .and_then(|model| model.status);
+    assert!(
+        status
+            .as_deref()
+            .is_some_and(|status| status.contains("dmenu")),
+        "{status:?}"
+    );
+}
