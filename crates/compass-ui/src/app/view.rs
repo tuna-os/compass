@@ -9,8 +9,8 @@ use super::AppItem;
 use super::root_model::{RootBody, RootIcon, RootListRow};
 use super::{
     Alignment, Border, Color, Element, LauncherApp, Length, Message, Padding, Page, SEARCH_INPUT,
-    Space, TINT_ALPHA, Task, Theme, action_panel, answer_keys, column, container, design,
-    mouse_area, preview, row, scrollable, sensor, stack, text, text_input,
+    Space, TINT_ALPHA, Task, Theme, answer_keys, column, container, design, mouse_area, preview,
+    row, scrollable, sensor, stack, text, text_input,
 };
 
 /// The gap between the floating action panel and the card's edges.
@@ -18,7 +18,6 @@ const PANEL_MARGIN: f32 = 8.0;
 
 /// The tallest the card grows to hold the action panel; a longer panel
 /// scrolls.
-const PANEL_ROOM_CAP: f32 = 360.0;
 
 /// What the search field sends as the user types.
 type OnInput = fn(String) -> Message;
@@ -580,13 +579,9 @@ impl LauncherApp {
                 row![
                     card_content,
                     // One pixel wide: a row drops a child with no width at all.
-                    Space::new().width(1).height(if panel.recorder.is_some() {
-                        0.0
-                    } else {
-                        (action_panel::natural_height(&action_panel::flatten(&panel.sections, ""))
-                            + 2.0 * PANEL_MARGIN)
-                            .min(PANEL_ROOM_CAP)
-                    })
+                    Space::new()
+                        .width(1)
+                        .height(self.panel_room().unwrap_or(0.0))
                 ],
                 container(self.view_panel(panel))
                     .width(Length::Fill)

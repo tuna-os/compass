@@ -19,20 +19,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use compass_core::AppIndex;
-use compass_ui::design::{Geometry, Palette, Rgb};
+use compass_ui::design::{Geometry, Palette, Rgb, panel_metric};
 use compass_ui::keys::KeyEvent as LauncherKey;
 use compass_ui::task::Effect;
 use compass_ui::window::Id;
 use compass_ui::{
-    AppFlags, EngineLink, LauncherApp, Message, RootBody, RootFooter, RootListRow, RunError,
-    UiCommand, UiOutcome,
+    AppFlags, EngineLink, LauncherApp, Message, PanelLine, PanelModel, RootBody, RootFooter,
+    RootListRow, RunError, UiCommand, UiOutcome,
 };
 use futures_util::StreamExt as _;
 use rune::tok::TextStyle;
 use rune::{
-    App, AppHandle, AppSpec, Availability, Color, Cx, El, ExclusiveZone, KeyEvent, KeyPolicy,
-    OverlayHandle, OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec, ScrollSpec,
-    TextEdit, Tx, WaylandLayer, col, el, row, text, text_input,
+    Align, App, AppHandle, AppSpec, Availability, Color, Cx, El, ExclusiveZone, KeyEvent,
+    KeyPolicy, OverlayHandle, OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec,
+    ScrollSpec, Side, TextEdit, Tx, WaylandLayer, col, el, row, text, text_input,
 };
 
 use crate::keys;
@@ -51,6 +51,15 @@ pub const SEARCH_FIELD: &str = "search-field";
 pub const LIST: &str = "results";
 /// Key of the selected row.
 pub const SELECTED: &str = "selected-row";
+
+/// Key of the status bar, which the action panel sits above.
+pub const STATUS_BAR: &str = "status-bar";
+/// Key of the action panel.
+pub const PANEL: &str = "action-panel";
+/// Key of the action panel's filter.
+pub const PANEL_FIELD: &str = "action-filter";
+/// Key of the selected action.
+pub const PANEL_SELECTED: &str = "selected-action";
 
 /// The room the list leaves under it and above the card's foot.
 const LIST_MARGIN: f32 = 12.0;
@@ -136,7 +145,10 @@ pub struct Launcher {
     /// The query the field and the state last agreed on: whichever differs
     /// from it is the one that changed.
     agreed: String,
-    /// Whether the field has been touched since it was last read.
+    /// The action panel's filter, and what was agreed about it, while the
+    /// panel is open.
+    filter: Option<(TextEdit, String)>,
+    /// Whether a field has been touched since the fields were last read.
     query_touched: bool,
     window: Option<Shown>,
     surface: Option<Box<dyn Surface>>,
@@ -202,6 +214,7 @@ impl Launcher {
             app,
             query,
             agreed: String::new(),
+            filter: None,
             query_touched: false,
             window: None,
             surface: None,
@@ -340,7 +353,33 @@ impl Launcher {
                 self.query.focused = true;
             }
         }
+        self.follow_panel();
         self.keep_time();
+    }
+
+    /// Gives the panel's filter the keyboard while the panel is open, and
+    /// the search field it back after.
+    fn follow_panel(&mut self) {
+        let wanted = match self.app.panel_model() {
+            Some(PanelModel::Actions { filter, .. }) => Some(filter),
+            _ => None,
+        };
+        let Some(wanted) = wanted else {
+            if self.filter.take().is_some() {
+                self.query.focused = true;
+            }
+            return;
+        };
+        if self
+            .filter
+            .as_ref()
+            .is_none_or(|(_, agreed)| *agreed != wanted)
+        {
+            let mut field = TextEdit::new(wanted.clone());
+            field.focused = true;
+            self.query.focused = false;
+            self.filter = Some((field, wanted));
+        }
     }
 
     fn perform(&mut self, effect: Effect) {
@@ -465,11 +504,25 @@ impl Launcher {
     /// Notes that the field is being edited, and reads it once the edit is
     /// done. Rune has no callback for a change, only the way to the text.
     fn field(&mut self) -> &mut TextEdit {
+        self.touched();
+        &mut self.query
+    }
+
+    /// [`Self::field`] for the panel's filter.
+    fn filter_field(&mut self) -> &mut TextEdit {
+        self.touched();
+        match &mut self.filter {
+            Some((field, _)) => field,
+            // Gone since the view that asked was built.
+            None => &mut self.query,
+        }
+    }
+
+    fn touched(&mut self) {
         if !self.query_touched {
             self.query_touched = true;
             (self.post)(Vec::new());
         }
-        &mut self.query
     }
 
     /// Passes on what was typed.
@@ -483,12 +536,20 @@ impl Launcher {
             self.agreed = self.query.text.clone();
             self.send(Message::QueryChanged(self.agreed.clone()));
         }
+        if let Some((field, agreed)) = &mut self.filter
+            && field.text != *agreed
+        {
+            agreed.clone_from(&field.text);
+            let filter = agreed.clone();
+            self.send(Message::PanelFilterChanged(filter));
+        }
     }
 
     /// Does what needs a frame's [`Tx`].
     fn finish(&mut self, tx: &mut Tx) {
         if std::mem::take(&mut self.reveal) {
             tx.scroll_into_view(SELECTED);
+            tx.scroll_into_view(PANEL_SELECTED);
         }
         if let Some(contents) = self.clipboard.take() {
             tx.copy(contents);
@@ -542,6 +603,11 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
             &geometry,
         ),
     };
+    // The panel floats inside the card, which grows to hold it.
+    let body = match app.panel_room() {
+        Some(panel) => body.min_h((panel - FOOTER_HEIGHT).min(room)),
+        None => body,
+    };
     let card = col()
         .key(CARD)
         .hit()
@@ -554,14 +620,21 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
         .child(field)
         .child(body)
         .children(footer.map(|footer| status_bar(footer, &palette)));
-    el().w_full().h_full().center().child(card)
+    let floating = app
+        .panel_model()
+        .map(|model| panel(launcher, model, &palette, &geometry));
+    el().w_full()
+        .h_full()
+        .center()
+        .child(card)
+        .children(floating)
 }
 
-/// The clock at the left and what Enter does at the right. The Iced
-/// launcher's bar also names the action panel, which is not ported.
+/// The clock at the left; what Enter does and the panel's chord at the right.
 fn status_bar(footer: RootFooter, palette: &Palette) -> El {
     let label = |contents: String, ink: Rgb| text(contents).font(type_at(12.0)).color(color(ink));
     let mut bar = row()
+        .key(STATUS_BAR)
         .w_full()
         .h(FOOTER_HEIGHT)
         .px(14.0)
@@ -574,7 +647,165 @@ fn status_bar(footer: RootFooter, palette: &Palette) -> El {
             .child(label(primary.to_owned(), palette.text))
             .child(label("↵".to_owned(), palette.muted));
     }
-    bar
+    bar.child(label("Actions".to_owned(), palette.text))
+        .child(label("Ctrl+B".to_owned(), palette.muted))
+}
+
+/// The action panel, above the right end of the status bar.
+fn panel(launcher: &Launcher, model: PanelModel, palette: &Palette, geometry: &Geometry) -> El {
+    let inset = panel_metric("inset");
+    let line = |contents: String, size: u16, ink: Rgb| {
+        text(contents)
+            .font(type_at(f32::from(size)))
+            .color(color(ink))
+            .max_lines(1)
+    };
+    let shell = col()
+        .key(PANEL)
+        .hit()
+        .anchored(STATUS_BAR, Side::Top, Align::End, 0.0)
+        .w(panel_metric("width"))
+        .padding(panel_metric("padding"))
+        .gap(panel_metric("gap"))
+        .radius(12.0)
+        .fill(color(palette.surface))
+        .border(1.0, color(palette.border));
+    match model {
+        PanelModel::Actions { lines, .. } => {
+            let size = f32::from(geometry.title_size);
+            let filter = launcher.filter.as_ref().map(|(field, _)| {
+                text_input(field, type_at(size))
+                    .key(PANEL_FIELD)
+                    .label("Search actions")
+                    .single_line()
+                    .grow(1.0)
+                    .color(color(palette.text))
+                    .placeholder("Search…", color(palette.muted))
+                    .on_edit(Launcher::filter_field)
+                    .on_input_key(on_key)
+            });
+            let filter = row()
+                .w_full()
+                .h(panel_metric("filter-height"))
+                .px(inset)
+                .center_y()
+                .children(filter);
+            let empty = lines.is_empty();
+            let mut list = col().w_full().gap(panel_metric("gap"));
+            for entry in lines {
+                list = list.child(match entry {
+                    PanelLine::Divider => row()
+                        .w_full()
+                        .px(inset)
+                        .py(panel_metric("divider-gap"))
+                        .child(el().w_full().h(1.0).fill(color(palette.border))),
+                    PanelLine::Header(name) => row()
+                        .w_full()
+                        .h(panel_metric("header-height"))
+                        .px(inset)
+                        .center_y()
+                        .child(line(name, geometry.heading_size, palette.muted)),
+                    PanelLine::Action {
+                        position,
+                        title,
+                        shortcut,
+                        selected,
+                    } => action(position, title, shortcut, selected, palette, geometry),
+                });
+            }
+            if empty {
+                list = list.child(notice("No actions", palette, geometry));
+            }
+            shell.child(filter).child(
+                list.max_h(f32::from(geometry.card_max_height) / 2.0)
+                    .scroll(ScrollSpec {
+                        stick_bottom: false,
+                    }),
+            )
+        }
+        PanelModel::Recorder {
+            title,
+            chord,
+            status,
+            error,
+            remove_hint,
+        } => {
+            let status_ink = if error {
+                Rgb::new(0xe5, 0x48, 0x4d)
+            } else {
+                palette.text
+            };
+            let capture = col()
+                .w_full()
+                .h(130.0)
+                .gap(5.0)
+                .center()
+                .child(line(chord, geometry.title_size, palette.text))
+                .child(line(status, geometry.subtitle_size, status_ink))
+                .children(
+                    remove_hint
+                        .map(|hint| line(hint.to_owned(), geometry.subtitle_size, palette.muted)),
+                );
+            shell
+                .child(
+                    row()
+                        .w_full()
+                        .h(panel_metric("filter-height"))
+                        .px(inset)
+                        .center_y()
+                        .child(line(title, geometry.title_size, palette.text)),
+                )
+                .child(el().w_full().h(1.0).fill(color(palette.border)))
+                .child(capture)
+        }
+    }
+}
+
+/// One action's row, with its shortcut at the right.
+fn action(
+    position: usize,
+    title: String,
+    shortcut: Option<String>,
+    selected: bool,
+    palette: &Palette,
+    geometry: &Geometry,
+) -> El {
+    let (ink, muted) = if selected {
+        (palette.selection_text, palette.selection_text)
+    } else {
+        (palette.text, palette.muted)
+    };
+    let mut shown = row()
+        .w_full()
+        .px(panel_metric("inset"))
+        .py(6.0)
+        .gap(8.0)
+        .center_y()
+        .radius(f32::from(geometry.row_radius))
+        .label(title.clone())
+        .on_press(move |launcher: &mut Launcher, tx: &mut Tx| {
+            launcher.send(Message::PanelClicked(position));
+            launcher.finish(tx);
+        })
+        .child(
+            text(title)
+                .font(type_at(f32::from(geometry.title_size)))
+                .color(color(ink))
+                .max_lines(1),
+        )
+        .child(el().grow(1.0));
+    if let Some(shortcut) = shortcut {
+        shown = shown.child(
+            text(shortcut)
+                .font(type_at(f32::from(geometry.subtitle_size)))
+                .color(color(muted)),
+        );
+    }
+    if selected {
+        shown.key(PANEL_SELECTED).fill(color(palette.selection))
+    } else {
+        shown.key(format!("action-{position}"))
+    }
 }
 
 /// Regular text of `size`, with the line height the field has.

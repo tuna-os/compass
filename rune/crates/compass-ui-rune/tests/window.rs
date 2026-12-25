@@ -3,8 +3,10 @@
 mod support;
 
 use compass_ui::design::Appearance;
-use compass_ui::{AppFlags, AppearanceLink, ClockSettings, RootBody, UiCommand, UiOutcome};
-use compass_ui_rune::window::{CARD, SEARCH_FIELD, SELECTED};
+use compass_ui::{
+    AppFlags, AppearanceLink, ClockSettings, PanelModel, RootBody, UiCommand, UiOutcome,
+};
+use compass_ui_rune::window::{CARD, PANEL_FIELD, PANEL_SELECTED, SEARCH_FIELD, SELECTED};
 use rune::{Key, KeyEvent, Mods};
 use support::{OUTPUT, World};
 
@@ -156,4 +158,44 @@ fn a_change_of_appearance_reaches_the_card() {
     world.until("the dark card", |world| {
         world.runtime.state.app().card_palette() != light
     });
+}
+
+fn actions(world: &World) -> Option<String> {
+    match world.runtime.state.app().panel_model() {
+        Some(PanelModel::Actions { filter, .. }) => Some(filter),
+        _ => None,
+    }
+}
+
+#[test]
+fn the_action_panel_takes_the_typing_and_escape_gives_it_back() {
+    let mut world = shown();
+    press(&mut world, Key::Text("reload".into()));
+    world.until("a selected row", |world| !titles(world).is_empty());
+    world.runtime.key(KeyEvent {
+        key: Key::Command('b'),
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    });
+    world.deliver();
+    world.redraw();
+    assert!(actions(&world).is_some(), "Ctrl+B opens the panel");
+    assert!(world.runtime.find(PANEL_FIELD).is_some());
+    assert!(world.runtime.find(PANEL_SELECTED).is_some());
+
+    press(&mut world, Key::Text("z".into()));
+    world.until("the filter to hear it", |world| {
+        actions(world).is_some_and(|filter| filter == "z")
+    });
+    assert_eq!(world.runtime.state.app().query(), "reload");
+
+    press(&mut world, Key::Escape);
+    world.redraw();
+    assert!(actions(&world).is_none());
+    assert!(world.runtime.find(PANEL_FIELD).is_none());
+    assert!(world.runtime.state.is_on_screen());
+    press(&mut world, Key::Text("x".into()));
+    assert_eq!(world.runtime.state.app().query(), "reloadx");
 }
