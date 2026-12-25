@@ -32,6 +32,16 @@ impl LauncherApp {
         ))
     }
 
+    /// The card's width and greatest height: the launcher's own, or what the
+    /// dmenu list showing asks for.
+    #[must_use]
+    pub fn card_size(&self) -> (u32, u32) {
+        self.dmenu_card_size().unwrap_or((
+            u32::from(GEOMETRY.card_width),
+            u32::from(GEOMETRY.card_max_height),
+        ))
+    }
+
     /// Resizes the open window to what the dmenu list asks for, or back to
     /// the launcher's own size after a list that asked (`requestWindowSize`).
     pub(super) fn apply_dmenu_size(&mut self) -> Task<Message> {
@@ -233,19 +243,31 @@ impl LauncherApp {
             .into(),
             None => list,
         };
-        if page.list.no_footer || page.status != Status::Ready {
+        let Some(footer) = self.dmenu_footer() else {
             return body;
+        };
+        let title = page.list.navigation_title.as_deref();
+        column![body, self.footer(title, footer.primary)].into()
+    }
+
+    /// The status bar under a dmenu list: its `--navigation-title` and what
+    /// Enter does, unless `--no-footer`.
+    pub(super) fn dmenu_footer(&self) -> Option<super::RootFooter> {
+        let Page::Dmenu(page) = &self.page else {
+            return None;
+        };
+        if page.list.no_footer || page.status != Status::Ready {
+            return None;
         }
         let primary = match (page.selected_entry(), page.list.output_index) {
             (None, _) => "Pass search text",
             (Some(_), false) => "Select entry",
             (Some(_), true) => "Select entry (index)",
         };
-        column![
-            body,
-            self.footer(page.list.navigation_title.as_deref(), Some(primary))
-        ]
-        .into()
+        Some(super::RootFooter {
+            title: page.list.navigation_title.clone(),
+            primary: Some(primary),
+        })
     }
 
     /// The list itself.
@@ -391,6 +413,11 @@ mod tests {
         };
         assert_eq!(page.entries, ["alpha", "beta", "gamma"]);
         assert_eq!(page.heading().as_deref(), Some("Pick (3)"));
+        // What a front end of its own draws round the list.
+        let footer = app.root_footer().expect("the status bar");
+        assert_eq!(footer.primary, Some("Select entry"));
+        assert_eq!(app.view_art(3)[0].heading.as_deref(), Some("Pick (3)"));
+        assert_eq!(app.card_size().0, u32::from(GEOMETRY.card_width));
 
         let _ = app.update(Message::DmenuQueryChanged("gama".into()));
         let task = app.update(pressed(crate::keys::Named::Enter));

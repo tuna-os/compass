@@ -90,6 +90,9 @@ impl LauncherApp {
     /// The root page's status bar, when the card carries one.
     #[must_use]
     pub fn root_footer(&self) -> Option<RootFooter> {
+        if let Some(footer) = self.dmenu_footer() {
+            return Some(footer);
+        }
         self.shows_root_footer().then(|| RootFooter {
             title: self.clock_text.clone(),
             primary: self.root_primary_action(),
