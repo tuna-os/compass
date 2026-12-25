@@ -42,7 +42,9 @@ fn invalid_json_text() -> impl Strategy<Value = String> {
         any::<String>().prop_map(|value| serde_json::to_string(&value).unwrap()),
         proptest::collection::vec(any::<i32>(), 0..=4)
             .prop_map(|values| serde_json::to_string(&values).unwrap()),
-        any::<String>().prop_map(|value| format!("{value}{{")),
+        // An object cut short. The text goes in as a JSON string, so that it
+        // cannot turn the whole document into a comment, which loads as empty.
+        any::<String>().prop_map(|value| format!("{{{}", serde_json::to_string(&value).unwrap())),
     ]
 }
 
