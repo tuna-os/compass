@@ -78,6 +78,7 @@ mod media;
 mod onboarding;
 mod open_with;
 mod panel;
+mod panel_model;
 mod preferences;
 mod preview;
 mod programs;
@@ -87,6 +88,7 @@ mod root;
 mod root_model;
 mod row_picture;
 
+pub use panel_model::{PanelLine, PanelModel};
 pub use root_model::{RootBody, RootFooter, RootIcon, RootListRow};
 pub use row_picture::{PictureSource, RowPicture, Symbol};
 mod runtime;

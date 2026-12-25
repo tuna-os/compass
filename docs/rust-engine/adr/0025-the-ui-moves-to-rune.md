@@ -140,8 +140,8 @@ of the three `unsafe` exceptions, go with it.
 - The Rune window draws `LauncherApp`'s state, the one Iced draws: both take the root list from
   `LauncherApp::root_body`. Step 3 has ported the root list and its icons (without the shadow under a tile's glyph);
   every other view says it is not there yet, and `Dmenu`, `Launch` and `Deeplink` are refused. It follows later
-  changes to the appearance, text size and `compass.json`, and draws the clock and status bar; it does not yet use
-  the configured font, open the action panel, run the first-run flow, or describe anything to a screen reader.
+  changes to the appearance, text size and `compass.json`, and draws the clock, status bar and action panel; it does not yet use
+  the configured font, run the first-run flow, or describe anything to a screen reader.
 
 ## What would change this
 
