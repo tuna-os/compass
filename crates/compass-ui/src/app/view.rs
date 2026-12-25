@@ -523,9 +523,7 @@ impl LauncherApp {
 
         // At the root the status bar stays on the card: the list scrolls in
         // what the card has left, rather than pushing the bar off its foot.
-        let root_footer = matches!(self.page, Page::Root)
-            && self.confirm.is_none()
-            && self.power_confirm.is_none();
+        let root_footer = self.shows_root_footer();
         let body: Element<Message> = if root_footer {
             let room = f32::from(geometry.card_max_height)
                 - 2.0 * f32::from(geometry.card_padding)

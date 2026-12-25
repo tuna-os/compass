@@ -2,7 +2,8 @@
 
 mod support;
 
-use compass_ui::{AppFlags, RootBody, UiCommand, UiOutcome};
+use compass_ui::design::Appearance;
+use compass_ui::{AppFlags, AppearanceLink, ClockSettings, RootBody, UiCommand, UiOutcome};
 use compass_ui_rune::window::{CARD, SEARCH_FIELD, SELECTED};
 use rune::{Key, KeyEvent, Mods};
 use support::{OUTPUT, World};
@@ -113,19 +114,46 @@ fn an_idle_launcher_posts_nothing() {
 }
 
 #[test]
-fn dbg_find() {
-    let mut world = shown();
-    press(&mut world, Key::Text("s".into()));
-    world.until("rows", |world| titles(world).len() > 1);
-    for i in 0..3 {
-        world.deliver();
-        world.runtime.frame(1.0 + i as f64);
-        eprintln!(
-            "sel {:?} row1 {:?} field {:?} titles {:?}",
-            world.runtime.find(SELECTED),
-            world.runtime.find("row-1"),
-            world.runtime.find(SEARCH_FIELD),
-            titles(&world)
-        );
-    }
+fn the_clock_is_read_while_it_is_on_screen_and_not_after() {
+    let mut world = World::driven(
+        AppFlags {
+            clock: Some(ClockSettings {
+                format: "HH:mm".to_owned(),
+                interval: 60,
+            }),
+            ..AppFlags::default()
+        },
+        false,
+    );
+    world.until("the clock's text", |world| {
+        world
+            .runtime
+            .state
+            .app()
+            .root_footer()
+            .is_some_and(|footer| footer.title.is_some())
+    });
+    world.escape();
+    world.until("the window to go", |world| {
+        !world.runtime.state.is_on_screen()
+    });
+    // Longer than a tick: a ticker left running would post in it.
+    world.deliver();
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert_eq!(world.deliver(), 0);
+}
+
+#[test]
+fn a_change_of_appearance_reaches_the_card() {
+    let (link, changes) = AppearanceLink::new();
+    let mut world = World::alone(AppFlags {
+        appearance: Appearance::Light,
+        appearance_link: Some(link),
+        ..AppFlags::default()
+    });
+    let light = world.runtime.state.app().card_palette();
+    changes.send(Appearance::Dark).expect("followed");
+    world.until("the dark card", |world| {
+        world.runtime.state.app().card_palette() != light
+    });
 }

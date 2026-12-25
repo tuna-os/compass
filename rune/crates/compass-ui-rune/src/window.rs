@@ -24,9 +24,10 @@ use compass_ui::keys::KeyEvent as LauncherKey;
 use compass_ui::task::Effect;
 use compass_ui::window::Id;
 use compass_ui::{
-    AppFlags, EngineLink, LauncherApp, Message, RootBody, RootListRow, RunError, UiCommand,
-    UiOutcome,
+    AppFlags, EngineLink, LauncherApp, Message, RootBody, RootFooter, RootListRow, RunError,
+    UiCommand, UiOutcome,
 };
+use futures_util::StreamExt as _;
 use rune::tok::TextStyle;
 use rune::{
     App, AppHandle, AppSpec, Availability, Color, Cx, El, ExclusiveZone, KeyEvent, KeyPolicy,
@@ -53,6 +54,9 @@ pub const SELECTED: &str = "selected-row";
 
 /// The room the list leaves under it and above the card's foot.
 const LIST_MARGIN: f32 = 12.0;
+
+/// The status bar's height, the Iced launcher's.
+const FOOTER_HEIGHT: f32 = 30.0;
 
 /// What a surface calls once it has news of a show: whether a frame of it
 /// reached the screen.
@@ -140,6 +144,8 @@ pub struct Launcher {
     runtime: tokio::runtime::Handle,
     post: Post,
     pictures: Pictures,
+    /// Sends the second's tick while the clock shows.
+    clock: Option<tokio::task::AbortHandle>,
     /// What the next frame's [`Tx`] has to do.
     reveal: bool,
     clipboard: Option<String>,
@@ -203,6 +209,7 @@ impl Launcher {
             runtime,
             pictures: Pictures::new(Arc::clone(&post)),
             post,
+            clock: None,
             reveal: false,
             clipboard: None,
             fatal: Arc::default(),
@@ -214,9 +221,43 @@ impl Launcher {
     /// Draws the launcher on `surface`, and opens it unless it starts hidden.
     pub fn attach(&mut self, surface: Box<dyn Surface>, hidden: bool) {
         self.surface = Some(surface);
+        self.follow_settings();
         // Without an engine nothing could show a launcher that starts hidden.
         if !hidden || self.link.is_none() {
             self.command_at_start();
+        }
+    }
+
+    /// Passes the host's appearance and configuration changes on as they
+    /// come.
+    fn follow_settings(&self) {
+        for mut updates in self.app.live_updates() {
+            let post = Arc::clone(&self.post);
+            self.runtime.spawn(async move {
+                while let Some(message) = updates.next().await {
+                    post(vec![Step::Deliver(message)]);
+                }
+            });
+        }
+    }
+
+    /// Runs the clock's tick only while there is a clock on screen.
+    fn keep_time(&mut self) {
+        let wanted = self.window.is_some_and(|shown| shown.presented) && self.app.wants_clock();
+        if !wanted {
+            if let Some(clock) = self.clock.take() {
+                clock.abort();
+            }
+        } else if self.clock.is_none() {
+            let post = Arc::clone(&self.post);
+            let ticking = self.runtime.spawn(async move {
+                let mut every = tokio::time::interval(std::time::Duration::from_secs(1));
+                loop {
+                    every.tick().await;
+                    post(vec![Step::Deliver(Message::ClockTick)]);
+                }
+            });
+            self.clock = Some(ticking.abort_handle());
         }
     }
 
@@ -299,6 +340,7 @@ impl Launcher {
                 self.query.focused = true;
             }
         }
+        self.keep_time();
     }
 
     fn perform(&mut self, effect: Effect) {
@@ -484,6 +526,8 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
         - 2.0 * f32::from(geometry.card_padding)
         - f32::from(geometry.field_height)
         - LIST_MARGIN;
+    let footer = app.root_footer();
+    let room = room - footer.as_ref().map_or(0.0, |_| FOOTER_HEIGHT + 6.0);
     let body = match app.root_body() {
         Some(RootBody::Rows(rows)) => list(launcher, rows, &palette, &geometry)
             .key(LIST)
@@ -508,8 +552,29 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
         .fill(color(palette.card()))
         .border(1.0, color(palette.border))
         .child(field)
-        .child(body);
+        .child(body)
+        .children(footer.map(|footer| status_bar(footer, &palette)));
     el().w_full().h_full().center().child(card)
+}
+
+/// The clock at the left and what Enter does at the right. The Iced
+/// launcher's bar also names the action panel, which is not ported.
+fn status_bar(footer: RootFooter, palette: &Palette) -> El {
+    let label = |contents: String, ink: Rgb| text(contents).font(type_at(12.0)).color(color(ink));
+    let mut bar = row()
+        .w_full()
+        .h(FOOTER_HEIGHT)
+        .px(14.0)
+        .gap(8.0)
+        .center_y()
+        .child(label(footer.title.unwrap_or_default(), palette.text))
+        .child(el().grow(1.0));
+    if let Some(primary) = footer.primary {
+        bar = bar
+            .child(label(primary.to_owned(), palette.text))
+            .child(label("↵".to_owned(), palette.muted));
+    }
+    bar
 }
 
 /// Regular text of `size`, with the line height the field has.
