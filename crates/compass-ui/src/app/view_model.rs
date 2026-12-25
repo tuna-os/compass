@@ -2,9 +2,13 @@
 //! the description assistive technology is given
 //! ([`crate::semantics`]), which a front end can draw as rows and text.
 
+use std::sync::Arc;
+
+use super::row_picture::PictureSource;
 use super::view_art::RowArt;
 use super::{LauncherApp, Page};
-use crate::clipboard_page;
+use crate::clipboard_page::{self, DetailContent};
+use crate::file_preview::Content;
 use crate::message::Message;
 use crate::preferences_page::{FieldKey, FieldValue};
 use crate::semantics::{Body, Dialog, Document, FieldKind, FieldTarget, Form, Item, List};
@@ -54,6 +58,8 @@ pub struct ViewModel {
     pub filter: Option<ViewFilter>,
     /// A line under the rows: an extension's toast.
     pub footer: Option<ViewFooter>,
+    /// The image being previewed, above the detail pane's words.
+    pub picture: Option<PictureSource>,
 }
 
 /// One choice of several that narrows a view.
@@ -111,7 +117,27 @@ impl LauncherApp {
             detail: described.detail,
             filter: self.view_filter(),
             footer: self.view_footer(),
+            picture: self.view_picture(),
         })
+    }
+
+    fn view_picture(&self) -> Option<PictureSource> {
+        let preview = match &self.page {
+            Page::Files(page) => page.preview.as_ref(),
+            Page::Dmenu(page) => page.preview.as_ref(),
+            Page::Clipboard(page) => match page.detail.as_ref()?.pane.as_ref()? {
+                DetailContent::Image(bytes) => {
+                    return Some(PictureSource::Bytes(Arc::clone(bytes)));
+                }
+                DetailContent::File(preview) => Some(preview),
+                _ => None,
+            },
+            _ => None,
+        };
+        match &preview?.content {
+            Content::Image(path) => Some(PictureSource::File(path.clone())),
+            Content::Text(_) | Content::None => None,
+        }
     }
 
     fn view_filter(&self) -> Option<ViewFilter> {
@@ -494,5 +520,25 @@ mod tests {
         assert_eq!(chosen(&app), "All");
         let _ = app.filter_press("Images");
         assert_eq!(chosen(&app), "Images");
+    }
+
+    #[test]
+    fn a_previewed_image_comes_with_the_view() {
+        let mut app = LauncherApp::with_index(compass_core::AppIndex::builder().build());
+        let page = crate::clipboard_page::ClipboardPage {
+            detail: Some(crate::clipboard_page::Detail {
+                id: "1".into(),
+                info: None,
+                content: None,
+                pane: Some(DetailContent::Image(vec![1, 2].into())),
+                image: None,
+            }),
+            ..Default::default()
+        };
+        app.page = Page::Clipboard(page);
+        assert_eq!(
+            app.view_model().and_then(|model| model.picture),
+            Some(PictureSource::Bytes(vec![1, 2].into()))
+        );
     }
 }
