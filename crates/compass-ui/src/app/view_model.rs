@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use super::row_picture::PictureSource;
-use super::view_art::RowArt;
+use super::view_art::{RowArt, TileSection};
 use super::{LauncherApp, Page};
 use crate::clipboard_page::{self, DetailContent};
 use crate::file_preview::Content;
@@ -26,6 +26,13 @@ pub enum ViewBody {
         art: Vec<RowArt>,
         /// The selected one.
         selected: Option<usize>,
+    },
+    /// Tiles to choose from, in sections.
+    Grid {
+        /// The sections, in order.
+        sections: Vec<TileSection>,
+        /// The selected tile's position.
+        selected: usize,
     },
     /// Text to read.
     Document(Document),
@@ -89,7 +96,12 @@ impl LauncherApp {
             return None;
         }
         let described = self.semantics();
+        let grid = self.view_grid();
         let body = match described.body {
+            Body::List(list) if grid.is_some() => ViewBody::Grid {
+                sections: grid.unwrap_or_default(),
+                selected: list.selected.unwrap_or(0),
+            },
             Body::List(list) => ViewBody::Rows {
                 art: self.view_art(list.items.len()),
                 items: list.items,
@@ -141,6 +153,13 @@ impl LauncherApp {
     }
 
     fn view_filter(&self) -> Option<ViewFilter> {
+        if let Page::Fonts(page) = &self.page {
+            let all = || compass_core::font_browser::ALL_OPTION.to_owned();
+            return (!page.options.is_empty()).then(|| ViewFilter {
+                options: page.options.clone(),
+                chosen: page.category.clone().unwrap_or_else(all),
+            });
+        }
         let Page::Clipboard(page) = &self.page else {
             return None;
         };
@@ -174,7 +193,11 @@ impl LauncherApp {
 
     /// Narrows the view to the filter's `label`.
     pub fn filter_press(&mut self, label: &str) -> Task<Message> {
-        self.update(Message::ClipboardKindChanged(label.to_owned()))
+        let label = label.to_owned();
+        self.update(match self.page {
+            Page::Fonts(_) => Message::FontsCategoryChanged(label),
+            _ => Message::ClipboardKindChanged(label),
+        })
     }
 
     /// The extension form's field the keyboard is on: where Tab left it, or
