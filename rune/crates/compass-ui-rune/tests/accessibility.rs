@@ -59,17 +59,17 @@ fn the_launcher_is_described_and_does_what_a_screen_reader_asks() {
         heard.latest.is_some() && heard.focused
     });
 
-    let field = {
-        let heard = heard.lock().expect("unpoisoned");
-        let update = heard.latest.as_ref().expect("a tree");
-        let field = update
-            .nodes
-            .iter()
-            .find(|(_, node)| node.supports_action(Action::SetValue))
-            .map(|(id, _)| *id)
-            .expect("a search field");
-        field
-    };
+    let field = heard
+        .lock()
+        .expect("unpoisoned")
+        .latest
+        .as_ref()
+        .expect("a tree")
+        .nodes
+        .iter()
+        .find(|(_, node)| node.supports_action(Action::SetValue))
+        .map(|(id, _)| *id)
+        .expect("a search field");
     let mut actions = heard
         .lock()
         .expect("unpoisoned")
