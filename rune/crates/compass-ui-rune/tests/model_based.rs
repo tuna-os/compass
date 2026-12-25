@@ -114,12 +114,11 @@ impl Model {
                     UiOutcome::Hidden => assert!(!on_screen, "{command:?} said hidden"),
                     UiOutcome::Failed(_) => assert!(!on_screen),
                 },
-                // The state's own answer, about where it is heading.
-                UiCommand::Describe | UiCommand::Failure { .. } => {
+                // The state's own answer, about where it is heading. A HUD is a
+                // surface of its own, which leaves the launcher where it was.
+                UiCommand::Describe | UiCommand::Failure { .. } | UiCommand::Hud { .. } => {
                     assert!(!matches!(outcome, UiOutcome::Failed(_)), "{outcome:?}");
                 }
-                // A HUD is a surface of its own, which this window has none of.
-                _ => assert!(matches!(outcome, UiOutcome::Failed(why) if !why.is_empty())),
             }
         }
     }
