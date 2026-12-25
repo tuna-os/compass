@@ -142,7 +142,7 @@ of the three `unsafe` exceptions, go with it.
   the status bar with its clock, the action panel, the confirm questions, and, as plain rows and text, every list,
   text view and preference or argument form. It takes `Dmenu`, `Launch` and `Deeplink` as Iced does, and follows
   later changes to the appearance, text size and `compass.json`. The settings, first-run and extension forms say
-  they are not there yet. It does not yet use the configured font, run the first-run flow, show a HUD, or describe
+  they are not there yet. It uses the configured font. It does not yet run the first-run flow, show a HUD, or describe
   anything to a screen reader.
 
 ## What would change this

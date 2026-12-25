@@ -93,6 +93,12 @@ impl LauncherApp {
         }
     }
 
+    /// The configured or desktop font family, when one is set.
+    #[must_use]
+    pub fn font_family(&self) -> Option<&str> {
+        self.view.font_family.as_deref()
+    }
+
     /// The search field's placeholder and text, as the view on screen has
     /// them.
     #[must_use]

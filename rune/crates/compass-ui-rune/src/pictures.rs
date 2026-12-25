@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 use compass_ui::design::{Geometry, Palette, Rgb};
 use compass_ui::{PictureSource, RootListRow, RowPicture, Symbol};
-use rune::tok::TextStyle;
 use rune::{Color, El, Image, ImageCache, SurfaceFit, col, el, row, text};
 
 use crate::tasks::Post;
@@ -78,7 +77,7 @@ impl Pictures {
         let slot = el().w(side).h(side).center();
         let letters = |letters: String| {
             text(letters)
-                .font(TextStyle::new(side * 0.5, 400.0).lh(side * 0.65))
+                .font(crate::window::face(side * 0.5, 400.0).lh(side * 0.65))
                 .color(color(ink))
                 .max_lines(1)
         };
