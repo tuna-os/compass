@@ -27,7 +27,7 @@ use compass_ui::task::Effect;
 use compass_ui::window::Id;
 use compass_ui::{
     AppFlags, EngineLink, LauncherApp, Message, PanelLine, PanelModel, Question, RootBody,
-    RootFooter, RootListRow, RunError, UiCommand, ViewBody, ViewFilter, ViewModel,
+    RootFooter, RootListRow, RowArt, RunError, UiCommand, ViewBody, ViewFilter, ViewModel,
 };
 use futures_util::StreamExt as _;
 use rune::tok::{Family, TextStyle};
@@ -996,35 +996,10 @@ fn page(
             items,
             art,
             selected,
-        } => {
-            let mut rows = col().w_full().gap(f32::from(geometry.row_spacing));
-            for (position, (item, art)) in items.into_iter().zip(art).enumerate() {
-                if let Some(heading) = art.heading {
-                    rows = rows.child(
-                        row().w_full().px(12.0).pt(6.0).child(
-                            text(heading)
-                                .font(type_at(12.0))
-                                .color(color(palette.muted)),
-                        ),
-                    );
-                }
-                let is_selected = selected == Some(position);
-                let picture = launcher.app.row_picture(&art.icon);
-                let icon =
-                    launcher
-                        .pictures
-                        .icon(&picture, &item.name, is_selected, palette, geometry);
-                rows = rows.child(plain_row(
-                    position,
-                    item,
-                    icon,
-                    is_selected,
-                    palette,
-                    geometry,
-                ));
-            }
-            Some(scrolls(rows, LIST))
-        }
+        } => Some(scrolls(
+            view_rows(launcher, items, art, selected, palette, geometry),
+            LIST,
+        )),
         ViewBody::Document(shown) => Some(scrolls(document(shown, palette, geometry), LIST)),
         ViewBody::Form(shown) => Some(scrolls(form(launcher, shown, palette, geometry), LIST)),
         ViewBody::Settings {
@@ -1107,10 +1082,53 @@ fn page(
         .children(footer)
 }
 
+/// A list view's rows, each with its icon, under its section's heading.
+fn view_rows(
+    launcher: &Launcher,
+    items: Vec<Item>,
+    art: Vec<RowArt>,
+    selected: Option<usize>,
+    palette: &Palette,
+    geometry: &Geometry,
+) -> El {
+    let mut rows = col().w_full().gap(f32::from(geometry.row_spacing));
+    for (position, (item, art)) in items.into_iter().zip(art).enumerate() {
+        if let Some(heading) = art.heading {
+            rows = rows.child(
+                row().w_full().px(12.0).pt(6.0).child(
+                    text(heading)
+                        .font(type_at(12.0))
+                        .color(color(palette.muted)),
+                ),
+            );
+        }
+        let is_selected = selected == Some(position);
+        let picture = launcher.app.row_picture(&art.icon);
+        let icon = launcher
+            .pictures
+            .icon(&picture, &item.name, is_selected, palette, geometry);
+        let mut item = item;
+        if art.accessory.is_some() {
+            item.description = art.subtitle;
+        }
+        rows = rows.child(plain_row(
+            position,
+            item,
+            art.accessory,
+            icon,
+            is_selected,
+            palette,
+            geometry,
+        ));
+    }
+    rows
+}
+
 /// One row of a view: a title and what describes it.
 fn plain_row(
     position: usize,
     item: Item,
+    accessory: Option<String>,
     icon: El,
     selected: bool,
     palette: &Palette,
@@ -1150,7 +1168,8 @@ fn plain_row(
         })
         .gap(10.0)
         .child(icon)
-        .child(labels);
+        .child(labels)
+        .children(accessory.map(|said| line(said, geometry.subtitle_size, muted)));
     if selected {
         shown.key(SELECTED).fill(color(palette.selection))
     } else {

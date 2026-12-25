@@ -283,7 +283,7 @@ impl LauncherApp {
     }
 
     /// Whether the theme is dark, which decides an extension's icon.
-    fn store_prefers_dark(&self) -> bool {
+    pub(super) fn store_prefers_dark(&self) -> bool {
         let surface = self.palette().surface.to_iced();
         0.299 * surface.r + 0.587 * surface.g + 0.114 * surface.b < 0.5
     }
