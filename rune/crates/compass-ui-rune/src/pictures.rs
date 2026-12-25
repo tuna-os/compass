@@ -20,6 +20,9 @@ const SCALE: f32 = 2.0;
 pub struct Pictures {
     cache: ImageCache,
     held: RefCell<HashMap<(PictureSource, u32), Image>>,
+    /// The one preview on screen: another replaces it, so that browsing a
+    /// folder of photographs does not keep them all.
+    previewed: RefCell<Option<(PictureSource, Image)>>,
 }
 
 impl Pictures {
@@ -28,6 +31,7 @@ impl Pictures {
         Self {
             cache: ImageCache::new(Arc::new(move || post(Vec::new()))),
             held: RefCell::default(),
+            previewed: RefCell::default(),
         }
     }
 
@@ -44,6 +48,27 @@ impl Pictures {
                 }
             })
             .clone()
+    }
+
+    /// `source` as large as fits a box `height` tall across the pane.
+    pub fn preview(&self, source: &PictureSource, height: f32) -> El {
+        let mut previewed = self.previewed.borrow_mut();
+        // Comparing two `Arc`s of the same bytes does not read them.
+        if previewed.as_ref().is_none_or(|(shown, _)| shown != source) {
+            let image = match source {
+                PictureSource::File(path) => self.cache.file(path, height * 1.5, SCALE),
+                PictureSource::Bytes(bytes) => {
+                    self.cache
+                        .load_scaled(Arc::clone(bytes), height * 1.5, SCALE)
+                }
+            };
+            *previewed = Some((source.clone(), image));
+        }
+        let drawn = el().w_full().h(height);
+        match previewed.as_ref() {
+            Some((_, image)) => drawn.pixels_fit(image.pixels(), SurfaceFit::Fit),
+            None => drawn,
+        }
     }
 
     /// `source` in a square of `side`, in `ink` rather than its own colours

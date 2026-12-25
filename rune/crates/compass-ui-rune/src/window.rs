@@ -1059,18 +1059,22 @@ fn page(
         )),
         ViewBody::Empty => None,
     };
-    let main = match (main, model.detail) {
-        (Some(main), Some(detail)) => Some(
+    let picture = model
+        .picture
+        .map(|source| launcher.pictures.preview(&source, PREVIEW_HEIGHT));
+    let pane = (picture.is_some() || model.detail.is_some()).then(|| {
+        let words = model
+            .detail
+            .map(|detail| scrolls(document(detail, palette, geometry), DETAIL));
+        col().grow(1.0).min_w(0.0).children(picture).children(words)
+    });
+    let main = match (main, pane) {
+        (Some(main), Some(pane)) => Some(
             row()
                 .w_full()
                 .gap(8.0)
                 .child(col().grow(1.0).min_w(0.0).child(main))
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .child(scrolls(document(detail, palette, geometry), DETAIL)),
-                ),
+                .child(pane),
         ),
         (main, _) => main,
     };
@@ -1081,6 +1085,9 @@ fn page(
         .children(main)
         .children(footer)
 }
+
+/// How tall a previewed image is drawn.
+const PREVIEW_HEIGHT: f32 = 220.0;
 
 /// A list view's rows, each with its icon, under its section's heading.
 fn view_rows(
@@ -1200,12 +1207,13 @@ fn document(shown: Document, palette: &Palette, geometry: &Geometry) -> El {
                         .font(type_at(12.0))
                         .color(color(palette.muted)),
                 )
-                .child(el().grow(1.0))
                 .child(
-                    text(fact.value)
-                        .font(type_at(12.0))
-                        .color(color(palette.text))
-                        .max_lines(1),
+                    col().grow(1.0).min_w(0.0).items_end().child(
+                        text(fact.value)
+                            .font(type_at(12.0))
+                            .color(color(palette.text))
+                            .wrap(),
+                    ),
                 ),
         );
     }

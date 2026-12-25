@@ -74,7 +74,7 @@ pub enum DetailContent {
     /// The start of text.
     Text(String),
     /// An image, as it was copied.
-    Image(Vec<u8>),
+    Image(std::sync::Arc<[u8]>),
     /// A single file that still exists, previewed as Search Files would.
     File(crate::file_preview::FilePreview),
     /// Why there is nothing: the title and the sentence under it.
@@ -108,7 +108,7 @@ pub fn detail_content(content: &Result<ClipboardContent, String>) -> DetailConte
         }
     }
     if mime.starts_with("image/") {
-        return DetailContent::Image(content.data.clone());
+        return DetailContent::Image(content.data.as_slice().into());
     }
     if mime.starts_with("text/") || mime == "text/uri-list" || mime == "application/x-sh" {
         let end = content.data.len().min(MAX_DISPLAY);
@@ -445,7 +445,7 @@ impl ClipboardPage {
             let pane = detail_content(&content);
             detail.image = match &pane {
                 DetailContent::Image(bytes) => {
-                    Some(iced::widget::image::Handle::from_bytes(bytes.clone()))
+                    Some(iced::widget::image::Handle::from_bytes(bytes.to_vec()))
                 }
                 _ => None,
             };
@@ -762,7 +762,10 @@ mod tests {
             mime_type: "image/png".into(),
             data: vec![0x89, b'P'],
         });
-        assert_eq!(detail_content(&png), DetailContent::Image(vec![0x89, b'P']));
+        assert_eq!(
+            detail_content(&png),
+            DetailContent::Image(vec![0x89, b'P'].into())
+        );
 
         let dir = tempfile::tempdir().expect("temp dir");
         let file = dir.path().join("notes.txt");
