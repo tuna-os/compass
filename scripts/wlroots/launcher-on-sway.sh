@@ -220,6 +220,11 @@ refuses_without_layer_shell() {
 
 run_session layer yes
 if [ "$FRONT_END" = rune ]; then
+  # Rune leaves out what its build cannot paint, with only this warning.
+  if grep "skipped unsupported primitive" "$work/layer-ui.log" >&2; then
+    echo "the Rune launcher did not draw all of its view" >&2
+    exit 1
+  fi
   refuses_without_layer_shell
   echo "PASS: the Rune launcher is a layer surface on Sway"
   exit 0

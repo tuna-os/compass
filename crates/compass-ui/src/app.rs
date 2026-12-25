@@ -85,8 +85,10 @@ mod release_check;
 mod rhai;
 mod root;
 mod root_model;
+mod row_picture;
 
 pub use root_model::{RootBody, RootIcon, RootListRow};
+pub use row_picture::{PictureSource, RowPicture, Symbol};
 mod runtime;
 mod scripts;
 mod search;

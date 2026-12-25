@@ -43,6 +43,8 @@ features = [
     "png",
     "retained-paint",
     "svg",
+    # Without it the renderer skips images and gradients, with only a warning.
+    "uber-shaders",
     "svg-raster",
     "svg-text",
     "text-edit",

@@ -14,6 +14,7 @@
 #![deny(missing_docs)]
 
 pub mod keys;
+mod pictures;
 pub mod tasks;
 pub mod window;
 

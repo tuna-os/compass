@@ -329,13 +329,7 @@ impl LauncherApp {
         color: Color,
         size: f32,
     ) -> Option<Element<'static, Message>> {
-        let file = match self.symbolic_icons.get(name) {
-            Some(themed) => themed.clone(),
-            None => self
-                .builtin_icons
-                .as_ref()?
-                .join(compass_core::builtin_icon::file_name(name)?),
-        };
+        let file = self.builtin_file(name)?;
         Some(
             svg(file)
                 .width(Length::Fixed(size))
@@ -348,9 +342,10 @@ impl LauncherApp {
     /// A [`crate::icons::Glyph`] drawn in a square of `size`.
     ///
     /// A tile is `applyBackdrop`'s rounded square (a quarter of the side),
-    /// with the glyph inset by 19% of it as `backdropContentSize`; a badge is
-    /// `applyBadge`'s black disc, 44% of the side, 4% in from the corner,
-    /// carrying the badge glyph in white.
+    /// with the glyph inset by 19% of it as `backdropContentSize`; a badge is a
+    /// disc 44% of the side, 4% in from the corner, in the desktop's accent
+    /// with a ring of the card's colour round it, as GNOME sets a badge off
+    /// from what it sits on, carrying the badge's symbolic glyph in white.
     pub(super) fn glyph(
         &self,
         glyph: &crate::icons::Glyph,
@@ -466,16 +461,16 @@ impl LauncherApp {
                     return Some(base);
                 };
                 let diameter = size * 0.44;
-                let disc = container(self.builtin_svg(badge, Color::WHITE, diameter * 0.56)?)
+                let disc = container(self.builtin_svg(badge, Color::WHITE, diameter * 0.72)?)
                     .width(Length::Fixed(diameter))
                     .height(Length::Fixed(diameter))
                     .align_x(Alignment::Center)
                     .align_y(Alignment::Center)
                     .style(move |_: &Theme| container::Style {
-                        background: Some(Color::BLACK.into()),
+                        background: Some(palette.accent.to_iced().into()),
                         border: Border {
-                            color: Color::TRANSPARENT,
-                            width: 0.0,
+                            color: palette.card().to_iced(),
+                            width: (size / 20.0).max(1.0),
                             radius: (diameter / 2.0).into(),
                         },
                         ..container::Style::default()
