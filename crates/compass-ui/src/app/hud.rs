@@ -101,7 +101,8 @@ impl LauncherApp {
         self.hud.content()
     }
 
-    /// Lets the HUD show, as on a layer-shell presentation. For tests.
+    /// Lets the HUD show, as on a layer-shell presentation: for a front end
+    /// that draws its own surfaces (ADR-0025), and for tests.
     #[must_use]
     pub fn with_hud(mut self, supported: bool) -> Self {
         self.hud.set_supported(supported);
