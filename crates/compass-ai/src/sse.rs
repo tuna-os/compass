@@ -78,14 +78,15 @@ where
             match reads.next() {
                 Some(Ok(bytes)) => {
                     initial.extend(bytes);
-                    if initial.len() < 3 && b"\xef\xbb\xbf".starts_with(&initial) {
+                    let bom = b"\xef\xbb\xbf";
+                    while initial.starts_with(bom) {
+                        initial.drain(..bom.len());
+                    }
+                    if initial.len() < bom.len() && bom.starts_with(&initial) {
                         continue;
                     }
 
                     inspect_initial = false;
-                    if initial.starts_with(b"\xef\xbb\xbf") {
-                        initial.drain(..3);
-                    }
                     if initial.is_empty() {
                         continue;
                     }
