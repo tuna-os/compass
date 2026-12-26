@@ -24,7 +24,8 @@ pub fn deltas<I>(reads: I) -> impl Iterator<Item = Result<String, AiError>>
 where
     I: Iterator<Item = io::Result<Vec<u8>>> + Unpin,
 {
-    let events = futures_executor::block_on_stream(stream::iter(reads).eventsource());
+    let events =
+        futures_executor::block_on_stream(stream::iter(strip_leading_bom(reads)).eventsource());
     let mut done = false;
     events
         .map_while(move |event| {
@@ -55,6 +56,59 @@ where
             Some(item)
         })
         .filter(|item| !matches!(item, Ok(text) if text.is_empty()))
+}
+
+fn strip_leading_bom<I>(mut reads: I) -> impl Iterator<Item = io::Result<Vec<u8>>>
+where
+    I: Iterator<Item = io::Result<Vec<u8>>>,
+{
+    let mut initial = Vec::new();
+    let mut inspect_initial = true;
+    let mut pending_error = None;
+
+    std::iter::from_fn(move || {
+        loop {
+            if !inspect_initial {
+                if let Some(err) = pending_error.take() {
+                    return Some(Err(err));
+                }
+                return reads.next();
+            }
+
+            match reads.next() {
+                Some(Ok(bytes)) => {
+                    initial.extend(bytes);
+                    if initial.len() < 3 && b"\xef\xbb\xbf".starts_with(&initial) {
+                        continue;
+                    }
+
+                    inspect_initial = false;
+                    if initial.starts_with(b"\xef\xbb\xbf") {
+                        initial.drain(..3);
+                    }
+                    if initial.is_empty() {
+                        continue;
+                    }
+                    return Some(Ok(std::mem::take(&mut initial)));
+                }
+                Some(Err(err)) => {
+                    inspect_initial = false;
+                    if initial.is_empty() {
+                        return Some(Err(err));
+                    }
+                    pending_error = Some(err);
+                    return Some(Ok(std::mem::take(&mut initial)));
+                }
+                None => {
+                    inspect_initial = false;
+                    if initial.is_empty() {
+                        return None;
+                    }
+                    return Some(Ok(std::mem::take(&mut initial)));
+                }
+            }
+        }
+    })
 }
 
 /// Every delta of a whole body, joined; what a test or a non-streaming caller
