@@ -46,6 +46,38 @@ fn ipv4() -> impl Strategy<Value = u32> {
     ]
 }
 
+#[test]
+fn sse_ignores_a_standalone_utf8_bom() {
+    assert_eq!(sse::collect(b"\xef\xbb\xbf").unwrap(), "");
+}
+
+#[test]
+fn sse_preserves_deltas_after_a_leading_utf8_bom() {
+    let response = b"\xef\xbb\xbfdata: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n";
+    assert_eq!(sse::collect(response).unwrap(), "hi");
+    let split_deltas: Result<String, _> =
+        sse::deltas(split(response, &[1, 2]).into_iter()).collect();
+    assert_eq!(split_deltas.unwrap(), "hi");
+}
+
+#[test]
+fn sse_preserves_deltas_after_repeated_utf8_boms_across_reads() {
+    for bom_count in 2..=3 {
+        let mut response = Vec::new();
+        for _ in 0..bom_count {
+            response.extend_from_slice(b"\xef\xbb\xbf");
+        }
+        response.extend_from_slice(b"data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n");
+
+        assert_eq!(sse::collect(&response).unwrap(), "hi");
+
+        let cuts: Vec<_> = (1..bom_count * 3).collect();
+        let split_deltas: Result<String, _> =
+            sse::deltas(split(&response, &cuts).into_iter()).collect();
+        assert_eq!(split_deltas.unwrap(), "hi");
+    }
+}
+
 proptest! {
     /// However the body is cut into reads — inside a line, inside a `\r\n`,
     /// inside a multi-byte character — the text is the deltas joined.
@@ -73,8 +105,15 @@ proptest! {
     fn sse_never_panics_on_arbitrary_bytes(
         bytes in prop::collection::vec(any::<u8>(), 0..512),
         cuts in prop::collection::vec(any::<usize>(), 0..6),
+        bom_count in 0u8..=3,
     ) {
         let _: Vec<_> = sse::deltas(split(&bytes, &cuts).into_iter()).collect();
+        let mut bom_prefixed = Vec::with_capacity(usize::from(bom_count) * 3 + bytes.len());
+        for _ in 0..bom_count {
+            bom_prefixed.extend_from_slice(b"\xef\xbb\xbf");
+        }
+        bom_prefixed.extend_from_slice(&bytes);
+        let _: Vec<_> = sse::deltas(split(&bom_prefixed, &cuts).into_iter()).collect();
     }
 
     /// Without the opt-in an IPv4 address is accepted exactly when it is in
