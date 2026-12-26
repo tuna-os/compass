@@ -105,6 +105,7 @@ name = "compass-fuzz"
 version = "0.0.0"
 dependencies = [
  "compass-core",
+ "compass-xdg",
  "libfuzzer-sys",
  "serde_json",
 ]
