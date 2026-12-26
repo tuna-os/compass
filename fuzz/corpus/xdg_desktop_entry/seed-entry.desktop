@@ -5,6 +5,7 @@ Name[en_US]=Localized Example
 Comment=An escaped\sspace and a newline\nhere
 Exec=compass %i %k %F
 Icon=utilities-terminal
+URIs=https://one.example/;https://two.example/;
 Categories=Utility;Development;
 Keywords=desktop\;entry;parser;
 Actions=Open;Edit;
