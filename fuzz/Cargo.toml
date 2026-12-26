@@ -1,0 +1,24 @@
+[package]
+name = "compass-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+compass-core = { path = "../crates/compass-core" }
+libfuzzer-sys = "0.4"
+serde_json = "1"
+
+[[bin]]
+name = "extension_manifest"
+path = "fuzz_targets/extension_manifest.rs"
+test = false
+doc = false
+bench = false
+
+# A workspace of its own: libFuzzer needs a nightly toolchain, so the main one leaves it out.
+[workspace]
