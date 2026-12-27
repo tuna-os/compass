@@ -28,5 +28,19 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "script_command"
+path = "fuzz_targets/script_command.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "script_output"
+path = "fuzz_targets/script_output.rs"
+test = false
+doc = false
+bench = false
+
 # A workspace of its own: libFuzzer needs a nightly toolchain, so the main one leaves it out.
 [workspace]
