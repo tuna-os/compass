@@ -21,6 +21,7 @@ struct Record {
     opened: Vec<TreeUpdate>,
     updates: Vec<TreeUpdate>,
     closed: usize,
+    focused: Vec<bool>,
     sink: Option<ActionSink>,
 }
 
@@ -56,7 +57,9 @@ impl AccessibilityTree for Recording {
         self.record().updates.push(update);
     }
 
-    fn set_focused(&mut self, _: bool) {}
+    fn set_focused(&mut self, focused: bool) {
+        self.record().focused.push(focused);
+    }
 
     fn close(&mut self) {
         self.record().closed += 1;
@@ -92,6 +95,12 @@ fn the_rune_launcher_opens_a_tree_with_its_search_field_and_hears_requests() {
         );
         assert_eq!(record.closed, 0);
     }
+
+    // Without the window's focus the tree has no active window and no
+    // focused node, and Orca has nothing to read.
+    world.until("the tree is focused", |_| {
+        tree.record().focused.last() == Some(&true)
+    });
 
     // Typed through the tree, as Orca's or a switch device's text entry is.
     tree.ask(Action::SetValue, 2, Some(ActionData::Value("s".into())));

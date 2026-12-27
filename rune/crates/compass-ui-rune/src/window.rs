@@ -719,6 +719,10 @@ impl Launcher {
             });
             launcher.watch(id);
             launcher.send(Message::Opened(id));
+            // The exclusive surface has the keyboard from its first frame.
+            // Only `false` hides on focus loss, and Rune reports no loss, so
+            // this just makes the AT-SPI tree active and focused.
+            launcher.send(Message::WindowFocusChanged(true));
             launcher.send(Message::FrameDrawn);
         }));
     }
