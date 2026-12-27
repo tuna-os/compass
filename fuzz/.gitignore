@@ -1,0 +1,6 @@
+/target
+/artifacts
+/coverage
+# What libFuzzer finds stays local; the hand-written seeds are committed.
+/corpus/*/*
+!/corpus/*/seed-*

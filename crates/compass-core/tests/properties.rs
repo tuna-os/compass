@@ -8,6 +8,7 @@ use std::path::Path;
 
 use compass_core::config::{self, ConfigError, default_document};
 use compass_core::favicon::Service;
+use compass_core::manifest::{MINIMUM_INTERVAL_SECS, parse_interval};
 use compass_core::query_ranking::{SubstringMatch, substring_match};
 use compass_core::script_command::ScriptCommand;
 use compass_core::{AppIndex, Config, FrecencyRecord, JsonFrecencyStore};
@@ -656,5 +657,20 @@ proptest! {
             .max()
             .unwrap_or(SubstringMatch::None);
         prop_assert_eq!(substring_match(&text, &query), expected);
+    }
+}
+
+proptest! {
+    #![proptest_config(regressions(512, "tests/regressions/properties.txt"))]
+
+    /// Whatever an extension writes as `interval`, `parse_interval` does not panic, and
+    /// anything it accepts is at least the minimum.
+    #[test]
+    fn parse_interval_never_panics_and_never_goes_below_the_minimum(
+        text in prop_oneof![any::<String>(), "[0-9]{0,24}[smhdxé漢]?"],
+    ) {
+        if let Ok(interval) = parse_interval(&text) {
+            prop_assert!(interval.as_secs() >= MINIMUM_INTERVAL_SECS);
+        }
     }
 }

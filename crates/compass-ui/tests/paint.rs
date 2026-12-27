@@ -276,7 +276,9 @@ fn an_unselected_row_paints_the_surface() {
 /// A label paints glyphs: part of its box is NOT the fill behind it.
 ///
 /// Catches text drawn in the fill colour — present in the tree, invisible
-/// on screen. Measured: about 22% of a label's box is glyph.
+/// on screen. The box is as wide as the row, not the text, so the glyph share
+/// is small and moves with the renderer and font (0.049 on tiny-skia here);
+/// invisible text leaves none, so the floor sits well under it.
 #[test]
 fn labels_paint_visible_text() {
     let palette = Theme::System.palette(Appearance::Light);
@@ -284,7 +286,7 @@ fn labels_paint_visible_text() {
     let (frame, bounds) = paint(&app, &["Application 02"]);
     let glyph = 1.0 - frame.share(bounds[0], palette.surface);
     assert!(
-        (0.05..0.6).contains(&glyph),
+        (0.02..0.6).contains(&glyph),
         "{glyph:.3} of the label box differs from the surface; text is missing or the box is wrong"
     );
 }

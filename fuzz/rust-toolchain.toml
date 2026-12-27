@@ -1,0 +1,3 @@
+# cargo-fuzz needs `-Zsanitizer`. Pinned so that a run can be repeated.
+[toolchain]
+channel = "nightly-2026-11-12"

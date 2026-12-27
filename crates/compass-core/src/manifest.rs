@@ -369,22 +369,25 @@ pub fn parse_argument(object: &Value) -> CommandArgument {
 ///
 /// A message naming what was wrong, as the C++'s does.
 pub fn parse_interval(text: &str) -> Result<std::time::Duration, String> {
-    if text.is_empty() {
+    let Some((last, _)) = text.char_indices().next_back() else {
         return Err("interval is empty".to_owned());
-    }
+    };
 
-    let (digits, unit) = text.split_at(text.len() - 1);
+    let (digits, unit) = text.split_at(last);
     let value: u64 = digits
         .parse()
         .map_err(|_| format!("invalid interval format: {text}"))?;
 
-    let seconds = match unit {
-        "s" => value,
-        "m" => value * 60,
-        "h" => value * 3600,
-        "d" => value * 86400,
+    let unit_secs: u64 = match unit {
+        "s" => 1,
+        "m" => 60,
+        "h" => 3600,
+        "d" => 86400,
         other => return Err(format!("unknown interval unit: {other}")),
     };
+    let seconds = value
+        .checked_mul(unit_secs)
+        .ok_or_else(|| format!("interval is too long: {text}"))?;
 
     if seconds < MINIMUM_INTERVAL_SECS {
         return Err(format!(
