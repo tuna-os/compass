@@ -142,8 +142,10 @@ of the three `unsafe` exceptions, go with it.
   the status bar with its clock, the action panel, the confirm questions, and, as rows with their icons and section headings, every list,
   text view and preference, argument or extension form. It takes `Dmenu`, `Launch` and `Deeplink` as Iced does, and follows
   later changes to the appearance, text size and `compass.json`. It draws the settings as a sidebar and a form, and
-  the first-run flow as a form. It uses the configured font. It shows the HUD with its icon. It does not yet describe
-  anything to a screen reader.
+  the first-run flow as a form. It uses the configured font. It shows the HUD with its icon. It describes itself to a screen reader through the same AT-SPI tree as Iced:
+  `compass` installs the tree for either front end, `LauncherApp` describes itself after every update, and the
+  window passes the requests that come back from assistive technology (`accessibility::take_requests`) on as
+  `Message::Accessibility`. The window reports its focus when its exclusive surface is presented (`WindowFocusChanged(true)`), so the tree is active and the search field is focused. Rune reports no focus loss, so `false` is never sent and `LauncherApp`'s close-on-focus-loss handling, which the Rune launcher does not use (its backdrop closes it), stays idle. The Orca gate (`scripts/tier2/orca.sh`) still has to pass on Rune before step 4.
 
 ## What would change this
 

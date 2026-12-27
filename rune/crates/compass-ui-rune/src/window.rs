@@ -346,7 +346,23 @@ impl Launcher {
             fatal: Arc::default(),
         };
         launcher.run(task);
+        launcher.hear_assistive_technology();
         launcher
+    }
+
+    /// Passes on what assistive technology asks of the window's tree, when
+    /// the binary installed one (`compass_ui::accessibility`). The state
+    /// keeps the tree itself in step after every update.
+    fn hear_assistive_technology(&self) {
+        let Some(mut requests) = compass_ui::accessibility::take_requests() else {
+            return;
+        };
+        let post = Arc::clone(&self.post);
+        self.runtime.spawn(async move {
+            while let Some(request) = requests.recv().await {
+                post(vec![Step::Deliver(Message::Accessibility(request))]);
+            }
+        });
     }
 
     /// Draws the launcher on `surface`, and opens it unless it starts hidden.
@@ -703,6 +719,10 @@ impl Launcher {
             });
             launcher.watch(id);
             launcher.send(Message::Opened(id));
+            // The exclusive surface has the keyboard from its first frame.
+            // Only `false` hides on focus loss, and Rune reports no loss, so
+            // this just makes the AT-SPI tree active and focused.
+            launcher.send(Message::WindowFocusChanged(true));
             launcher.send(Message::FrameDrawn);
         }));
     }
