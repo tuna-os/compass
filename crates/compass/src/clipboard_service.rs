@@ -1080,6 +1080,54 @@ fn record_if_monitoring(
     Some(recorded)
 }
 
+/// How long a concealed copy sent through the Shell extension is
+/// remembered, so its echo back through `ClipboardChanged` is not recorded.
+/// The Shell path carries no concealed marker, so the engine recognises its
+/// own concealed copies by a digest of their bytes for a short window.
+const CONCEALED_ECHO_WINDOW: Duration = Duration::from_secs(2);
+
+static CONCEALED_ECHOES: Mutex<Vec<(u64, usize, std::time::Instant)>> = Mutex::new(Vec::new());
+
+fn concealed_digest(data: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    data.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Remembers a concealed copy about to go out through the Shell extension.
+pub(crate) fn note_concealed_shell_copy(data: &[u8]) {
+    let mut echoes = CONCEALED_ECHOES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    echoes.retain(|(_, _, at)| at.elapsed() < CONCEALED_ECHO_WINDOW);
+    echoes.push((
+        concealed_digest(data),
+        data.len(),
+        std::time::Instant::now(),
+    ));
+}
+
+/// Whether `data` is the echo of a concealed copy noted above. A match is
+/// consumed, so a later identical copy made by the person is recorded.
+fn take_concealed_echo(data: &[u8]) -> bool {
+    let mut echoes = CONCEALED_ECHOES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    echoes.retain(|(_, _, at)| at.elapsed() < CONCEALED_ECHO_WINDOW);
+    let digest = concealed_digest(data);
+    match echoes
+        .iter()
+        .position(|(held, len, _)| *held == digest && *len == data.len())
+    {
+        Some(index) => {
+            echoes.remove(index);
+            true
+        }
+        None => false,
+    }
+}
+
 /// Keeps history within `threshold` for the life of the engine: a first pass
 /// after [`compass_clipboard::retention::MISCONFIGURATION_GRACE`], then one
 /// each time the oldest evictable entry comes due, and — when nothing is
@@ -1475,6 +1523,10 @@ async fn record_from_shell(store: Arc<ClipboardStore>, control: Arc<Control>) {
                             continue;
                         }
                     };
+                    if control.ignore_passwords() && take_concealed_echo(&change.content.data) {
+                        tracing::debug!("a concealed selection was not recorded");
+                        continue;
+                    }
                     let store = Arc::clone(&store);
                     let control = Arc::clone(&control);
                     let recorded = tokio::task::spawn_blocking(move || {
@@ -2078,6 +2130,17 @@ mod tests {
             Some(Ok(Decision::Inserted { .. }))
         ));
         assert_eq!(store.history("", 10).expect("listed").len(), 1);
+    }
+
+    #[test]
+    fn a_concealed_shell_copy_echo_is_dropped_once() {
+        note_concealed_shell_copy(b"echo-secret-1");
+        assert!(!take_concealed_echo(b"a different copy"));
+        assert!(take_concealed_echo(b"echo-secret-1"));
+        assert!(
+            !take_concealed_echo(b"echo-secret-1"),
+            "a later identical copy is the person's own"
+        );
     }
 
     #[test]
