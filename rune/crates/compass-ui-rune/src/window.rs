@@ -35,7 +35,7 @@ use rune::tok::{Family, TextStyle};
 use rune::{
     Align, App, AppHandle, AppSpec, Availability, Color, Cx, El, ExclusiveZone, KeyEvent,
     KeyPolicy, OverlayHandle, OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec,
-    ScrollSpec, Side, TextEdit, Tx, WaylandLayer, col, el, row, text, text_input,
+    PointerPress, ScrollSpec, Side, TextEdit, Tx, WaylandLayer, col, el, row, text, text_input,
 };
 use rune::{SecretInput, secret_input};
 
@@ -940,8 +940,10 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
         .radius(f32::from(geometry.card_radius))
         .fill(color(palette.card()))
         .border(1.0, color(palette.border))
-        // A click on the card itself is not a click beside it.
-        .on_press(|_: &mut Launcher, _: &mut Tx| {})
+        // A click on the card itself is not a click beside it, whichever button.
+        .on_background_press(|_: &mut Launcher, _: &mut Tx| {})
+        .on_secondary_press(|_: &mut Launcher, _: PointerPress, _: &mut Tx| {})
+        .on_middle_press(|_: &mut Launcher, _: &mut Tx| {})
         .child(field)
         .child(body);
     let card = match footer {
@@ -968,7 +970,15 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
         .key("around")
         .hit()
         .preserve_focus_on_press(true)
-        .on_press(|launcher: &mut Launcher, tx: &mut Tx| {
+        .on_background_press(|launcher: &mut Launcher, tx: &mut Tx| {
+            launcher.send(Message::BackdropPressed);
+            launcher.finish(tx);
+        })
+        .on_secondary_press(|launcher: &mut Launcher, _: PointerPress, tx: &mut Tx| {
+            launcher.send(Message::BackdropPressed);
+            launcher.finish(tx);
+        })
+        .on_middle_press(|launcher: &mut Launcher, tx: &mut Tx| {
             launcher.send(Message::BackdropPressed);
             launcher.finish(tx);
         })
@@ -1652,7 +1662,6 @@ fn panel(launcher: &Launcher, model: PanelModel, palette: &Palette, geometry: &G
             .max_lines(1)
     };
     let shell = col()
-        .on_press(|_: &mut Launcher, _: &mut Tx| {})
         .key(PANEL)
         .hit()
         .anchored(STATUS_BAR, Side::Top, Align::End, 0.0)
