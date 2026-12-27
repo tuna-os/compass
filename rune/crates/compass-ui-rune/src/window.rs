@@ -2,9 +2,9 @@
 //! connects it to [`LauncherApp`].
 //!
 //! Rune has no placement in the middle of an output. The overlay therefore
-//! covers the output, transparent except for the card in its centre, and only
-//! the card takes the pointer ([`OverlayInput::Regions`]), so everything around
-//! it stays clickable.
+//! covers the output, transparent except for the card in its centre. Only what
+//! is marked takes the pointer ([`OverlayInput::Regions`]): the card, and,
+//! where the launcher closes on a click elsewhere, everything around it too.
 //!
 //! All state lives on Rune's event thread. The engine's commands and finished
 //! futures reach it from other threads, through [`OverlayHandle::update`].
@@ -35,7 +35,7 @@ use rune::tok::{Family, TextStyle};
 use rune::{
     Align, App, AppHandle, AppSpec, Availability, Color, Cx, El, ExclusiveZone, KeyEvent,
     KeyPolicy, OverlayHandle, OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec,
-    ScrollSpec, Side, TextEdit, Tx, WaylandLayer, col, el, row, text, text_input,
+    PointerPress, ScrollSpec, Side, TextEdit, Tx, WaylandLayer, col, el, row, text, text_input,
 };
 use rune::{SecretInput, secret_input};
 
@@ -940,6 +940,10 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
         .radius(f32::from(geometry.card_radius))
         .fill(color(palette.card()))
         .border(1.0, color(palette.border))
+        // A click on the card itself is not a click beside it, whichever button.
+        .on_background_press(|_: &mut Launcher, _: &mut Tx| {})
+        .on_secondary_press(|_: &mut Launcher, _: PointerPress, _: &mut Tx| {})
+        .on_middle_press(|_: &mut Launcher, _: &mut Tx| {})
         .child(field)
         .child(body);
     let card = match footer {
@@ -950,11 +954,34 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
     let floating = app
         .panel_model()
         .map(|model| panel(launcher, model, &palette, &geometry));
-    el().w_full()
+    let around = el()
+        .w_full()
         .h_full()
         .center()
         .child(card)
-        .children(floating)
+        .children(floating);
+    if !app.closes_on_focus_loss() {
+        return around;
+    }
+    // The surface holds the keyboard, so a click elsewhere would go through it
+    // and leave the launcher up. It takes that click instead (TIL-03).
+    // The press is heard, not spent on taking the keyboard from the field.
+    around
+        .key("around")
+        .hit()
+        .preserve_focus_on_press(true)
+        .on_background_press(|launcher: &mut Launcher, tx: &mut Tx| {
+            launcher.send(Message::BackdropPressed);
+            launcher.finish(tx);
+        })
+        .on_secondary_press(|launcher: &mut Launcher, _: PointerPress, tx: &mut Tx| {
+            launcher.send(Message::BackdropPressed);
+            launcher.finish(tx);
+        })
+        .on_middle_press(|launcher: &mut Launcher, tx: &mut Tx| {
+            launcher.send(Message::BackdropPressed);
+            launcher.finish(tx);
+        })
 }
 
 /// A view drawn from its description: a status line, then its rows or text,

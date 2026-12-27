@@ -9,8 +9,9 @@ use compass_ui::{
     ViewModel,
 };
 use compass_ui_rune::window::{
-    CARD, PANEL_FIELD, PANEL_SELECTED, QUESTION, SEARCH_FIELD, SELECTED,
+    CARD, PANEL, PANEL_FIELD, PANEL_SELECTED, QUESTION, SEARCH_FIELD, SELECTED,
 };
+use rune::PointerButton;
 use rune::{Key, KeyEvent, Mods};
 use support::{OUTPUT, World};
 
@@ -376,4 +377,171 @@ fn copying_an_answer_puts_the_hud_up_until_its_time_is_out() {
     world.until("the HUD to go", |world| {
         world.compositor.overlay().hud.is_none()
     });
+}
+
+fn shown_closing_on_focus_loss(close_on_focus_loss: bool) -> World {
+    let mut world = World::driven(
+        AppFlags {
+            close_on_focus_loss,
+            ..AppFlags::default()
+        },
+        true,
+    );
+    world.runtime.state.command(UiCommand::Show);
+    world.until("shown", |world| world.runtime.state.app().is_visible());
+    world.runtime.frame(0.1);
+    world
+}
+
+fn click(world: &mut World, x: f32, y: f32, button: PointerButton) {
+    world.runtime.pointer_move(x, y);
+    world.runtime.frame(0.1);
+    world.runtime.button_down(x, y, button);
+    world.runtime.frame(0.1);
+    world.runtime.button_up(x, y, button);
+    // A secondary or middle press runs on a frame after its release.
+    world.runtime.frame(0.1);
+    world.runtime.frame(0.1);
+    world.compositor.catch_up(&mut world.runtime.state);
+    world.deliver();
+}
+
+/// The laid-out rectangle of the live element keyed `key`: x, y, width, height.
+fn rect(world: &World, key: &str) -> [f32; 4] {
+    world
+        .runtime
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some(key) && !element.exiting)
+        .unwrap_or_else(|| panic!("no {key}"))
+        .rect
+}
+
+/// A point on the element's own padding, a few points inside its left edge,
+/// where none of its children are.
+fn on_the_padding(world: &World, key: &str) -> (f32, f32) {
+    let [x, y, _, height] = rect(world, key);
+    (x + 3.0, y + height / 2.0)
+}
+
+/// A point in the action panel's top-left corner. The panel floats above the
+/// card's top edge, so the card is not under the click: what keeps the click
+/// from the backdrop is the panel alone.
+fn on_the_panel_above_the_card(world: &World) -> (f32, f32) {
+    let [x, y, ..] = rect(world, PANEL);
+    let card = rect(world, CARD);
+    assert!(
+        y + 3.0 < card[1],
+        "the panel starts above the card: {y} {card:?}"
+    );
+    (x + 3.0, y + 3.0)
+}
+
+fn open_the_action_panel(world: &mut World) {
+    press(world, Key::Text("reload".into()));
+    world.until("a selected row", |world| !titles(world).is_empty());
+    world.runtime.key(KeyEvent {
+        key: Key::Command('b'),
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    });
+    world.deliver();
+    world.redraw();
+    assert!(actions(world).is_some(), "Ctrl+B opens the panel");
+}
+
+#[test]
+fn a_click_beside_the_card_closes_the_launcher_and_one_on_it_does_not() {
+    let mut world = shown_closing_on_focus_loss(true);
+    let (width, height) = support::OUTPUT;
+    click(
+        &mut world,
+        width / 2.0,
+        height / 2.0,
+        PointerButton::Primary,
+    );
+    assert!(world.runtime.state.app().is_visible(), "on the card");
+    click(&mut world, 200.0, height / 2.0, PointerButton::Primary);
+    world.until("hidden", |world| !world.runtime.state.app().is_visible());
+}
+
+#[test]
+fn a_click_on_the_cards_own_padding_leaves_the_launcher_up() {
+    let mut world = shown_closing_on_focus_loss(true);
+    let (x, y) = on_the_padding(&world, CARD);
+    click(&mut world, x, y, PointerButton::Primary);
+    assert!(world.runtime.state.app().is_visible());
+}
+
+#[test]
+fn a_click_on_the_action_panel_leaves_the_launcher_up_and_one_beside_the_card_closes_it() {
+    let mut world = shown_closing_on_focus_loss(true);
+    open_the_action_panel(&mut world);
+    let (x, y) = on_the_panel_above_the_card(&world);
+    click(&mut world, x, y, PointerButton::Primary);
+    assert!(world.runtime.state.app().is_visible(), "on the panel");
+    let (_, height) = support::OUTPUT;
+    click(&mut world, 200.0, height / 2.0, PointerButton::Primary);
+    world.until("hidden", |world| !world.runtime.state.app().is_visible());
+}
+
+#[test]
+fn a_right_or_middle_click_decides_like_a_left_one() {
+    let (_, height) = support::OUTPUT;
+    for button in [PointerButton::Secondary, PointerButton::Middle] {
+        let mut world = shown_closing_on_focus_loss(true);
+        let (x, y) = on_the_padding(&world, CARD);
+        click(&mut world, x, y, button);
+        assert!(
+            world.runtime.state.app().is_visible(),
+            "{button:?} on the card"
+        );
+        click(&mut world, 200.0, height / 2.0, button);
+        world.until(&format!("hidden by {button:?}"), |world| {
+            !world.runtime.state.app().is_visible()
+        });
+
+        let mut world = shown_closing_on_focus_loss(true);
+        open_the_action_panel(&mut world);
+        let (x, y) = on_the_panel_above_the_card(&world);
+        click(&mut world, x, y, button);
+        assert!(
+            world.runtime.state.app().is_visible(),
+            "{button:?} on the panel"
+        );
+    }
+}
+
+#[test]
+fn a_click_beside_the_card_leaves_the_launcher_up_when_focus_loss_does_not_close_it() {
+    let mut world = shown_closing_on_focus_loss(false);
+    let (_, height) = support::OUTPUT;
+    for button in [
+        PointerButton::Primary,
+        PointerButton::Secondary,
+        PointerButton::Middle,
+    ] {
+        click(&mut world, 200.0, height / 2.0, button);
+        world.runtime.frame(0.1);
+        world.deliver();
+        assert!(world.runtime.state.app().is_visible(), "{button:?}");
+    }
+}
+
+#[test]
+fn the_press_handlers_do_not_make_the_card_or_the_backdrop_buttons() {
+    let mut world = shown_closing_on_focus_loss(true);
+    open_the_action_panel(&mut world);
+    for key in [CARD, "around", PANEL] {
+        let element = world
+            .runtime
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(key) && !element.exiting)
+            .unwrap_or_else(|| panic!("no {key}"));
+        assert_ne!(element.role, "button", "{key}");
+        assert!(!element.focusable, "{key} takes no keyboard focus");
+    }
 }
