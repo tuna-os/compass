@@ -52,14 +52,22 @@ fn with_tree(f: impl FnOnce(&mut Installed)) {
     }
 }
 
+/// Takes the receiver of assistive technology's requests, once.
+///
+/// For a front end that is not Iced. Each request is for the window's
+/// [`Message::Accessibility`]. It returns `None` when no tree is installed
+/// and after the first call, because the window has one stream of requests.
+pub fn take_requests() -> Option<mpsc::UnboundedReceiver<ActionRequest>> {
+    REQUESTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+}
+
 /// Assistive technology's requests, as messages for the window.
 pub(crate) fn subscription() -> iced::Subscription<Message> {
     fn requests() -> impl iced::futures::Stream<Item = ActionRequest> {
-        let receiver = REQUESTS
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        iced::futures::stream::unfold(receiver, |receiver| async move {
+        iced::futures::stream::unfold(take_requests(), |receiver| async move {
             let mut receiver = receiver?;
             let request = receiver.recv().await?;
             Some((request, Some(receiver)))
