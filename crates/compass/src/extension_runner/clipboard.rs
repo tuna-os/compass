@@ -147,6 +147,9 @@ impl Clipboard for ShellClipboard {
         let Some(selection) = Self::selection(content) else {
             return;
         };
+        if options.concealed {
+            crate::clipboard_service::note_concealed_shell_copy(&selection.data);
+        }
         self.run("copy", move |shell| {
             Box::pin(async move { shell.set_clipboard(&selection).await })
         });
