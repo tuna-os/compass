@@ -222,7 +222,30 @@ fn tile_shadow(side: f32) -> (Color, f32) {
 
 #[cfg(test)]
 mod tests {
+    use compass_ui::design::{Appearance, palette};
+
     use super::*;
+
+    fn symbol(badge: bool) -> Symbol {
+        let glyph = PictureSource::File("/nonexistent/glyph.svg".into());
+        Symbol {
+            image: glyph.clone(),
+            fill: Some(Rgb::new(250, 250, 250)),
+            tile: Some((Rgb::new(10, 20, 30), Rgb::new(40, 50, 60))),
+            badge: badge.then_some(glyph),
+        }
+    }
+
+    fn pictures() -> Pictures {
+        Pictures::new(Arc::new(|_| {}))
+    }
+
+    /// The left and top offsets an out-of-flow child was placed at.
+    fn placed_at(child: &El) -> (f32, f32) {
+        let inset = child.style.inset();
+        assert!(!inset.left.is_auto() && !inset.top.is_auto());
+        (inset.left.value(), inset.top.value())
+    }
 
     #[test]
     fn a_tiles_glyph_has_a_translucent_black_shadow_a_little_below_it() {
@@ -231,5 +254,47 @@ mod tests {
         assert!((shadow.a - f32::from(TILE_SHADOW_ALPHA) / 255.0).abs() < 1e-6);
         assert!(shadow.a > 0.0 && shadow.a < 1.0);
         assert!((drop - 40.0 * TILE_SHADOW_OFFSET).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_badgeless_tile_draws_the_shadow_then_the_glyph_over_it() {
+        let side = 40.0;
+        let tile = pictures().symbol(
+            &symbol(false),
+            side,
+            Rgb::new(255, 255, 255),
+            &palette(Appearance::Dark),
+        );
+        assert_eq!(tile.children.len(), 2, "the shadow and the glyph");
+        let (shadow, glyph) = (&tile.children[0], &tile.children[1]);
+
+        let tint = |image: &El| image.vis.cold.pixels_tint.expect("the image is tinted");
+        let shadow_tint = tint(shadow);
+        assert_eq!(
+            (shadow_tint.r, shadow_tint.g, shadow_tint.b),
+            (0.0, 0.0, 0.0)
+        );
+        assert!((shadow_tint.a - f32::from(TILE_SHADOW_ALPHA) / 255.0).abs() < 1e-6);
+        let glyph_tint = tint(glyph);
+        assert!((glyph_tint.r - 250.0 / 255.0).abs() < 1e-6);
+        assert!((glyph_tint.a - 1.0).abs() < 1e-6);
+
+        let (shadow_left, shadow_top) = placed_at(shadow);
+        let (glyph_left, glyph_top) = placed_at(glyph);
+        assert!((glyph_left - side * 0.19).abs() < 1e-4, "inset by 19%");
+        assert!((glyph_top - side * 0.19).abs() < 1e-4);
+        assert!((shadow_left - glyph_left).abs() < 1e-6, "no sideways drift");
+        assert!((shadow_top - glyph_top - side * TILE_SHADOW_OFFSET).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_badged_tile_keeps_its_glyph_in_flow_without_a_shadow() {
+        let tile = pictures().symbol(
+            &symbol(true),
+            40.0,
+            Rgb::new(255, 255, 255),
+            &palette(Appearance::Dark),
+        );
+        assert_eq!(tile.children.len(), 3, "spacer, glyph row and badge row");
     }
 }
