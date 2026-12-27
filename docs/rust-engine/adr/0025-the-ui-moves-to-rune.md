@@ -138,7 +138,7 @@ of the three `unsafe` exceptions, go with it.
   because the Rune launcher builds nearly all of them.
 - `the_seam_holds` reads the manifests of both workspaces.
 - The Rune window draws `LauncherApp`'s state, the one Iced draws: both take the root list from
-  `LauncherApp::root_body`. Step 3 has ported the root list and its icons (without the shadow under a tile's glyph),
+  `LauncherApp::root_body`. Step 3 has ported the root list and its icons (a tile's glyph has its shadow, except under a badge),
   the status bar with its clock, the action panel, the confirm questions, and, as rows with their icons and section headings, every list,
   text view and preference, argument or extension form. It takes `Dmenu`, `Launch` and `Deeplink` as Iced does, and follows
   later changes to the appearance, text size and `compass.json`. It draws the settings as a sidebar and a form, and

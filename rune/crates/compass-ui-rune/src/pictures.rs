@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use compass_ui::design::{Geometry, Palette, Rgb};
+use compass_ui::icons::{TILE_SHADOW_ALPHA, TILE_SHADOW_OFFSET};
 use compass_ui::{PictureSource, RowPicture, Symbol};
 use rune::{Color, El, Image, ImageCache, SurfaceFit, col, el, row, text};
 
@@ -144,7 +145,8 @@ impl Pictures {
             ));
         };
         // The glyph is inset by 19% of the tile, as in the Iced launcher. A
-        // badge takes the bottom-right corner, over the tile.
+        // badge takes the bottom-right corner, over the tile. Only the
+        // badgeless tile has the glyph's shadow.
         let fill = color(symbol.fill.unwrap_or(white));
         let tile = col()
             .w(side)
@@ -159,9 +161,20 @@ impl Pictures {
                 },
             );
         let Some(badge) = &symbol.badge else {
+            // Both are out of flow, so the glyph, added last, paints over its
+            // shadow.
+            let inner = side * 0.62;
+            let left = (side - inner) / 2.0;
+            let (shadow, drop) = tile_shadow(side);
             return tile
-                .center()
-                .child(self.square(&symbol.image, side * 0.62, Some(fill)));
+                .child(
+                    self.square(&symbol.image, inner, Some(shadow))
+                        .absolute(left, left + drop),
+                )
+                .child(
+                    self.square(&symbol.image, inner, Some(fill))
+                        .absolute(left, left),
+                );
         };
         let diameter = side * 0.4;
         let disc = el()
@@ -190,5 +203,33 @@ impl Pictures {
                     .child(el().grow(1.0))
                     .child(disc),
             )
+    }
+}
+
+/// The colour of the shadow under a tile's glyph, and how far below the glyph
+/// it sits, for a tile `side` wide: upstream's `applyBackdrop`.
+fn tile_shadow(side: f32) -> (Color, f32) {
+    (
+        Color {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: f32::from(TILE_SHADOW_ALPHA) / 255.0,
+        },
+        side * TILE_SHADOW_OFFSET,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tiles_glyph_has_a_translucent_black_shadow_a_little_below_it() {
+        let (shadow, drop) = tile_shadow(40.0);
+        assert_eq!((shadow.r, shadow.g, shadow.b), (0.0, 0.0, 0.0));
+        assert!((shadow.a - f32::from(TILE_SHADOW_ALPHA) / 255.0).abs() < 1e-6);
+        assert!(shadow.a > 0.0 && shadow.a < 1.0);
+        assert!((drop - 40.0 * TILE_SHADOW_OFFSET).abs() < 1e-6);
     }
 }
