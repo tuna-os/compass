@@ -101,6 +101,18 @@ impl LauncherApp {
         self.hud.content()
     }
 
+    /// The file of the HUD's icon, when the icon is a builtin one that
+    /// resolves to a file. An emoji, or no icon, gives `None`: the emoji is
+    /// drawn as text. For a front end that draws its own HUD (ADR-0025).
+    #[must_use]
+    pub fn hud_icon_file(&self) -> Option<std::path::PathBuf> {
+        let hud = self.hud.content()?;
+        if !hud.icon_is_builtin() {
+            return None;
+        }
+        self.builtin_file(hud.icon.as_deref()?)
+    }
+
     /// Lets the HUD show, as on a layer-shell presentation: for a front end
     /// that draws its own surfaces (ADR-0025), and for tests.
     #[must_use]
@@ -414,5 +426,36 @@ mod tests {
         let task = app.emoji_pasted("🙂".into(), Err("no paste here".into()));
         assert_eq!(settle(&mut app, task), ["🙂"]);
         assert_eq!(app.hud_content(), Some(&crate::hud::Hud::copied()));
+    }
+
+    #[test]
+    fn the_huds_builtin_icon_resolves_to_its_file_and_an_emoji_to_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let icons = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../extra/builtin-icons")
+            .canonicalize()
+            .expect("the builtin icon set is in the repository");
+        let mut app = with_resident_hud(LauncherApp::with_index(index(dir.path())));
+        app.builtin_icons = Some(icons.clone());
+        // Whatever theme the machine running the test has stays out of it.
+        app.symbolic_icons.clear();
+        let hud = |icon: Option<&str>| {
+            Message::Command(UiCommand::Hud {
+                text: "Done".into(),
+                icon: icon.map(str::to_owned),
+            })
+        };
+
+        assert_eq!(app.hud_icon_file(), None, "no HUD");
+        let _ = app.update(hud(Some(crate::hud::COPY_ICON)));
+        assert_eq!(app.hud_icon_file(), Some(icons.join("copy-clipboard.svg")));
+        let _ = app.update(hud(Some("🤫")));
+        assert_eq!(app.hud_icon_file(), None, "an emoji is text");
+        let _ = app.update(hud(None));
+        assert_eq!(app.hud_icon_file(), None);
+
+        app.builtin_icons = None;
+        let _ = app.update(hud(Some(crate::hud::COPY_ICON)));
+        assert_eq!(app.hud_icon_file(), None, "no icon set to find it in");
     }
 }

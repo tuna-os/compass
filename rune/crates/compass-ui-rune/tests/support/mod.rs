@@ -28,6 +28,8 @@ pub struct Overlay {
     pub quit: bool,
     /// What the HUD says, while it is up.
     pub hud: Option<String>,
+    /// The emoji and the builtin icon file the HUD shows before it.
+    pub hud_icon: (Option<String>, Option<std::path::PathBuf>),
 }
 
 impl Overlay {
@@ -91,11 +93,15 @@ impl Surface for Compositor {
     }
 
     fn show_hud(&self, pill: Pill) {
-        self.overlay().hud = Some(pill.text);
+        let mut overlay = self.overlay();
+        overlay.hud = Some(pill.text);
+        overlay.hud_icon = (pill.icon, pill.icon_file);
     }
 
     fn hide_hud(&self) {
-        self.overlay().hud = None;
+        let mut overlay = self.overlay();
+        overlay.hud = None;
+        overlay.hud_icon = (None, None);
     }
 }
 
