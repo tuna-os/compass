@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use compass_ui::design::{Geometry, Palette, Rgb};
+use compass_ui::icons::{TILE_SHADOW_ALPHA, TILE_SHADOW_OFFSET};
 use compass_ui::{PictureSource, RowPicture, Symbol};
 use rune::{Color, El, Image, ImageCache, SurfaceFit, col, el, row, text};
 
@@ -144,7 +145,8 @@ impl Pictures {
             ));
         };
         // The glyph is inset by 19% of the tile, as in the Iced launcher. A
-        // badge takes the bottom-right corner, over the tile.
+        // badge takes the bottom-right corner, over the tile. Only the
+        // badgeless tile has the glyph's shadow.
         let fill = color(symbol.fill.unwrap_or(white));
         let tile = col()
             .w(side)
@@ -159,9 +161,20 @@ impl Pictures {
                 },
             );
         let Some(badge) = &symbol.badge else {
+            // Both are out of flow, so the glyph, added last, paints over its
+            // shadow.
+            let inner = side * 0.62;
+            let left = (side - inner) / 2.0;
+            let (shadow, drop) = tile_shadow(side);
             return tile
-                .center()
-                .child(self.square(&symbol.image, side * 0.62, Some(fill)));
+                .child(
+                    self.square(&symbol.image, inner, Some(shadow))
+                        .absolute(left, left + drop),
+                )
+                .child(
+                    self.square(&symbol.image, inner, Some(fill))
+                        .absolute(left, left),
+                );
         };
         let diameter = side * 0.4;
         let disc = el()
@@ -190,5 +203,98 @@ impl Pictures {
                     .child(el().grow(1.0))
                     .child(disc),
             )
+    }
+}
+
+/// The colour of the shadow under a tile's glyph, and how far below the glyph
+/// it sits, for a tile `side` wide: upstream's `applyBackdrop`.
+fn tile_shadow(side: f32) -> (Color, f32) {
+    (
+        Color {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: f32::from(TILE_SHADOW_ALPHA) / 255.0,
+        },
+        side * TILE_SHADOW_OFFSET,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use compass_ui::design::{Appearance, palette};
+
+    use super::*;
+
+    fn symbol(badge: bool) -> Symbol {
+        let glyph = PictureSource::File("/nonexistent/glyph.svg".into());
+        Symbol {
+            image: glyph.clone(),
+            fill: Some(Rgb::new(250, 250, 250)),
+            tile: Some((Rgb::new(10, 20, 30), Rgb::new(40, 50, 60))),
+            badge: badge.then_some(glyph),
+        }
+    }
+
+    fn pictures() -> Pictures {
+        Pictures::new(Arc::new(|_| {}))
+    }
+
+    /// The left and top offsets an out-of-flow child was placed at.
+    fn placed_at(child: &El) -> (f32, f32) {
+        let inset = child.style.inset();
+        assert!(!inset.left.is_auto() && !inset.top.is_auto());
+        (inset.left.value(), inset.top.value())
+    }
+
+    #[test]
+    fn a_tiles_glyph_has_a_translucent_black_shadow_a_little_below_it() {
+        let (shadow, drop) = tile_shadow(40.0);
+        assert_eq!((shadow.r, shadow.g, shadow.b), (0.0, 0.0, 0.0));
+        assert!((shadow.a - f32::from(TILE_SHADOW_ALPHA) / 255.0).abs() < 1e-6);
+        assert!(shadow.a > 0.0 && shadow.a < 1.0);
+        assert!((drop - 40.0 * TILE_SHADOW_OFFSET).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_badgeless_tile_draws_the_shadow_then_the_glyph_over_it() {
+        let side = 40.0;
+        let tile = pictures().symbol(
+            &symbol(false),
+            side,
+            Rgb::new(255, 255, 255),
+            &palette(Appearance::Dark),
+        );
+        assert_eq!(tile.children.len(), 2, "the shadow and the glyph");
+        let (shadow, glyph) = (&tile.children[0], &tile.children[1]);
+
+        let tint = |image: &El| image.vis.cold.pixels_tint.expect("the image is tinted");
+        let shadow_tint = tint(shadow);
+        assert_eq!(
+            (shadow_tint.r, shadow_tint.g, shadow_tint.b),
+            (0.0, 0.0, 0.0)
+        );
+        assert!((shadow_tint.a - f32::from(TILE_SHADOW_ALPHA) / 255.0).abs() < 1e-6);
+        let glyph_tint = tint(glyph);
+        assert!((glyph_tint.r - 250.0 / 255.0).abs() < 1e-6);
+        assert!((glyph_tint.a - 1.0).abs() < 1e-6);
+
+        let (shadow_left, shadow_top) = placed_at(shadow);
+        let (glyph_left, glyph_top) = placed_at(glyph);
+        assert!((glyph_left - side * 0.19).abs() < 1e-4, "inset by 19%");
+        assert!((glyph_top - side * 0.19).abs() < 1e-4);
+        assert!((shadow_left - glyph_left).abs() < 1e-6, "no sideways drift");
+        assert!((shadow_top - glyph_top - side * TILE_SHADOW_OFFSET).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_badged_tile_keeps_its_glyph_in_flow_without_a_shadow() {
+        let tile = pictures().symbol(
+            &symbol(true),
+            40.0,
+            Rgb::new(255, 255, 255),
+            &palette(Appearance::Dark),
+        );
+        assert_eq!(tile.children.len(), 3, "spacer, glyph row and badge row");
     }
 }
