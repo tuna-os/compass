@@ -12,7 +12,8 @@
 #
 # The launcher is the installed Flatpak (`APP_ID`, the default, which is what
 # CI runs: the bundle the pull request built) or a binary (`COMPASS_BIN`, for
-# a local build).
+# a local build, or the Rune launcher `compass-rune` that tier2.yaml's
+# `rune-orca` job builds: the same command line, so the script is the same).
 #
 # THE CONTROL, AND WHY IT IS NOT OPTIONAL
 #
