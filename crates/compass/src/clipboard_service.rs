@@ -1101,7 +1101,11 @@ pub(crate) fn note_concealed_shell_copy(data: &[u8]) {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     echoes.retain(|(_, _, at)| at.elapsed() < CONCEALED_ECHO_WINDOW);
-    echoes.push((concealed_digest(data), data.len(), std::time::Instant::now()));
+    echoes.push((
+        concealed_digest(data),
+        data.len(),
+        std::time::Instant::now(),
+    ));
 }
 
 /// Whether `data` is the echo of a concealed copy noted above. A match is
