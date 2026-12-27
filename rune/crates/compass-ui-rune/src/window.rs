@@ -16,6 +16,7 @@
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, VecDeque};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -63,6 +64,8 @@ pub const QUESTION: &str = "question";
 pub const FIELD: &str = "field-";
 /// Key of the pane beside a view's rows.
 pub const DETAIL: &str = "detail";
+/// The side of the HUD's builtin icon, in points.
+const HUD_ICON: f32 = 16.0;
 /// The height of a view's status line.
 const STATUS_LINE: f32 = 24.0;
 /// Key of the status bar, which the action panel sits above.
@@ -91,15 +94,25 @@ pub type OnHidden = Box<dyn FnOnce(&mut Launcher) + Send>;
 pub struct Pill {
     /// The line of text.
     pub text: String,
-    /// An emoji before it. A builtin icon is not drawn yet.
+    /// An emoji before it, drawn as text.
     pub icon: Option<String>,
+    /// The file of a builtin icon before it, drawn 16 points square in the
+    /// text colour. Never set together with `icon`.
+    pub icon_file: Option<PathBuf>,
     family: Family,
     palette: Palette,
 }
 
+/// What the HUD's overlay holds: the pill, and the images it has decoded.
+/// The HUD has its own surface, so it keeps its own set.
+struct HudState {
+    pill: Option<Pill>,
+    pictures: Pictures,
+}
+
 /// The HUD: the pill in the middle of its own see-through surface.
-fn pill_view(shown: &Option<Pill>, _: &mut Cx<Option<Pill>>) -> El {
-    let Some(pill) = shown else {
+fn pill_view(shown: &HudState, _: &mut Cx<HudState>) -> El {
+    let Some(pill) = &shown.pill else {
         return el();
     };
     FAMILY.set(pill.family);
@@ -122,6 +135,11 @@ fn pill_view(shown: &Option<Pill>, _: &mut Cx<Option<Pill>>) -> El {
         })
         .border(1.0, color(pill.palette.border))
         .children(pill.icon.clone().map(line))
+        .children(pill.icon_file.as_deref().map(|file| {
+            shown
+                .pictures
+                .tinted(file, HUD_ICON, color(pill.palette.text))
+        }))
         .child(col().min_w(0.0).child(line(pill.text.clone())));
     col().w_full().h_full().center().child(drawn)
 }
@@ -153,7 +171,7 @@ pub trait Surface: Send {
 struct Window {
     overlay: OverlayHandle<Launcher>,
     app: AppHandle<()>,
-    hud: OverlayHandle<Option<Pill>>,
+    hud: OverlayHandle<HudState>,
 }
 
 impl Surface for Window {
@@ -184,7 +202,7 @@ impl Surface for Window {
     }
 
     fn show_hud(&self, pill: Pill) {
-        self.hud.update(move |shown, _| *shown = Some(pill));
+        self.hud.update(move |shown, _| shown.pill = Some(pill));
         self.hud.show();
     }
 
@@ -627,6 +645,7 @@ impl Launcher {
         let pill = Pill {
             text: content.text.clone(),
             icon: content.icon.clone().filter(|_| !content.icon_is_builtin()),
+            icon_file: self.app.hud_icon_file(),
             family: self
                 .app
                 .font_family()
@@ -1985,7 +2004,29 @@ pub fn run(flags: AppFlags) -> Result<(), RunError> {
         })
         .wayland_layer(WaylandLayer::Top)
         .exclusive_zone(ExclusiveZone::None);
-    let hud = app.overlay(hud_spec, None);
+    // The images decode off the event thread; the handle exists only once
+    // the overlay does, so the redraw finds it through this.
+    let hud_target: Arc<Mutex<Option<OverlayHandle<HudState>>>> = Arc::default();
+    let redraw_hud: Post = {
+        let target = Arc::clone(&hud_target);
+        Arc::new(move |_| {
+            let hud = target
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            if let Some(hud) = hud {
+                hud.update(|_, _| {});
+            }
+        })
+    };
+    let hud = app.overlay(
+        hud_spec,
+        HudState {
+            pill: None,
+            pictures: Pictures::new(redraw_hud),
+        },
+    );
+    *hud_target.lock().unwrap_or_else(PoisonError::into_inner) = Some(hud.clone());
     *target.lock().unwrap_or_else(PoisonError::into_inner) = Some(overlay.clone());
     let window = Window {
         overlay: overlay.clone(),

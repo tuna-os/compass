@@ -379,6 +379,33 @@ fn copying_an_answer_puts_the_hud_up_until_its_time_is_out() {
     });
 }
 
+#[test]
+fn the_copied_hud_carries_its_builtin_icon() {
+    let icons = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../extra/builtin-icons")
+        .canonicalize()
+        .expect("the builtin icon set is in the repository");
+    let mut world = World::driven(
+        AppFlags {
+            builtin_icons: Some(icons.clone()),
+            // The icon theme of the machine that runs the test stays out of it.
+            icon_lookup: compass_ui::app::IconLookup::new(|_| None),
+            ..AppFlags::default()
+        },
+        true,
+    );
+    world.runtime.state.command(UiCommand::Show);
+    world.until("shown", |world| world.runtime.state.app().is_visible());
+    world.runtime.frame(0.1);
+    press(&mut world, Key::Text("6*7".into()));
+    world.until("the answer", |world| !titles(world).is_empty());
+    press(&mut world, Key::Enter);
+    world.until("the HUD", |world| world.compositor.overlay().hud.is_some());
+    let (emoji, file) = world.compositor.overlay().hud_icon.clone();
+    assert_eq!(emoji, None, "a builtin icon is not text");
+    assert_eq!(file, Some(icons.join("copy-clipboard.svg")));
+}
+
 fn shown_closing_on_focus_loss(close_on_focus_loss: bool) -> World {
     let mut world = World::driven(
         AppFlags {

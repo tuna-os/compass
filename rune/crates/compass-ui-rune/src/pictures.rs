@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 
 use compass_ui::design::{Geometry, Palette, Rgb};
@@ -83,6 +84,11 @@ impl Pictures {
             Some(ink) => drawn.pixels_tint(ink),
             None => drawn,
         }
+    }
+
+    /// The icon file `path` in a square of `side`, in `ink`.
+    pub fn tinted(&self, path: &Path, side: f32, ink: Color) -> El {
+        self.square(&PictureSource::File(path.to_path_buf()), side, Some(ink))
     }
 
     /// The icon slot of `entry`.
