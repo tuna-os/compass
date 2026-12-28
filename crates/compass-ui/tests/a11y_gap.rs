@@ -74,6 +74,20 @@ fn the_orca_gate_also_runs_on_the_rune_launcher_report_only() {
         tier2.contains("      - rune/**"),
         "a change to rune/ must trigger the job"
     );
+    // The Rune window is started directly, not through the `start`
+    // supervisor: through it the engine keeps answering `ping` while the
+    // window fails without a layer shell, and the gate only fails later at
+    // `show` without an AT-SPI check having run. Directly, the refusal is the
+    // deterministic startup failure the job's comment claims.
+    let orca = workspace_file("scripts/tier2/orca.sh");
+    assert!(
+        orca.contains("launcher-child --hidden"),
+        "orca.sh must start the Rune window directly, so a missing layer shell fails at startup"
+    );
+    assert!(
+        orca.contains("the Rune launcher exited during startup"),
+        "orca.sh must fail fast when the Rune window refuses"
+    );
 }
 
 #[test]

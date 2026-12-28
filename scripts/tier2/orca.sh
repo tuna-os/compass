@@ -13,7 +13,13 @@
 # The launcher is the installed Flatpak (`APP_ID`, the default, which is what
 # CI runs: the bundle the pull request built) or a binary (`COMPASS_BIN`, for
 # a local build, or the Rune launcher `compass-rune` that tier2.yaml's
-# `rune-orca` job builds: the same command line, so the script is the same).
+# `rune-orca` job builds). The Rune binary takes the same `ping` and `show`
+# but is started as an engine plus a window (`serve` and `launcher-child`)
+# rather than through the `start` supervisor: on a compositor without a layer
+# shell the supervised child keeps failing while the supervisor answers `ping`,
+# so the gate would get past startup and fail later at `show` without ever
+# reaching an AT-SPI check. Started directly, the window's refusal fails the
+# gate at startup, with its reason in the launcher's log.
 #
 # THE CONTROL, AND WHY IT IS NOT OPTIONAL
 #
@@ -70,13 +76,21 @@ compass() {
 }
 
 launcher_pid=
+engine_pid=
 orca_pid=
 stop_launcher() {
-  if [ -n "$launcher_pid" ]; then
+  if [ -n "$launcher_pid" ] || [ -n "$engine_pid" ]; then
     compass shutdown >/dev/null 2>&1 || true
-    kill "$launcher_pid" 2>/dev/null || true
-    wait "$launcher_pid" 2>/dev/null || true
-    launcher_pid=
+    if [ -n "$launcher_pid" ]; then
+      kill "$launcher_pid" 2>/dev/null || true
+      wait "$launcher_pid" 2>/dev/null || true
+      launcher_pid=
+    fi
+    if [ -n "$engine_pid" ]; then
+      kill "$engine_pid" 2>/dev/null || true
+      wait "$engine_pid" 2>/dev/null || true
+      engine_pid=
+    fi
   fi
   # `flatpak run` returning does not stop the sandbox (tier2.yaml, finding
   # 4), and a stale engine would answer the next run.
@@ -144,11 +158,29 @@ until grep -q "SPEECH OUTPUT: 'Screen reader on.'" "$ORCA_LOG" 2>/dev/null; do
 done
 echo "ok: Orca is reading the session"
 
+# Whether COMPASS_BIN is the Rune launcher: its file name, as tier2.yaml's
+# `rune-orca` job builds it. A local Iced binary is `compass`.
+is_rune() {
+  case "${COMPASS_BIN:-}" in
+    *compass-rune*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # start_launcher readable|unreadable: the launcher, hidden.
 #
 # COMPASS_NO_ONBOARDING: the first-run flow is a view of its own, and this
 # gate is about the launcher a returning user summons.
+#
+# The Rune launcher is started as an engine plus a window directly, not
+# through `start`: the supervisor would keep the engine (and `ping`) alive
+# while the window child fails on a compositor without a layer shell, and the
+# gate would only fail later at `show`, without an AT-SPI check having run.
 start_launcher() {
+  if [ -n "$COMPASS_BIN" ] && is_rune; then
+    start_launcher_rune "$1"
+    return
+  fi
   local env=(COMPASS_NO_ONBOARDING=1 RUST_LOG=warn)
   if [ -n "$COMPASS_BIN" ]; then
     if [ "$1" = unreadable ]; then
@@ -174,6 +206,51 @@ start_launcher() {
     [ "$SECONDS" -lt "$deadline" ] || fail "the launcher never answered ping"
     sleep 1
   done
+}
+
+# start_launcher_rune readable|unreadable: the Rune engine and window, hidden.
+#
+# `serve` first, then `launcher-child --hidden` on the same socket. The child
+# is the process this watches: on Mutter, which has no layer shell, it refuses
+# immediately and the gate fails here, with its reason in the log, rather than
+# later at `show`. Once the Rune window has a surface on GNOME, the child stays
+# up and the probe below runs unchanged.
+start_launcher_rune() {
+  local env=(COMPASS_NO_ONBOARDING=1 RUST_LOG=warn)
+  if [ "$1" = unreadable ]; then
+    env+=(AT_SPI_BUS_ADDRESS=unix:path=/nonexistent/at-spi-bus)
+  fi
+  env "${env[@]}" "$COMPASS_BIN" --socket "$socket" serve --no-hotkey \
+    >>"$LAUNCHER_LOG" 2>&1 &
+  engine_pid=$!
+  local deadline=$((SECONDS + READY_TIMEOUT_S))
+  until compass ping >/dev/null 2>&1; do
+    kill -0 "$engine_pid" 2>/dev/null || {
+      cat "$LAUNCHER_LOG" >&2
+      fail "the Rune engine exited during startup"
+    }
+    [ "$SECONDS" -lt "$deadline" ] || fail "the Rune engine never answered ping"
+    sleep 1
+  done
+  env "${env[@]}" "$COMPASS_BIN" --socket "$socket" launcher-child --hidden \
+    >>"$LAUNCHER_LOG" 2>&1 &
+  launcher_pid=$!
+  # The refusal is immediate (no layer shell to draw on), but the attach is
+  # not instant either: give the child five seconds to either exit, which is
+  # the finding, or stay up, which is a window the probe can summon.
+  local checks=0
+  while [ "$checks" -lt 5 ]; do
+    kill -0 "$launcher_pid" 2>/dev/null || {
+      cat "$LAUNCHER_LOG" >&2
+      fail "the Rune launcher exited during startup"
+    }
+    sleep 1
+    checks=$((checks + 1))
+  done
+  kill -0 "$launcher_pid" 2>/dev/null || {
+    cat "$LAUNCHER_LOG" >&2
+    fail "the Rune launcher exited during startup"
+  }
 }
 
 probe() {
