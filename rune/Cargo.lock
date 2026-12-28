@@ -1300,7 +1300,9 @@ dependencies = [
 name = "compass-ui-rune"
 version = "0.0.0"
 dependencies = [
+ "accesskit",
  "compass-core",
+ "compass-platform",
  "compass-ui",
  "futures-util",
  "proptest",

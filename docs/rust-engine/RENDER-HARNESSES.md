@@ -385,6 +385,15 @@ job (`.github/workflows/rune.yaml`). Three things differ:
 - **It needs a Vulkan driver.** Rune has no other way to draw a layer surface;
   Mesa's software driver (`mesa-vulkan-drivers`) is enough.
 
+The Orca gate (`scripts/tier2/orca.sh`) also runs on the Rune launcher, in the
+`rune-orca` job of `tier2.yaml`: it builds `compass-rune` and passes it as
+`COMPASS_BIN`. It is report-only, as the Iced step is. It runs on Mutter, where
+`compass-rune` has no layer shell to draw on yet, so it fails at startup until the
+Rune window has a surface on GNOME (ADR-0025). The script starts the Rune window
+directly (`launcher-child`, not the `start` supervisor), so the missing layer
+shell is a deterministic startup failure with its reason in the log, rather than
+a later `show` failing without an AT-SPI check having run.
+
 Below this rung are `rune/crates/compass-ui-rune/tests`: the show and hide
 decisions against a model, with a stand-in for the compositor that takes the
 surface away, and the card on Rune's runtime without a display.

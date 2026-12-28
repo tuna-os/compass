@@ -83,6 +83,8 @@ on:
       # tier can afford the whole of `crates/**`, and the narrow list was
       # buying a saving it did not need.
       - crates/**
+      # The Rune launcher the Orca gate also runs on (ADR-0025, #608).
+      - rune/**
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -348,5 +350,119 @@ jobs:
             /tmp/tier2-journey/*.log
             /tmp/tier2-journey/*.json
             /tmp/tier2-journey/*.txt
+          if-no-files-found: warn
+          retention-days: 7
+
+  # THE ORCA GATE ON THE RUNE LAUNCHER (ADR-0025, #608, step 3): the same
+  # script, compositor and Orca as the Iced step in `run-flatpak`, with a
+  # binary built here (`COMPASS_BIN`) in place of the Flatpak bundle. ADR-0025
+  # makes this gate pass on Rune a condition of step 4, Rune as the default.
+  #
+  # It builds `compass-rune` in rune/ on that workspace's own toolchain
+  # (rune/rust-toolchain.toml), as rune.yaml does, so it does not wait for the
+  # Flatpak and needs no privilege.
+  #
+  # KNOWN TO FAIL UNTIL THE LAUNCHER HAS A SURFACE ON MUTTER. This tier runs
+  # Mutter, which advertises no wlr-layer-shell, and `compass-rune` draws
+  # only a layer surface. `orca.sh` starts its window directly
+  # (`launcher-child`, not the `start` supervisor that would keep answering
+  # `ping` while the window fails), so the gate fails at its first step with
+  # the launcher's refusal in its log, which is the finding.
+  rune-orca:
+    name: "Orca gate on the Rune launcher (Fedora ${{ matrix.fedora }})"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+
+    strategy:
+      fail-fast: false
+      matrix:
+        fedora: ["44", "45"]
+
+    container:
+      image: quay.io/fedora/fedora:${{ matrix.fedora }}
+      options: --shm-size=2g
+
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+
+      # The packages of the Orca step above, plus what builds the Rune
+      # workspace and what draws on it: a C toolchain and OpenSSL headers for
+      # the bundled SQLCipher, libxkbcommon and Wayland headers, and Mesa's
+      # Vulkan driver, which Rune needs to draw a surface (ADR-0025).
+      # `rustup` is Fedora's own package, so no script is piped into a shell.
+      - name: Install a compositor, a screen reader and the build dependencies
+        run: |
+          dnf -y install --setopt=install_weak_deps=False \
+            mutter \
+            wayland-utils \
+            dbus-daemon \
+            dbus-tools \
+            dbus-x11 \
+            glib2 \
+            procps-ng \
+            util-linux \
+            orca \
+            at-spi2-core \
+            python3-gobject \
+            xdg-desktop-portal \
+            xdg-desktop-portal-gnome \
+            git \
+            gcc \
+            gcc-c++ \
+            make \
+            pkgconf-pkg-config \
+            openssl-devel \
+            libxkbcommon-devel \
+            wayland-devel \
+            vulkan-loader \
+            mesa-vulkan-drivers \
+            rustup
+
+      - name: Install rustup
+        run: |
+          rustup-init -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      # Run in rune/, so rustup installs the toolchain pinned there.
+      - name: Install the Rune toolchain
+        working-directory: rune
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install --profile minimal
+          rustc --version
+
+      - name: Build the Rune launcher
+        working-directory: rune
+        run: cargo build --locked -p compass-rune
+
+      # REPORT-ONLY (continue-on-error), as the Iced step is: the gate has
+      # not had a week of green runs here, and on Rune it has not run at all.
+      # Make it gating when it has, on both.
+      - name: Can Orca read and operate the Rune launcher?
+        continue-on-error: true
+        env:
+          COMPASS_BIN: ${{ github.workspace }}/rune/target/debug/compass-rune
+        run: |
+          scripts/tier2/headless-gnome-spike.sh \
+            scripts/tier2/orca.sh
+
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: orca-rune-logs-fedora${{ matrix.fedora }}
+          path: |
+            /tmp/gnome-shell.log
+            /tmp/wayland-info.txt
+            /tmp/orca-debug.log
+            /tmp/orca-transcript.md
+            /tmp/tier2-orca-launcher.log
           if-no-files-found: warn
           retention-days: 7

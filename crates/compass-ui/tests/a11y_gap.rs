@@ -55,6 +55,42 @@ fn the_orca_gate_runs_in_ci_against_the_flatpak() {
 }
 
 #[test]
+fn the_orca_gate_also_runs_on_the_rune_launcher_report_only() {
+    // ADR-0025 makes this gate passing on Rune a condition of step 4. The job
+    // builds `compass-rune` and hands it to the same script as `COMPASS_BIN`.
+    let tier2 = workspace_file(".github/workflows/tier2.yaml");
+    let job = tier2
+        .split("\n  rune-orca:")
+        .nth(1)
+        .expect("tier2.yaml has no `rune-orca` job: the Orca gate no longer runs on Rune");
+    assert!(job.contains("cargo build --locked -p compass-rune"));
+    assert!(job.contains("COMPASS_BIN: ${{ github.workspace }}/rune/target/debug/compass-rune"));
+    assert!(job.contains("scripts/tier2/orca.sh"));
+    assert!(
+        job.contains("continue-on-error: true"),
+        "the gate is report-only until it has a week of green runs"
+    );
+    assert!(
+        tier2.contains("      - rune/**"),
+        "a change to rune/ must trigger the job"
+    );
+    // The Rune window is started directly, not through the `start`
+    // supervisor: through it the engine keeps answering `ping` while the
+    // window fails without a layer shell, and the gate only fails later at
+    // `show` without an AT-SPI check having run. Directly, the refusal is the
+    // deterministic startup failure the job's comment claims.
+    let orca = workspace_file("scripts/tier2/orca.sh");
+    assert!(
+        orca.contains("launcher-child --hidden"),
+        "orca.sh must start the Rune window directly, so a missing layer shell fails at startup"
+    );
+    assert!(
+        orca.contains("the Rune launcher exited during startup"),
+        "orca.sh must fail fast when the Rune window refuses"
+    );
+}
+
+#[test]
 fn the_adapter_is_in_the_lock() {
     // The condition #118 found was zero occurrences. If the adapter leaves
     // the workspace, the tree goes with it: ADR-0016, the doctor and this
