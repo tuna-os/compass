@@ -55,6 +55,7 @@ mod ai_models;
 mod ai_search;
 mod apps;
 mod calculator;
+mod catalog;
 mod clipboard;
 mod commands;
 mod compass_commands;
@@ -113,6 +114,8 @@ mod tray;
 mod view;
 mod windows;
 mod workspaces;
+
+pub use catalog::CatalogScan;
 
 pub use flags::AppFlags;
 pub use icons::IconLookup;
@@ -228,14 +231,6 @@ pub struct ClockSettings {
     pub format: String,
     /// Seconds between redraws.
     pub interval: u64,
-}
-
-/// What is installed now, as scanned off the UI thread after the engine's
-/// catalog generation moved.
-#[derive(Debug)]
-pub struct CatalogScan {
-    applications: compass_core::AppIndex,
-    extensions: Vec<compass_core::extension_commands::ExtensionCommand>,
 }
 
 /// One row of the root list.
