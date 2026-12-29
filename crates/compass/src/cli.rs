@@ -158,7 +158,17 @@ pub enum Command {
         /// Wait for activation without opening a window.
         #[arg(long)]
         hidden: bool,
+        /// `start` has asked which renderer works and set the environment.
+        #[arg(long)]
+        renderer_probed: bool,
     },
+
+    /// Print which renderer the launcher has to switch to.
+    ///
+    /// Hidden: `start` runs it, so that the graphics driver is loaded in a
+    /// process that ends.
+    #[command(name = "renderer-probe", hide = true)]
+    RendererProbe,
 
     /// Toggle the launcher window between shown and hidden.
     ///
