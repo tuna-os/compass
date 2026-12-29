@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use compass_core::AppIndex;
-use compass_ui::design::{Geometry, Palette, Rgb, panel_metric};
+use compass_ui::design::{GEOMETRY, Geometry, Palette, Rgb, SHADOW_PADDING, panel_metric};
 use compass_ui::keys::{Key, KeyEvent as LauncherKey, Named};
 use compass_ui::semantics::{Document, Field, FieldKind, Form, Item};
 use compass_ui::task::Effect;
@@ -274,6 +274,7 @@ pub struct Launcher {
     /// Why the surface went, if that ends the process. [`run`] reads it once
     /// the event loop, which owns the launcher, has returned.
     fatal: Arc<Mutex<Option<String>>>,
+    backing: Backing,
 }
 
 impl std::fmt::Debug for Launcher {
@@ -318,8 +319,8 @@ impl Launcher {
         let onboarding = flags.onboarding.clone();
         let hidden = flags.start_hidden && flags.link.is_some();
         let (app, task) = app(flags);
-        // The launcher needs a layer shell, so there is always somewhere to
-        // put the HUD.
+        // The HUD is an overlay too, so it has a surface wherever the launcher
+        // does.
         let mut app = app.with_hud(true);
         app.first_run(onboarding, hidden);
         let mut query = TextEdit::new("");
@@ -344,10 +345,19 @@ impl Launcher {
             reveal: false,
             clipboard: None,
             fatal: Arc::default(),
+            backing: Backing::Layer,
         };
         launcher.run(task);
         launcher.hear_assistive_technology();
         launcher
+    }
+
+    /// The launcher as drawn on `backing`, which decides what its view does
+    /// about a compositor that takes the keyboard away.
+    #[must_use]
+    pub fn on_backing(mut self, backing: Backing) -> Self {
+        self.backing = backing;
+        self
     }
 
     /// Passes on what assistive technology asks of the window's tree, when
@@ -999,6 +1009,19 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
         .center()
         .child(card)
         .children(floating);
+    // A toplevel is not held by an exclusive grab, so the compositor tells
+    // the launcher when the user went elsewhere. Only the loss is sent: the
+    // gain is sent once the first frame is up.
+    let around = if launcher.backing == Backing::Toplevel {
+        around.on_window_focus(|launcher: &mut Launcher, focused: bool, tx: &mut Tx| {
+            if !focused {
+                launcher.send(Message::WindowFocusChanged(false));
+                launcher.finish(tx);
+            }
+        })
+    } else {
+        around
+    };
     if !app.closes_on_focus_loss() {
         return around;
     }
@@ -1958,7 +1981,62 @@ pub(crate) fn color(rgb: Rgb) -> Color {
     }
 }
 
+/// What the launcher's overlay is drawn on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Backing {
+    /// A full-screen wlr-layer-shell surface, transparent but for the card.
+    #[default]
+    Layer,
+    /// The overlay's xdg toplevel fallback, for a compositor without
+    /// layer-shell (GNOME). The protocol gives a toplevel no position and no
+    /// pass-through, so it is a window just big enough for the card and its
+    /// shadow, and the compositor places it.
+    Toplevel,
+}
+
+/// The launcher overlay's options and size on `backing`.
+///
+/// A pure function so that a test can read what the compositor will be asked
+/// for. The layer surface sizes itself to the output, so its size is zero.
+#[must_use]
+pub fn launcher_options(backing: Backing) -> (OverlayOptions, (f32, f32)) {
+    match backing {
+        Backing::Layer => (
+            OverlayOptions {
+                placement: Some(OverlayPlacement::FullScreen),
+                keys: KeyPolicy::Exclusive,
+                input: OverlayInput::Regions,
+                ..OverlayOptions::default()
+            },
+            (0.0, 0.0),
+        ),
+        Backing::Toplevel => (
+            OverlayOptions {
+                placement: None,
+                keys: KeyPolicy::Exclusive,
+                input: OverlayInput::All,
+                ..OverlayOptions::default()
+            },
+            (
+                f32::from(GEOMETRY.card_width + 2 * SHADOW_PADDING),
+                f32::from(GEOMETRY.card_max_height + 2 * SHADOW_PADDING),
+            ),
+        ),
+    }
+}
+
 /// Runs the resident launcher on a layer surface until it is told to end.
+///
+/// See [`run_on`] for the errors.
+///
+/// # Errors
+///
+/// As [`run_on`].
+pub fn run(flags: AppFlags) -> Result<(), RunError> {
+    run_on(flags, Backing::Layer)
+}
+
+/// Runs the resident launcher on `backing` until it is told to end.
 ///
 /// # Errors
 ///
@@ -1966,7 +2044,7 @@ pub(crate) fn color(rgb: Rgb) -> Color {
 /// [`RunError::Stopped`] when it fails under a running launcher, as when the
 /// connection to the compositor is lost, or when a launcher without an engine
 /// loses its surface.
-pub fn run(flags: AppFlags) -> Result<(), RunError> {
+pub fn run_on(flags: AppFlags, backing: Backing) -> Result<(), RunError> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -1992,15 +2070,11 @@ pub fn run(flags: AppFlags) -> Result<(), RunError> {
     };
     let link = flags.link.clone();
     let start_hidden = flags.start_hidden;
-    let launcher = Launcher::new(flags, runtime.handle().clone(), post);
+    let launcher = Launcher::new(flags, runtime.handle().clone(), post).on_backing(backing);
     let fatal = Arc::clone(&launcher.fatal);
-    let overlay_spec = OverlaySpec::new(NAMESPACE, (0.0, 0.0), view)
-        .options(OverlayOptions {
-            placement: Some(OverlayPlacement::FullScreen),
-            keys: KeyPolicy::Exclusive,
-            input: OverlayInput::Regions,
-            ..OverlayOptions::default()
-        })
+    let (options, size) = launcher_options(backing);
+    let overlay_spec = OverlaySpec::new(NAMESPACE, size, view)
+        .options(options)
         .wayland_layer(WaylandLayer::Top)
         .exclusive_zone(ExclusiveZone::None)
         .on_key(on_key)
@@ -2094,4 +2168,30 @@ fn follow_engine(link: &EngineLink, overlay: OverlayHandle<Launcher>) -> std::io
             overlay.update(|launcher, _| launcher.send(Message::EngineDisconnected));
         })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_layer_launcher_covers_the_output_and_passes_clicks_through() {
+        let (options, size) = launcher_options(Backing::Layer);
+        assert_eq!(options.placement, Some(OverlayPlacement::FullScreen));
+        assert_eq!(options.input, OverlayInput::Regions);
+        assert_eq!(options.keys, KeyPolicy::Exclusive);
+        assert_eq!(size, (0.0, 0.0));
+    }
+
+    #[test]
+    fn the_toplevel_launcher_is_a_fixed_size_window_that_takes_every_click() {
+        let (options, (width, height)) = launcher_options(Backing::Toplevel);
+        assert_eq!(options.placement, None, "a toplevel cannot be placed");
+        assert_eq!(options.input, OverlayInput::All, "it cannot pass clicks");
+        assert_eq!(options.keys, KeyPolicy::Exclusive);
+        let padding = f32::from(2 * SHADOW_PADDING);
+        assert_eq!(width, f32::from(GEOMETRY.card_width) + padding);
+        assert_eq!(height, f32::from(GEOMETRY.card_max_height) + padding);
+        assert!(width > 0.0 && height > 0.0);
+    }
 }
