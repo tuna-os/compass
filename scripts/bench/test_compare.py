@@ -50,5 +50,24 @@ class EngineLogTests(unittest.TestCase):
         self.assertEqual(quoted, "\n  | vicinae-server: error while loading shared libraries: libOpenGL.so.0")
 
 
+class SummonTests(unittest.TestCase):
+    def test_percentiles_are_nearest_rank_over_every_sample_of_every_run(self):
+        runs = [{"summons": [{"shown_ms": float(n), "ack_ms": n / 10} for n in range(start, start + 10)]}
+                for start in (11, 1)]
+        figures = compare.summon_figures(runs)
+        self.assertEqual(figures["shown_ms"]["samples"], [float(n) for n in [*range(11, 21), *range(1, 11)]])
+        self.assertEqual((figures["shown_ms"]["p50"], figures["shown_ms"]["p95"]), (10.0, 19.0))
+        self.assertEqual((figures["ack_ms"]["p50"], figures["ack_ms"]["p95"]), (1.0, 1.9))
+
+    def test_a_percentile_is_always_a_measured_sample(self):
+        self.assertEqual(compare.percentile([7.0], 95), 7.0)
+        self.assertEqual(compare.percentile([30.0, 10.0, 20.0], 50), 20.0)
+        self.assertEqual(compare.percentile([30.0, 10.0, 20.0], 95), 30.0)
+
+    def test_no_samples_is_an_error_not_a_zero(self):
+        with self.assertRaises(ValueError):
+            compare.summon_figures([{"summons": []}])
+
+
 if __name__ == "__main__":
     unittest.main()
