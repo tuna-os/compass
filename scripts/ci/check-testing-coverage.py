@@ -42,7 +42,6 @@ DEPENDENCY_SECTIONS = frozenset(
 # named test with a stated property, not another entry here.
 LEGACY_EXCEPTIONS = frozenset(
     {
-        "compass",
         "compass-extension-api",
         "compass-input-server",
         "compass-local-storage",

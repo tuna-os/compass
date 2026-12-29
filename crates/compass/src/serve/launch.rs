@@ -254,6 +254,9 @@ pub async fn fs_query(
         },
     };
     let files = Arc::clone(&state.read().await.search.files);
+    let waking = Arc::clone(&files);
+    // A failed task leaves the index unavailable, which is answered below.
+    let _ = tokio::task::spawn_blocking(move || waking.wake()).await;
     if !files.index_available() {
         return Response::Error(ProtocolError::new(
             ErrorKind::Unsupported,

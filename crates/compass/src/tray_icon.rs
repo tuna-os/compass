@@ -214,8 +214,7 @@ pub async fn perform(
 ) -> Response {
     match activation {
         Activation::Toggle => {
-            let slot = state.read().await.window_slot();
-            forward(&slot, WindowCommand::Toggle, "toggle a window").await
+            crate::serve::summon(state, WindowCommand::Toggle, "toggle a window").await
         }
         Activation::OpenSettings { tab } => {
             let slot = state.read().await.window_slot();

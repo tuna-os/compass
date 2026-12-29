@@ -2735,6 +2735,15 @@ what the sandbox allows:
 - `Wallpaper/set` on KDE passes the image to Plasma as a JSON string literal of a percent-encoded
   URI (`compass_core::wallpaper::kde_script`), never as script text.
 
+### `compass::warm_up` — the file indexer and fonts wait for the first summon
+
+The C++ engine starts the file indexer with itself. Compass configures it at start and runs the
+helper two seconds after the launcher is first shown, or thirty seconds after start when nothing
+shows it, and reads the fonts after that, so neither competes with the first summons (#662). A
+search that needs the index sooner starts it and waits. Pinned by
+`a_cold_start_holds_the_indexer_until_a_search_needs_it` and
+`warm_up_is_due_after_the_first_summon_or_the_idle_fallback`.
+
 ### `compass-core::builtin_icon` — GNOME symbolic icons over Vicinae's artwork
 
 Builtin icons with a freedesktop counterpart (`cog` → `emblem-system-symbolic`, `copy-clipboard` →

@@ -248,6 +248,9 @@ async fn run_extension_command(
             crate::extension_commands::Known::all(&state.search.index),
         )
     };
+    // The command may ask `canAccess(FileSearch)` before it searches.
+    let waking = Arc::clone(&files);
+    let _ = tokio::task::spawn_blocking(move || waking.wake()).await;
     let deliver: crate::extension_commands::Deliver = {
         let (state, handle) = (Arc::clone(state), tokio::runtime::Handle::current());
         Arc::new(move |token| {

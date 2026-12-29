@@ -132,8 +132,8 @@ impl Search {
     }
 }
 
-/// Search Files, started with the engine, as `FileExtension::initialized`
-/// starts it, so the index is warm by the time anyone searches it.
+/// Search Files, configured with the engine as `FileExtension::initialized`
+/// does, with the helper's start deferred (see [`crate::warm_up`]).
 pub(super) fn start_file_search(
     config: &Config,
     config_readable: bool,
@@ -144,7 +144,7 @@ pub(super) fn start_file_search(
         Err("the configuration could not be read".to_owned())
     };
     match file_settings {
-        Ok(settings) => crate::file_search::FileSearch::start(settings),
+        Ok(settings) => crate::file_search::FileSearch::held(settings),
         Err(reason) => {
             tracing::warn!(%reason, "file indexing is disabled until its configuration is valid");
             crate::file_search::FileSearch::without_indexer()

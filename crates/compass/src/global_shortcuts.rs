@@ -54,7 +54,7 @@ use compass_portals::{
 };
 use tokio::sync::{RwLock, mpsc, oneshot, watch};
 
-use crate::serve::{EngineState, forward};
+use crate::serve::EngineState;
 
 /// What the rest of the engine uses to steer the service: a new
 /// configuration to bind, the recorder capturing, and the first-run flow
@@ -441,8 +441,7 @@ impl<B: Backend> Service<B> {
 pub async fn activate(state: &Arc<RwLock<EngineState>>, action: Action) -> Response {
     match action {
         Action::ToggleLauncher => {
-            let slot = state.read().await.window_slot();
-            forward(&slot, WindowCommand::Toggle, "toggle a window").await
+            crate::serve::summon(state, WindowCommand::Toggle, "toggle a window").await
         }
         Action::RunCommand(id) => crate::serve::launch_entrypoint(state, id).await,
     }

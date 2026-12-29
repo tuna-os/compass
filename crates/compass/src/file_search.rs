@@ -11,7 +11,9 @@
 //! owns the timing; what is decided here is only what a query answers.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use compass_core::file_category::{FileCategory, file_category};
 use compass_core::file_search::{
@@ -29,6 +31,9 @@ use crate::indexer_service::WireCategory;
 pub const INDEXER_UNAVAILABLE: &str = "file search is unavailable: the file indexer is not \
                                        running (it is turned off, or not installed)";
 
+/// How long a search that had to start the helper waits for it to be ready.
+const WAKE_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// A heading and the files under it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileResults {
@@ -43,6 +48,10 @@ pub struct FileResults {
 pub struct FileSearch {
     indexer: Arc<IndexerClient>,
     settings: Mutex<Option<IndexingSettings>>,
+    /// Whether the helper's start is still deferred (see [`crate::warm_up`]).
+    held: AtomicBool,
+    /// Makes concurrent first searches wait for the one starting the helper.
+    waking: Mutex<()>,
 }
 
 impl Default for FileSearch {
@@ -50,6 +59,8 @@ impl Default for FileSearch {
         Self {
             indexer: IndexerClient::new(),
             settings: Mutex::new(None),
+            held: AtomicBool::new(false),
+            waking: Mutex::new(()),
         }
     }
 }
@@ -68,6 +79,43 @@ impl FileSearch {
         let files = Self::default();
         files.apply_settings(settings);
         files
+    }
+
+    /// As [`start`](Self::start), but the helper only starts on
+    /// [`release`](Self::release) or the first search that needs the index.
+    #[must_use]
+    pub fn held(settings: IndexingSettings) -> Self {
+        let files = Self::default();
+        files.held.store(settings.enabled, Ordering::SeqCst);
+        files.apply_settings(settings);
+        files
+    }
+
+    /// Ends the deferral, starting the helper if indexing is enabled.
+    /// Returns whether this call started it.
+    pub fn release(&self) -> bool {
+        let applied = self.settings.lock().unwrap_or_else(PoisonError::into_inner);
+        if !self.held.swap(false, Ordering::SeqCst) {
+            return false;
+        }
+        let enabled = applied.as_ref().is_some_and(|settings| settings.enabled);
+        if enabled {
+            self.indexer.start();
+        }
+        enabled
+    }
+
+    /// For a caller about to use the index: ends the deferral and, if that
+    /// started the helper, waits for it to be ready. Blocking.
+    pub fn wake(&self) {
+        let _waking = self.waking.lock().unwrap_or_else(PoisonError::into_inner);
+        if !self.release() {
+            return;
+        }
+        let deadline = Instant::now() + WAKE_TIMEOUT;
+        while !self.index_available() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// Applies a settings snapshot to the existing helper, without rebuilding
@@ -115,7 +163,7 @@ impl FileSearch {
             self.indexer
                 .configure(settings.paths.clone(), settings.excluded_paths.clone());
         }
-        if settings.enabled {
+        if settings.enabled && !self.held.load(Ordering::SeqCst) {
             self.indexer.start();
         }
         *applied = Some(settings);
@@ -188,6 +236,7 @@ impl FileSearch {
         limit: i32,
         category: Option<FileCategory>,
     ) -> Vec<(PathBuf, f64, FileCategory, Option<String>)> {
+        self.wake();
         if !self.index_available() {
             return Vec::new();
         }
@@ -240,6 +289,7 @@ impl FileSearch {
         query: &str,
         category: Option<FileCategory>,
     ) -> Result<FileResults, &'static str> {
+        self.wake();
         if !self.index_available() {
             return Err(INDEXER_UNAVAILABLE);
         }

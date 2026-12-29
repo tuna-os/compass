@@ -47,7 +47,8 @@ impl Daemon {
         std::fs::create_dir_all(root.join("runtime")).unwrap();
         std::fs::write(root.join("config/compass/compass.json"), config).unwrap();
         let socket = root.join("ipc.sock");
-        let child = Command::new(binary)
+        let mut command = Command::new(binary);
+        command
             .args(["--socket", socket.to_str().unwrap(), "serve", "--no-hotkey"])
             .current_dir(root)
             .env_clear()
@@ -75,9 +76,17 @@ impl Daemon {
             .env("COMPASS_INPUT_SERVER_BIN", "/bin/true")
             .env("COMPASS_TEST_INDEXER_LOG", root.join("indexer.jsonl"))
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
+            .stderr(Stdio::null());
+        // Another test forking while the binary was being copied holds it open
+        // for writing for a moment.
+        let child = loop {
+            match command.spawn() {
+                Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                spawned => break spawned.unwrap(),
+            }
+        };
         let daemon = Self {
             child,
             runtime: tokio::runtime::Builder::new_current_thread()
@@ -362,4 +371,48 @@ fn invalid_startup_configuration_never_defaults_to_home_wide_indexing() {
         daemon.assert_query_root(&daemon.dir.path().join("recovered"));
         assert_eq!(daemon.set("autoIndexing", json!(false)), Response::Ack);
     }
+}
+
+fn enabled_daemon() -> Daemon {
+    Daemon::start_with_config(&configuration(true, json!(["~/first"]), json!([])).to_string())
+}
+
+#[test]
+fn a_cold_start_holds_the_indexer_until_a_search_needs_it() {
+    let daemon = enabled_daemon();
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(daemon.records().is_empty(), "no helper before first use");
+
+    // The very first search is answered, not refused as unavailable.
+    daemon.assert_query_root(&daemon.dir.path().join("first"));
+}
+
+#[test]
+fn the_first_summon_starts_the_held_indexer() {
+    let daemon = enabled_daemon();
+    let started = Instant::now();
+    assert!(daemon.records().is_empty(), "no helper before the summon");
+    daemon.runtime.block_on(async {
+        let mut window = compass_ipc::WindowClient::attach(&daemon.socket)
+            .await
+            .unwrap();
+        let answer = tokio::spawn(async move {
+            window.next_command().await.unwrap();
+            window
+                .reply(compass_ipc::WindowOutcome::Shown)
+                .await
+                .unwrap();
+            window
+        });
+        let shown = compass_ipc::Client::connect(&daemon.socket)
+            .await
+            .unwrap()
+            .request(Request::Show)
+            .await
+            .unwrap();
+        assert_eq!(shown, Response::Ack);
+        answer.await.unwrap();
+    });
+    wait_for(|| !daemon.records().is_empty(), "the helper after a summon");
+    assert!(started.elapsed() < compass::warm_up::IDLE_FALLBACK);
 }
