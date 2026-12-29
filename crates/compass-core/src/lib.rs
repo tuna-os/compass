@@ -146,7 +146,9 @@ pub mod window_manager;
 pub mod window_switcher;
 pub mod xdg_dirs;
 
-pub use apps::{AppIndex, AppIndexBuilder, AppItem, RootHit, SkipReason, SkippedEntry};
+pub use apps::{
+    AppIndex, AppIndexBuilder, AppItem, ApplicationSnapshot, RootHit, SkipReason, SkippedEntry,
+};
 pub use config::{
     ClipboardConfig, ClipboardHistorySource, Config, ConfigError, ExtensionsConfig,
     GlobalShortcutsConfig, LauncherConfig,

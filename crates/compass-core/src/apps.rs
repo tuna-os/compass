@@ -288,6 +288,35 @@ impl FuzzySearchable for AppItem {
     }
 }
 
+/// The applications one index found, for another process to build the same
+/// index from without scanning.
+///
+/// Precedence, shadowing and visibility are already decided in it.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ApplicationSnapshot {
+    /// The shown applications, in scan order; actions come from their entry.
+    shown: Vec<SnapshotApp>,
+    /// [`AppIndex::hidden_applications`].
+    hidden: Vec<SnapshotApp>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct SnapshotApp {
+    desktop_id: String,
+    entry: DesktopEntry,
+    launchable: bool,
+}
+
+impl From<&AppItem> for SnapshotApp {
+    fn from(item: &AppItem) -> SnapshotApp {
+        SnapshotApp {
+            desktop_id: item.desktop_id.clone(),
+            entry: DesktopEntry::clone(&item.entry),
+            launchable: item.launchable,
+        }
+    }
+}
+
 /// How to build an [`AppIndex`].
 ///
 /// Nothing is read from the environment unless you ask for it: [`AppIndexBuilder::default`] scans
@@ -415,10 +444,6 @@ impl AppIndexBuilder {
     /// because one `.desktop` file on the system is broken is not shippable.
     #[must_use]
     pub fn build(self) -> AppIndex {
-        let scan = AppIndexBuilder {
-            extension_dirs: Vec::new(),
-            ..self.clone()
-        };
         let mut items: Vec<AppItem> = Vec::new();
         let mut skipped: Vec<SkippedEntry> = Vec::new();
         // Desktop file id -> the file that claimed it. Claiming happens before any visibility
@@ -460,6 +485,46 @@ impl AppIndexBuilder {
             }
         }
 
+        self.assemble(items, by_key, skipped, hidden)
+    }
+
+    /// Builds the index over `snapshot`'s applications without scanning for
+    /// any. Commands and extensions are as [`Self::build`] has them, and a
+    /// later rescan reads this builder's directories. [`AppIndex::skipped`] is
+    /// empty: the scan's diagnostics stay with whoever scanned.
+    #[must_use]
+    pub fn build_from(self, snapshot: ApplicationSnapshot) -> AppIndex {
+        let mut items = Vec::new();
+        let mut by_key = HashMap::new();
+        for app in snapshot.shown {
+            self.push_application(
+                &app.desktop_id,
+                app.entry,
+                app.launchable,
+                &mut items,
+                &mut by_key,
+            );
+        }
+        let hidden = snapshot
+            .hidden
+            .into_iter()
+            .map(|app| application_item(&app.desktop_id, Arc::new(app.entry), app.launchable))
+            .collect();
+        self.assemble(items, by_key, Vec::new(), hidden)
+    }
+
+    /// Adds the roots to applications already decided on.
+    fn assemble(
+        self,
+        items: Vec<AppItem>,
+        by_key: HashMap<String, usize>,
+        skipped: Vec<SkippedEntry>,
+        hidden: Vec<AppItem>,
+    ) -> AppIndex {
+        let scan = AppIndexBuilder {
+            extension_dirs: Vec::new(),
+            ..self.clone()
+        };
         let mut root_indices: Vec<_> = items
             .iter()
             .enumerate()
@@ -580,17 +645,7 @@ impl AppIndexBuilder {
                 let launchable = entry
                     .try_exec()
                     .is_none_or(|try_exec| self.resolves(try_exec));
-                let name = entry.name().to_owned();
-                hidden.push(AppItem {
-                    key: id.to_owned(),
-                    desktop_id: id.to_owned(),
-                    action_id: None,
-                    action_index: None,
-                    name: name.clone(),
-                    app_name: name,
-                    entry: Arc::new(entry),
-                    launchable,
-                });
+                hidden.push(application_item(id, Arc::new(entry), launchable));
             }
             return;
         }
@@ -624,23 +679,23 @@ impl AppIndexBuilder {
             return;
         }
 
-        let app_name = entry.name().to_owned();
-        let entry = Arc::new(entry);
+        self.push_application(id, entry, launchable, items, by_key);
+    }
 
-        push_item(
-            items,
-            by_key,
-            AppItem {
-                key: id.to_owned(),
-                desktop_id: id.to_owned(),
-                action_id: None,
-                action_index: None,
-                name: app_name.clone(),
-                app_name: app_name.clone(),
-                entry: Arc::clone(&entry),
-                launchable,
-            },
-        );
+    /// Adds a shown application and, after it, its actions.
+    fn push_application(
+        &self,
+        id: &str,
+        entry: DesktopEntry,
+        launchable: bool,
+        items: &mut Vec<AppItem>,
+        by_key: &mut HashMap<String, usize>,
+    ) {
+        let is_link = matches!(entry.entry_type(), compass_xdg::EntryType::Link);
+        let entry = Arc::new(entry);
+        let item = application_item(id, Arc::clone(&entry), launchable);
+        let app_name = item.app_name.clone();
+        push_item(items, by_key, item);
 
         if !self.include_actions || is_link {
             return;
@@ -690,6 +745,20 @@ impl AppIndexBuilder {
         self.exec_search_path
             .iter()
             .any(|dir| is_executable_file(&dir.join(try_exec)))
+    }
+}
+
+fn application_item(id: &str, entry: Arc<DesktopEntry>, launchable: bool) -> AppItem {
+    let name = entry.name().to_owned();
+    AppItem {
+        key: id.to_owned(),
+        desktop_id: id.to_owned(),
+        action_id: None,
+        action_index: None,
+        name: name.clone(),
+        app_name: name,
+        entry,
+        launchable,
     }
 }
 
@@ -1334,6 +1403,21 @@ impl AppIndex {
     #[must_use]
     pub fn from_environment() -> AppIndex {
         AppIndexBuilder::from_environment().build()
+    }
+
+    /// What [`AppIndexBuilder::build_from`] needs to hold these applications
+    /// too.
+    #[must_use]
+    pub fn application_snapshot(&self) -> ApplicationSnapshot {
+        ApplicationSnapshot {
+            shown: self
+                .items
+                .iter()
+                .filter(|item| !item.is_action())
+                .map(SnapshotApp::from)
+                .collect(),
+            hidden: self.hidden.iter().map(SnapshotApp::from).collect(),
+        }
     }
 
     /// Every indexed item: applications and actions, in scan order.

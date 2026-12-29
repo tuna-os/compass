@@ -39,7 +39,7 @@ pub enum Error {
 }
 
 /// The type of a desktop entry, from the `Type` key.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum EntryType {
     /// `Type=Application`, also the default when the key is missing.
     #[default]
@@ -64,7 +64,7 @@ pub struct ParseOptions {
 
 /// An additional action offered by an application, from a
 /// `[Desktop Action <id>]` group.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DesktopAction {
     id: String,
     name: Option<String>,
@@ -155,7 +155,7 @@ fn expand(
 }
 
 /// A parsed desktop entry file.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DesktopEntry {
     path: Option<PathBuf>,
     entry_type: EntryType,
