@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Materializes the pinned Rune source tree under rune/.rune and applies
+# Compass's local patches from rune/patches/. Safe to re-run: skips work when
+# the pinned revision and patch contents already match .compass-stamp.
+set -euo pipefail
+
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+manifest="$root/Cargo.toml"
+dest="$root/.rune"
+patches_dir="$root/patches"
+
+extract_field() {
+    local field="$1"
+    awk -v field="$field" '
+        /^\[workspace\.dependencies\.rune\]/ { in_rune = 1; next }
+        /^\[/ { in_rune = 0 }
+        in_rune && $1 == field && $2 == "=" {
+            val = $3
+            gsub(/^"|"$|"\r?$/, "", val)
+            print val
+            exit
+        }
+    ' "$manifest"
+}
+
+url="$(extract_field git)"
+rev="$(extract_field rev)"
+if [[ -z "$url" || -z "$rev" ]]; then
+    echo "rune/setup: failed to read git/rev from $manifest" >&2
+    exit 1
+fi
+
+shopt -s nullglob
+patches=("$patches_dir"/*.patch)
+shopt -u nullglob
+
+compute_stamp() {
+    local p
+    printf '%s\n' "$rev"
+    if ((${#patches[@]} > 0)); then
+        if command -v sha256sum >/dev/null 2>&1; then
+            for p in "${patches[@]}"; do
+                printf '%s ' "$(basename "$p")"
+                sha256sum <"$p"
+            done
+        else
+            for p in "${patches[@]}"; do
+                printf '%s ' "$(basename "$p")"
+                cksum <"$p"
+            done
+        fi
+    fi
+}
+
+stamp="$(compute_stamp)"
+if [[ -f "$dest/.compass-stamp" && "$(<"$dest/.compass-stamp")" == "$stamp" ]]; then
+    exit 0
+fi
+
+tmp="$(mktemp -d "$root/.rune.tmp.XXXXXX")"
+trap 'rm -rf "$tmp"' EXIT
+
+cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+cloned=0
+
+shopt -s nullglob
+for db in "$cargo_home"/git/db/rune-*; do
+    if [[ -d "$db" ]] && git -C "$db" cat-file -e "${rev}^{commit}" 2>/dev/null; then
+        mkdir -p "$tmp/src"
+        git --git-dir="$db" archive --format=tar "$rev" | tar -x -C "$tmp/src"
+        cloned=1
+        break
+    fi
+done
+
+if ((cloned == 0)); then
+    short="${rev:0:7}"
+    for co in "$cargo_home"/git/checkouts/rune-*/"$short"*; do
+        if [[ -f "$co/Cargo.toml" && -f "$co/.cargo-ok" ]]; then
+            cp -a "$co" "$tmp/src"
+            cloned=1
+            break
+        fi
+    done
+fi
+shopt -u nullglob
+
+if ((cloned == 0)); then
+    git clone --filter=blob:none --no-checkout -q "$url" "$tmp/src"
+    git -C "$tmp/src" checkout -q "$rev"
+fi
+
+rm -rf "$tmp/src/.git" "$tmp/src/.cargo-ok"
+
+if ((${#patches[@]} > 0)); then
+    git -C "$tmp/src" init -q
+    for patch in "${patches[@]}"; do
+        echo "Applying ${patch#"$root/"}"
+        git -C "$tmp/src" apply --whitespace=nowarn "$patch"
+    done
+    rm -rf "$tmp/src/.git"
+fi
+
+printf '%s\n' "$stamp" >"$tmp/src/.compass-stamp"
+rm -rf "$dest"
+mv "$tmp/src" "$dest"

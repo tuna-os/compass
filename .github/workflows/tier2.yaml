@@ -437,6 +437,10 @@ jobs:
           rustup toolchain install --profile minimal
           rustc --version
 
+      - name: Prepare patched Rune checkout
+        working-directory: rune
+        run: ./setup
+
       - name: Build the Rune launcher
         working-directory: rune
         run: cargo build --locked -p compass-rune

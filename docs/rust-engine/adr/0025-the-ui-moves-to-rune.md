@@ -31,7 +31,7 @@ its rows ran on headless Sway, with no patch to Rune.
 | Exclusive keyboard | `KeyboardInteractivity::Exclusive` | Has it: `KeyPolicy::Exclusive` with `OverlayHandle::request_keys`. It gives the keys back if the event loop stalls for about 2 s; `release_keys_on_stall` turns that off. We leave it on | Step 2, done: typed text on Sway |
 | Resident window (ADR-0015) | `iced::daemon`; hiding destroys the surface | Has it: `App::windowless`, `OverlayHandle::show` and `hide` from any thread. Hiding destroys the surface here too. `after_presented` and `after_hidden` say when the compositor has done it, so the engine is answered then. A surface whose output is removed goes without `on_availability` saying so; `after_hidden` still runs, which is how the window hears | Step 2, done; show latency against PLAN.md §8 is not measured |
 | Click outside to close | A second, backdrop surface of our own | Has it: `OverlaySpec::outside` | Step 3; the step 2 window leaves clicks beside the card to what is under it |
-| GNOME, which has no layer-shell | `xdg_toplevel` through winit | **Overlay toplevel fallback** (`Backing::Toplevel`), chosen over a separate `WindowSpec` because it keeps the resident overlay lifecycle, needs no second code path and needs no patch. Sets `org.tunaos.compass` via `rune::set_app_id`, uses `OverlayInput::All` and fixed size (`card_width` × `card_max_height` + `2 * SHADOW_PADDING`), and forwards `El::on_window_focus(false)` as `WindowFocusChanged(false)`. Limits: `xdg_toplevel` has no protocol centring, stacking or click-through, so Mutter places it; Rune `6e57ad77` also only falls back when `zwlr_layer_shell_v1` is absent | t0 done; t2 (`rune-orca`) and t3 before step 4 |
+| GNOME, which has no layer-shell | `xdg_toplevel` through winit | **Overlay toplevel fallback** (`Backing::Toplevel`), chosen over a separate `WindowSpec` because it keeps the resident overlay lifecycle and avoids a second code path. Sets `org.tunaos.compass` via `rune::set_app_id`, uses `OverlayInput::All` and fixed size (`card_width` × `card_max_height` + `2 * SHADOW_PADDING`), and forwards `El::on_window_focus(false)` as `WindowFocusChanged(false)`. Limits: `xdg_toplevel` has no protocol centring, stacking or click-through, so Mutter places it; Rune `6e57ad77` also only falls back when `zwlr_layer_shell_v1` is absent, and requires `rune/patches/0001-overlay-wait-for-wayland-toplevel-configure.patch` so the overlay waits for the initial `xdg_surface.configure` before presenting | t0 done; t2 (`rune-orca`) and t3 before step 4 |
 | Blur | `xdg_toplevel` only, through `compass-wayland-foreign` (ADR-0019) | Has it for layer surfaces and windows: `ext-background-effect-v1`, then KWin's older protocol. This closes a gap Iced has | Step 3 |
 | Shortcut inhibition while recording | Our own, on a shared connection | Has it for layer surfaces: `OverlayHandle::set_inhibit_shortcuts` | Step 3, the shortcut recorder |
 | Activation token for launched apps | Our own | Has it for layer surfaces: `OverlayHandle::activation_token` | Step 3 |
@@ -97,12 +97,15 @@ So the obvious layout would break the default build, the MSRV (1.89) and the Fla
 3. **One pinned revision, starting at `6e57ad77`.** Every Rune line names the same URL and full commit.
    Moving the pin is a pull request of its own.
 
-4. **Patches are files in this repository**, applied by a setup script to a checkout of the pinned revision that
-   `[patch]` points at, as [`runa/setup`](https://github.com/tuna-os/tuna-desktop/blob/4ef7496078c86b4244307755bda4df8e1a2733e2/runa/setup)
+4. **Patches are files in this repository**, applied by `rune/setup` to a checkout of the pinned revision that
+   `[patch]` points at (`rune/.rune`), as [`runa/setup`](https://github.com/tuna-os/tuna-desktop/blob/4ef7496078c86b4244307755bda4df8e1a2733e2/runa/setup)
    does. Each says what it is for and is also reported to Rune, which takes issues but no pull requests.
-   **Start with none.** Runa carries two: `rune-layer-popups.patch`, for menus larger than their bar, and
-   `rune-overlay-a11y.patch`, for Rune's own accessibility bridge. Compass draws its menus inside the card and
-   keeps its own bridge, so it needs neither. The likely first patch is CPU drawing for layer surfaces.
+   Runa carries two (`rune-layer-popups.patch` and `rune-overlay-a11y.patch`) that Compass does not need because
+   Compass draws its menus inside the card and keeps its own bridge. Compass currently carries:
+   - `rune/patches/0001-overlay-wait-for-wayland-toplevel-configure.patch`: gates `OverlayCore` drawing, prewarm
+     presentation, committed readiness, and `wp_presentation_feedback` retry on a Wayland `xdg_toplevel` until
+     `rune-window` receives and acknowledges `xdg_surface.configure` (`WindowExtWayland::wayland_wm_state_info()` is
+     `Some`), preventing Wayland protocol error 3 (`xdg_surface has never been configured`).
 
 5. **Keep our accessibility tree.** `compass_ui::semantics` describes state, not widgets, so it does not care
    which toolkit draws, and the Orca gate covers it. Rune's `accessibility` and `a11y-tree` features are on by
