@@ -163,6 +163,13 @@ pub enum Command {
         renderer_probed: bool,
     },
 
+    /// Print which renderer the launcher has to switch to.
+    ///
+    /// Hidden: `start` runs it, so that the graphics driver is loaded in a
+    /// process that ends.
+    #[command(name = "renderer-probe", hide = true)]
+    RendererProbe,
+
     /// Toggle the launcher window between shown and hidden.
     ///
     /// Starts the launcher if it is not running, so this works as the first

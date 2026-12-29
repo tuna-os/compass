@@ -214,8 +214,10 @@ fn run_on(cli: Cli, front_end: Option<FrontEnd>) -> Result<ExitCode> {
             );
         }
         // Before the lease and the engine link, which a restart would drop.
-        // `start` draws nothing: its child asks for itself. The check is about
-        // Iced's renderers, so another front end does its own.
+        // `start` draws nothing, so it never switches itself: it asks for its
+        // children below, and a child told the answer (`--renderer-probed`)
+        // does not ask again. The check is about Iced's renderers, so another
+        // front end does its own.
         if front_end.is_none() && !matches!(cli.command, Command::Start { .. }) {
             renderer::ensure_usable(matches!(
                 cli.command,
@@ -261,8 +263,14 @@ fn run_on(cli: Cli, front_end: Option<FrontEnd>) -> Result<ExitCode> {
 
         // `start` asks for its children, beside the engine's startup so that
         // the first of them does not wait for both in turn.
-        let probe = (front_end.is_none() && matches!(cli.command, Command::Start { .. }))
-            .then(|| std::thread::spawn(compass_ui::renderer::fallback));
+        let probe = if front_end.is_none() && matches!(cli.command, Command::Start { .. }) {
+            let command = renderer::probe_command(&std::env::current_exe()?, cli.verbose);
+            Some(std::thread::spawn(move || {
+                renderer::ask(command, renderer::PROBE_TIMEOUT)
+            }))
+        } else {
+            None
+        };
 
         let engine_session = if matches!(cli.command, Command::Start { .. }) {
             let mut command = std::process::Command::new(std::env::current_exe()?);
@@ -288,8 +296,8 @@ fn run_on(cli: Cli, front_end: Option<FrontEnd>) -> Result<ExitCode> {
         // fails, so a launcher that loses its compositor connection does not
         // take the engine, and every other window, down with it.
         if let (Command::Start { hidden }, Some(engine)) = (&cli.command, engine_session) {
-            // A probe that panicked leaves the child to ask for itself.
-            let probed = || probe.and_then(|probe| probe.join().ok());
+            // A probe that gave no answer leaves the child to ask for itself.
+            let probed = || probe.and_then(|probe| probe.join().ok().flatten());
             return supervise::run(&cli, *hidden, engine, probed);
         }
 
@@ -887,6 +895,11 @@ async fn dispatch(cli: Cli) -> Result<ExitCode> {
                 other => bail!("unexpected answer from the engine: {other:?}"),
             }
         }
+        Command::RendererProbe => {
+            println!("{}", renderer::answer(compass_ui::renderer::fallback()));
+            Ok(ExitCode::from(EXIT_OK))
+        }
+
         Command::Toggle => window_command(&socket, cli.engine, verbose, Request::Toggle).await,
         Command::Show => window_command(&socket, cli.engine, verbose, Request::Show).await,
         Command::Hide => window_command(&socket, cli.engine, verbose, Request::Hide).await,
