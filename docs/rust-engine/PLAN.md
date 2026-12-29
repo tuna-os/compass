@@ -2603,8 +2603,10 @@ edited and written where the engine reads it, and the rest are declared with the
    until the extension host owns one.
 4. **Summon-to-first-frame — now recorded.** The launcher logs `summon_draw_ms`, from the
    engine's `Show` to the new window's first redraw request, on the same terms as cold start's
-   `first_draw_ms` (a floor: the paint after the request is not in it). Tier 2's `session.sh`
-   reports it from real Mutter on GNOME 50 and 51 on every PR that touches `crates/**`. Recorded,
+   `first_draw_ms` (a floor: the paint after the request is not in it). It also logs
+   `summon_painted_ms`, up to the redraw request after that one, with the first paint and present
+   inside (still a floor). Tier 2's `session.sh`
+   reports both from real Mutter on GNOME 50 and 51 on every PR that touches `crates/**`. Recorded,
    not gated (ADR-0010): the threshold comes from the numbers once there are some.
 5. **Re-evaluate `compass-xdg` against `freedesktop-desktop-entry`** — lowest priority; ours
    exists for good reasons, but decision 2 says to check.
