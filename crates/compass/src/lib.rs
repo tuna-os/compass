@@ -214,10 +214,18 @@ fn run_on(cli: Cli, front_end: Option<FrontEnd>) -> Result<ExitCode> {
             );
         }
         // Before the lease and the engine link, which a restart would drop.
-        // `start` draws nothing: its child asks for itself. The check is about
-        // Iced's renderers, so another front end does its own.
+        // `start` draws nothing, so it never switches itself: it asks for its
+        // children below, and a child told the answer (`--renderer-probed`)
+        // does not ask again. The check is about Iced's renderers, so another
+        // front end does its own.
         if front_end.is_none() && !matches!(cli.command, Command::Start { .. }) {
-            renderer::ensure_usable()?;
+            renderer::ensure_usable(matches!(
+                cli.command,
+                Command::LauncherChild {
+                    renderer_probed: true,
+                    ..
+                }
+            ))?;
         }
         // A child of `start` runs under its parent's lease and engine.
         let child = matches!(cli.command, Command::LauncherChild { .. });
@@ -253,6 +261,17 @@ fn run_on(cli: Cli, front_end: Option<FrontEnd>) -> Result<ExitCode> {
             }
         };
 
+        // `start` asks for its children, beside the engine's startup so that
+        // the first of them does not wait for both in turn.
+        let probe = if front_end.is_none() && matches!(cli.command, Command::Start { .. }) {
+            let command = renderer::probe_command(&std::env::current_exe()?, cli.verbose);
+            Some(std::thread::spawn(move || {
+                renderer::ask(command, renderer::PROBE_TIMEOUT)
+            }))
+        } else {
+            None
+        };
+
         let engine_session = if matches!(cli.command, Command::Start { .. }) {
             let mut command = std::process::Command::new(std::env::current_exe()?);
             command
@@ -277,7 +296,9 @@ fn run_on(cli: Cli, front_end: Option<FrontEnd>) -> Result<ExitCode> {
         // fails, so a launcher that loses its compositor connection does not
         // take the engine, and every other window, down with it.
         if let (Command::Start { hidden }, Some(engine)) = (&cli.command, engine_session) {
-            return supervise::run(&cli, *hidden, engine);
+            // A probe that gave no answer leaves the child to ask for itself.
+            let probed = || probe.and_then(|probe| probe.join().ok().flatten());
+            return supervise::run(&cli, *hidden, engine, probed);
         }
 
         // Attached before Iced starts, on a thread that still belongs to us.
@@ -458,7 +479,7 @@ fn run_on(cli: Cli, front_end: Option<FrontEnd>) -> Result<ExitCode> {
             deny,
             link,
             exit_on_engine_disconnect: matches!(cli.command, Command::LauncherChild { .. }),
-            start_hidden: matches!(cli.command, Command::LauncherChild { hidden: true }),
+            start_hidden: matches!(cli.command, Command::LauncherChild { hidden: true, .. }),
             keybinding,
             wrap_navigation,
             quick_launch,
@@ -874,6 +895,11 @@ async fn dispatch(cli: Cli) -> Result<ExitCode> {
                 other => bail!("unexpected answer from the engine: {other:?}"),
             }
         }
+        Command::RendererProbe => {
+            println!("{}", renderer::answer(compass_ui::renderer::fallback()));
+            Ok(ExitCode::from(EXIT_OK))
+        }
+
         Command::Toggle => window_command(&socket, cli.engine, verbose, Request::Toggle).await,
         Command::Show => window_command(&socket, cli.engine, verbose, Request::Show).await,
         Command::Hide => window_command(&socket, cli.engine, verbose, Request::Hide).await,
