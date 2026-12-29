@@ -306,7 +306,7 @@ pub enum Message {
     DefaultAppSet(Result<(), String>),
     /// The engine's catalog generation, asked on every summon: when it moved,
     /// applications or extensions were installed or removed.
-    CatalogGeneration(Result<u64, String>),
+    CatalogGeneration(Result<crate::backend::Generations, String>),
     /// The scan a moved catalog generation started has finished.
     CatalogScanned {
         /// Which scan this is, so that what was overtaken is dropped.

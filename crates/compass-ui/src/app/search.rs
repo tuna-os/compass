@@ -137,13 +137,20 @@ impl LauncherApp {
                             self.apply_provider_results();
                             self.restore_selection(kept);
                             self.warm_icons();
+                            // An in-place update clears nothing when asked,
+                            // unlike `search_task`.
+                            if let Some(failed) = self.search_error.take()
+                                && self.error.as_ref() == Some(&failed)
+                            {
+                                self.error = None;
+                            }
                         } else {
-                            self.error = Some(
+                            self.fail_search(
                                 "The application catalog changed. Restart the launcher.".to_owned(),
                             );
                         }
                     }
-                    Err(error) => self.error = Some(format!("could not search: {error}")),
+                    Err(error) => self.fail_search(format!("could not search: {error}")),
                 }
                 if self.query.is_empty() {
                     return crate::scroll::reveal_root_selection();
@@ -293,11 +300,19 @@ impl LauncherApp {
                 self.error = Some(format!("could not launch: {err}"));
                 Task::none()
             }
-            Message::CatalogGeneration(Ok(generation)) => self.catalog_moved(generation),
             Message::CatalogScanned { ticket, scan } => self.catalog_scanned(ticket, scan),
+            Message::CatalogGeneration(Ok(now)) => {
+                Task::batch([self.catalog_moved(now.catalog), self.moved_lists_task(now)])
+            }
+            // Without an answer nothing says the lists are current.
             Message::CatalogGeneration(Err(error)) => {
                 tracing::debug!(%error, "no catalog generation");
-                Task::none()
+                self.listed = Default::default();
+                Task::batch([
+                    self.refresh_shortcuts_task(),
+                    self.refresh_scripts_task(),
+                    self.refresh_rhai_scripts_task(),
+                ])
             }
             _ => Task::none(),
         }
@@ -316,6 +331,11 @@ impl LauncherApp {
             RootRow::Fallback(_) => "Open command",
             RootRow::Update => "View release notes",
         })
+    }
+
+    fn fail_search(&mut self, line: String) {
+        self.search_error = Some(line.clone());
+        self.error = Some(line);
     }
 
     fn settle_results_task(&mut self, generation: u64) -> Task<Message> {
@@ -706,6 +726,21 @@ impl LauncherApp {
         if self.calculator.is_some() {
             self.results.insert(0, RootRow::Calculator);
         }
+    }
+
+    /// Asks again for each list whose stamp is not the one last asked at.
+    fn moved_lists_task(&mut self, now: crate::backend::Generations) -> Task<Message> {
+        let mut tasks = Vec::new();
+        if self.listed.shortcuts.replace(now.shortcuts) != Some(now.shortcuts) {
+            tasks.push(self.refresh_shortcuts_task());
+        }
+        if self.listed.scripts.replace(now.scripts) != Some(now.scripts) {
+            tasks.push(self.refresh_scripts_task());
+        }
+        if self.listed.rhai.replace(now.rhai) != Some(now.rhai) {
+            tasks.push(self.refresh_rhai_scripts_task());
+        }
+        Task::batch(tasks)
     }
 }
 

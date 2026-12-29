@@ -128,6 +128,7 @@ dependencies = [
  "mime_guess",
  "percent-encoding",
  "roxmltree",
+ "serde",
  "thiserror",
  "tracing",
  "xmlwriter",

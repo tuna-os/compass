@@ -270,9 +270,17 @@ mod tests {
     use super::*;
     use crate::app::RootRow;
     use crate::app::test_support::{TestBackend, app, deliver, settle, task_messages};
+    use crate::backend::Generations;
     use crate::message::Direction;
     use compass_core::AppItem;
     use std::fs;
+
+    fn at(catalog: u64) -> Generations {
+        Generations {
+            catalog,
+            ..Generations::default()
+        }
+    }
 
     #[test]
     fn a_moved_catalog_generation_rescans_and_the_same_one_does_not() {
@@ -283,10 +291,10 @@ mod tests {
             "[Desktop Entry]\nType=Application\nName=Zephyr\nExec=/bin/true\n",
         )
         .expect("write entry");
-        let _ = app.update(Message::CatalogGeneration(Ok(0)));
+        let _ = app.update(Message::CatalogGeneration(Ok(at(0))));
         assert!(app.app_index.get("zephyr.desktop").is_none(), "unchanged");
 
-        let task = app.update(Message::CatalogGeneration(Ok(1)));
+        let task = app.update(Message::CatalogGeneration(Ok(at(1))));
         settle(&mut app, task);
         assert!(app.app_index.get("zephyr.desktop").is_some());
         let _ = app.update(Message::QueryChanged("zeph".into()));
@@ -296,13 +304,13 @@ mod tests {
         );
 
         fs::remove_file(dir.path().join("zephyr.desktop")).expect("remove");
-        let _ = app.update(Message::CatalogGeneration(Ok(1)));
+        let _ = app.update(Message::CatalogGeneration(Ok(at(1))));
         assert!(
             app.app_index.get("zephyr.desktop").is_some(),
             "same generation"
         );
         let _ = app.update(Message::CatalogGeneration(Err("no engine".into())));
-        let task = app.update(Message::CatalogGeneration(Ok(2)));
+        let task = app.update(Message::CatalogGeneration(Ok(at(2))));
         settle(&mut app, task);
         assert!(app.app_index.get("zephyr.desktop").is_none());
     }
@@ -321,7 +329,7 @@ mod tests {
         let mut app = app(dir.path());
         write_entry(dir.path(), "zephyr");
 
-        let task = app.update(Message::CatalogGeneration(Ok(1)));
+        let task = app.update(Message::CatalogGeneration(Ok(at(1))));
         assert!(
             app.app_index.get("zephyr.desktop").is_none(),
             "update() scanned the filesystem"
@@ -335,9 +343,9 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut app = app(dir.path());
         write_entry(dir.path(), "zephyr");
-        let older = task_messages(app.update(Message::CatalogGeneration(Ok(1))));
+        let older = task_messages(app.update(Message::CatalogGeneration(Ok(at(1)))));
         fs::remove_file(dir.path().join("zephyr.desktop")).expect("remove");
-        let newer = task_messages(app.update(Message::CatalogGeneration(Ok(2))));
+        let newer = task_messages(app.update(Message::CatalogGeneration(Ok(at(2)))));
 
         deliver(&mut app, newer);
         deliver(&mut app, older);
@@ -376,7 +384,7 @@ mod tests {
     }
 
     fn start_scan(app: &mut LauncherApp, generation: u64) -> Vec<Message> {
-        task_messages(app.update(Message::CatalogGeneration(Ok(generation))))
+        task_messages(app.update(Message::CatalogGeneration(Ok(at(generation)))))
     }
 
     #[test]
@@ -467,7 +475,7 @@ mod tests {
     fn an_application_the_scan_has_not_delivered_yet_is_left_out_of_an_answer() {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut app = backend_beta_selected(dir.path());
-        let _scanning = app.update(Message::CatalogGeneration(Ok(1)));
+        let _scanning = app.update(Message::CatalogGeneration(Ok(at(1))));
         let _pending = app.update(Message::QueryChanged("al".into()));
         let _ = app.update(Message::SearchCompleted {
             generation: app.search_generation,
@@ -573,5 +581,60 @@ mod tests {
         let _ = app.open_compass_command("refresh-apps");
         deliver(&mut app, scan);
         assert_eq!(app.app_index.extensions().len(), 1);
+    }
+
+    #[test]
+    fn an_error_from_an_answer_that_beat_the_generation_goes_when_the_rows_arrive() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        write_entry(dir.path(), "alpha");
+        let mut app = app(dir.path());
+        app.backend = Some(Arc::new(TestBackend {
+            keys: vec!["applications:new".into(), "applications:alpha".into()],
+            ..TestBackend::default()
+        }));
+        write_entry(dir.path(), "new");
+        let task = app.update(Message::QueryChanged("a".into()));
+        deliver(&mut app, task_messages(task));
+        assert!(app.error.is_some(), "this window has not scanned it");
+
+        let scan = start_scan(&mut app, 1);
+        deliver(&mut app, scan);
+        assert_eq!(app.error, None);
+        assert!(app.results.len() >= 2, "both rows are shown");
+        assert_eq!(selected_key(&app).as_deref(), Some("new.desktop"));
+    }
+
+    /// Fails the search that is on its way.
+    fn fail_search(app: &mut LauncherApp) {
+        let _pending = app.update(Message::QueryChanged("a".into()));
+        let _ = app.update(Message::SearchCompleted {
+            generation: app.search_generation,
+            result: Err("offline".into()),
+        });
+        assert!(app.error.is_some());
+    }
+
+    #[test]
+    fn a_failed_search_is_no_longer_reported_once_the_refresh_is_answered() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut app = backend_beta_selected(dir.path());
+        fail_search(&mut app);
+        let scan = start_scan(&mut app, 1);
+        deliver(&mut app, scan);
+        assert_eq!(app.error, None);
+        assert!(!app.results.is_empty());
+    }
+
+    #[test]
+    fn a_refresh_keeps_a_notice_that_is_not_about_the_search() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut app = backend_beta_selected(dir.path());
+        fail_search(&mut app);
+        let scan = start_scan(&mut app, 1);
+        let _ = app.open_compass_command("reload-scripts");
+        let notice = app.error.clone();
+        deliver(&mut app, scan);
+        assert_eq!(app.error, notice);
+        assert!(!app.results.is_empty());
     }
 }

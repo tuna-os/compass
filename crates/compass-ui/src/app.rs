@@ -361,6 +361,15 @@ enum Page {
     StoreIntro(crate::compass_pages::StoreIntroPage),
 }
 
+/// Per list, the engine's stamp when it was last asked for; `None` asks
+/// again at the next summon.
+#[derive(Debug, Default)]
+struct ListStamps {
+    shortcuts: Option<u64>,
+    scripts: Option<u64>,
+    rhai: Option<u64>,
+}
+
 /// The launcher application state.
 pub struct LauncherApp {
     /// The application index.
@@ -378,6 +387,11 @@ pub struct LauncherApp {
     /// Whether the pending root search updates the list in place, keeping
     /// its rows and selection.
     search_in_place: bool,
+    /// The last error a root search raised, so that a later answer takes back
+    /// that message and no other.
+    search_error: Option<String>,
+    /// The stamps the lists were last asked for at.
+    listed: ListStamps,
     /// Current query text.
     query: String,
     /// Ranked results: applications as indices into `app_index.items()`,
@@ -826,6 +840,8 @@ impl LauncherApp {
             catalog_epochs: catalog::CatalogEpochs::default(),
             root_stale: false,
             search_in_place: false,
+            search_error: None,
+            listed: ListStamps::default(),
             query: String::new(),
             results: Vec::new(),
             calculator: None,

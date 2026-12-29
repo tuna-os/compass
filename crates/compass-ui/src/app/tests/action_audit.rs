@@ -26,6 +26,7 @@ use std::fs;
 /// They change on almost every item, so counting them would hide a dead one.
 const READS: &[&str] = &[
     "recorded",
+    "list_calls",
     "file_queries",
     "store_queries",
     "opener_lookups",
