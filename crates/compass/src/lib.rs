@@ -407,7 +407,7 @@ fn run_on(cli: Cli, front_end: Option<FrontEnd>) -> Result<ExitCode> {
 
         // Read before the window opens so the first frame matches the desktop's
         // palette, typeface, accent and text scaling; see `desktop_settings` for
-        // the shared 250 ms budget and autostart retries.
+        // the cached last answer, the 250 ms budget and autostart retries.
         let desktop = desktop_settings::follow(color_mode, configured_font);
 
         // One adapter serves both: application search and clipboard history
