@@ -36,7 +36,8 @@ use rune::tok::{Family, TextStyle};
 use rune::{
     Align, App, AppHandle, AppSpec, Availability, Color, Cx, El, ExclusiveZone, KeyEvent,
     KeyPolicy, OverlayHandle, OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec,
-    PointerPress, ScrollSpec, Side, TextEdit, Tx, WaylandLayer, col, el, row, text, text_input,
+    PointerPress, ScrollSpec, Side, TextEdit, Tx, WaylandLayer, WaylandSurface, col, el, row, text,
+    text_input,
 };
 use rune::{SecretInput, secret_input};
 
@@ -2023,6 +2024,15 @@ pub fn launcher_options(backing: Backing) -> (OverlayOptions, (f32, f32)) {
     }
 }
 
+/// The Wayland surface role requested for `backing`.
+#[must_use]
+pub const fn wayland_surface(backing: Backing) -> WaylandSurface {
+    match backing {
+        Backing::Layer => WaylandSurface::Layer,
+        Backing::Toplevel => WaylandSurface::Toplevel,
+    }
+}
+
 /// Runs the resident launcher on a layer surface until it is told to end.
 ///
 /// See [`run_on`] for the errors.
@@ -2073,6 +2083,7 @@ pub fn run_on(flags: AppFlags, backing: Backing) -> Result<(), RunError> {
     let (options, size) = launcher_options(backing);
     let overlay_spec = OverlaySpec::new(NAMESPACE, size, view)
         .options(options)
+        .wayland(wayland_surface(backing))
         .wayland_layer(WaylandLayer::Top)
         .exclusive_zone(ExclusiveZone::None)
         .on_key(on_key)
@@ -2193,5 +2204,11 @@ mod tests {
         assert_eq!(width, f32::from(GEOMETRY.card_width) + padding);
         assert_eq!(height, f32::from(GEOMETRY.card_max_height) + padding);
         assert!(width > 0.0 && height > 0.0);
+    }
+
+    #[test]
+    fn the_wayland_surface_role_follows_the_backing() {
+        assert_eq!(wayland_surface(Backing::Layer), WaylandSurface::Layer);
+        assert_eq!(wayland_surface(Backing::Toplevel), WaylandSurface::Toplevel);
     }
 }

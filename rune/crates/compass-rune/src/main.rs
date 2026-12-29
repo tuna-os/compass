@@ -21,9 +21,7 @@ fn present(flags: compass_ui::AppFlags, surface: SurfaceKind) -> anyhow::Result<
             tracing::info!("presenting the Rune launcher as a wlr-layer-shell surface");
         }
         SurfaceKind::XdgToplevel => {
-            tracing::info!(
-                "no wlr-layer-shell here: presenting the Rune launcher as an xdg toplevel"
-            );
+            tracing::info!("presenting the Rune launcher as an xdg toplevel");
         }
     }
     compass_ui_rune::run_on(flags, backing)?;

@@ -16,11 +16,9 @@
 # only ever passed is indistinguishable from one that checks nothing.
 #
 # COMPASS_FRONT_END=rune says the binary is `compass-rune` (rune/, ADR-0025).
-# It passes the same gates, and a fifth: when the output it is on is removed,
-# one toggle brings it back on another. Its control runs the same
-# COMPASS_LAYER_SHELL=0 xdg_toplevel check (gate 2 must fail) over a Wayland
-# socket that hides zwlr_layer_shell_v1, because Rune's overlay takes its
-# toplevel fallback only when the compositor does not advertise layer-shell.
+# It passes the same gates (including the COMPASS_LAYER_SHELL=0 xdg_toplevel
+# control directly on Sway's socket), and a fifth: when the output it is on is
+# removed, one toggle brings it back on another.
 #
 # Usage: [COMPASS_FRONT_END=iced|rune] scripts/wlroots/launcher-on-sway.sh [path/to/compass]
 # Needs: sway, grim, swaymsg, python3; wtype for gate 4. Sway renders with
@@ -212,143 +210,9 @@ unplug_output() { # unplug_output <label> <socket>
   echo "[$label] gate 5: its output removed, one toggle brought it back"
 }
 
-# A Wayland socket proxy that strips `zwlr_layer_shell_v1` from `wl_registry.global`
-# so Rune's overlay falls back to `xdg_toplevel` on Sway as it does on GNOME.
-start_no_layer_shell_proxy() { # start_no_layer_shell_proxy <proxy_display>
-  local proxy_display=$1
-  python3 - "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" "$XDG_RUNTIME_DIR/$proxy_display" \
-    >"$work/wayland-proxy.log" 2>&1 <<'PY' &
-import array
-import os
-import selectors
-import socket
-import struct
-import sys
-
-upstream_path, proxy_path = sys.argv[1], sys.argv[2]
-if os.path.exists(proxy_path):
-    os.unlink(proxy_path)
-
-srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-srv.bind(proxy_path)
-srv.listen(16)
-srv.setblocking(False)
-
-sel = selectors.DefaultSelector()
-sel.register(srv, selectors.EVENT_READ, ('accept', None))
-
-
-class Conn:
-    def __init__(self, cli, ups):
-        self.cli = cli
-        self.ups = ups
-        self.c2s = bytearray()
-        self.s2c = bytearray()
-        self.pending_s2c_fds = []
-        self.reg_ids = set()
-        self.closed = False
-
-
-def recv_with_fds(sock):
-    fds = array.array('i')
-    data, anc, _, _ = sock.recvmsg(65536, socket.CMSG_SPACE(256))
-    for level, typ, cdata in anc:
-        if level == socket.SOL_SOCKET and typ == socket.SCM_RIGHTS:
-            usable = len(cdata) - (len(cdata) % fds.itemsize)
-            fds.frombytes(cdata[:usable])
-    return data, list(fds)
-
-
-def send_with_fds(sock, data, fds):
-    cmsg = [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array('i', fds))] if fds else []
-    try:
-        sent = sock.sendmsg([data], cmsg)
-    finally:
-        for fd in fds:
-            os.close(fd)
-    view = memoryview(data)[sent:]
-    while view:
-        view = view[sock.send(view):]
-
-
-def close_conn(conn):
-    if conn.closed:
-        return
-    conn.closed = True
-    for fd in conn.pending_s2c_fds:
-        os.close(fd)
-    conn.pending_s2c_fds.clear()
-    for s in (conn.cli, conn.ups):
-        try:
-            sel.unregister(s)
-        except KeyError:
-            pass
-        s.close()
-
-
-while True:
-    for key, _ in sel.select():
-        kind, conn = key.data
-        if kind == 'accept':
-            cli, _ = srv.accept()
-            ups = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            ups.connect(upstream_path)
-            c = Conn(cli, ups)
-            sel.register(cli, selectors.EVENT_READ, ('c2s', c))
-            sel.register(ups, selectors.EVENT_READ, ('s2c', c))
-            continue
-        if conn.closed:
-            continue
-        if kind == 'c2s':
-            data, fds = recv_with_fds(conn.cli)
-            if not data and not fds:
-                close_conn(conn)
-                continue
-            conn.c2s.extend(data)
-            while len(conn.c2s) >= 8:
-                obj, word = struct.unpack_from('<II', conn.c2s, 0)
-                size, op = word >> 16, word & 0xffff
-                if size < 8 or len(conn.c2s) < size:
-                    break
-                if obj == 1 and op == 1 and size >= 12:
-                    conn.reg_ids.add(struct.unpack_from('<I', conn.c2s, 8)[0])
-                del conn.c2s[:size]
-            send_with_fds(conn.ups, data, fds)
-        else:
-            data, fds = recv_with_fds(conn.ups)
-            if not data and not fds:
-                close_conn(conn)
-                continue
-            conn.s2c.extend(data)
-            conn.pending_s2c_fds.extend(fds)
-            out = bytearray()
-            while len(conn.s2c) >= 8:
-                obj, word = struct.unpack_from('<II', conn.s2c, 0)
-                size, op = word >> 16, word & 0xffff
-                if size < 8 or len(conn.s2c) < size:
-                    break
-                msg = bytes(conn.s2c[:size])
-                del conn.s2c[:size]
-                if obj == 1 and op == 1 and size >= 12:
-                    conn.reg_ids.discard(struct.unpack_from('<I', msg, 8)[0])
-                if obj in conn.reg_ids and op == 0 and size >= 16:
-                    slen = struct.unpack_from('<I', msg, 12)[0]
-                    if slen > 0 and 16 + slen <= size and msg[16 : 16 + slen - 1] == b'zwlr_layer_shell_v1':
-                        continue
-                out.extend(msg)
-            if out:
-                fds_out = conn.pending_s2c_fds
-                conn.pending_s2c_fds = []
-                send_with_fds(conn.cli, out, fds_out)
-PY
-  pids+=($!)
-  wait_for "no-layer-shell proxy" test -S "$XDG_RUNTIME_DIR/$proxy_display"
-}
-
 run_session layer yes
 if [ "$FRONT_END" = rune ]; then
-  start_no_layer_shell_proxy wayland-no-layer
-  COMPASS_LAYER_SHELL=0 run_session toplevel no wayland-no-layer
+  COMPASS_LAYER_SHELL=0 run_session toplevel no
   # Rune leaves out what its build cannot paint, with only this warning.
   for log in "$work/layer-ui.log" "$work/toplevel-ui.log"; do
     if grep "skipped unsupported primitive" "$log" >&2; then

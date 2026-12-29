@@ -211,8 +211,9 @@ Split a new oversized file, or allowlist it with the issue that tracks the split
 
 The launcher on Rune is a Cargo workspace of its own in `rune/`, on a newer toolchain
 ([ADR-0025](rust-engine/adr/0025-the-ui-moves-to-rune.md)), so none of the above covers it. Run
+`./setup` in `rune/` first to materialize the patched Rune checkout in `rune/.rune`, then run
 `cargo fmt`, `cargo clippy` and `cargo test` in that directory too when you change it. After changing
-a root crate's dependencies, run `cargo metadata >/dev/null` there to refresh `rune/Cargo.lock`.
+a root crate's dependencies, run `./setup && cargo metadata >/dev/null` there to refresh `rune/Cargo.lock`.
 `.github/workflows/rune.yaml` checks all of this.
 
 ## Formatting and Linting

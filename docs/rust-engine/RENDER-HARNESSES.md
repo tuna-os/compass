@@ -381,9 +381,8 @@ job (`.github/workflows/rune.yaml`). Three things differ:
   launcher's. Rune then takes the surface down without reporting it
   unavailable, and one `compass toggle` must still bring the launcher back.
 - **Its control.** Runs the same `COMPASS_LAYER_SHELL=0` `xdg_toplevel` control
-  in Sway's window tree (gate 2 must fail there), over a Wayland socket proxy
-  that hides `zwlr_layer_shell_v1` because Rune's overlay only takes its
-  toplevel fallback when layer-shell is absent.
+  directly on Sway's socket (gate 2 must fail there), selecting
+  `WaylandSurface::Toplevel` via `rune/patches/0002-overlay-allow-wayland-toplevel-role.patch`.
 - **It needs a Vulkan driver.** Rune has no other way to draw a layer surface;
   Mesa's software driver (`mesa-vulkan-drivers`) is enough.
 

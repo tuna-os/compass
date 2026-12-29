@@ -19,4 +19,4 @@ mod pictures;
 pub mod tasks;
 pub mod window;
 
-pub use window::{Backing, launcher_options, run, run_on};
+pub use window::{Backing, launcher_options, run, run_on, wayland_surface};
