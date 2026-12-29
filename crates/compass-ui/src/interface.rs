@@ -22,6 +22,9 @@ pub enum InterfaceChange {
     Accent(AccentColor),
     /// `org.gnome.desktop.interface text-scaling-factor`.
     TextScale(f32),
+    /// The interface font's size in points, `None` when the desktop gives
+    /// none. Sent to correct a window that started from a remembered size.
+    FontPoints(Option<f32>),
 }
 
 /// The launcher's text scale for an interface font of `points` and the

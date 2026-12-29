@@ -46,6 +46,11 @@ impl LauncherApp {
                 self.font_scale = crate::interface::font_scale(self.font_points, self.text_scale);
                 Task::none()
             }
+            Message::InterfaceChanged(crate::interface::InterfaceChange::FontPoints(points)) => {
+                self.font_points = points;
+                self.font_scale = crate::interface::font_scale(self.font_points, self.text_scale);
+                Task::none()
+            }
             Message::ThemePreview(theme) => {
                 if self.view.theme_preview.is_none() {
                     self.view.theme_preview = Some(self.view.theme_choice);
@@ -873,6 +878,10 @@ mod tests {
         );
         let _ = app.update(Message::InterfaceChanged(InterfaceChange::TextScale(1.25)));
         assert_eq!(app.font_scale, 1.25, "Large Text scales the launcher");
+        let _ = app.update(Message::InterfaceChanged(InterfaceChange::FontPoints(
+            Some(13.2),
+        )));
+        assert_eq!(app.font_scale, 13.2 / 11.0 * 1.25);
     }
 
     #[test]
