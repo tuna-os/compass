@@ -213,6 +213,18 @@ def tagged(tag):
     return sorted(pids)
 
 
+def lasting_roots(tags, settle_s=IDLE_SETTLE_S):
+    """Per tag, the processes alive both now and `settle_s` later.
+
+    An engine that has only just answered may still be running startup helpers.
+    One that exits before `head-to-head` samples memory fails the run, as a
+    missing process is not zero memory.
+    """
+    before = [set(tagged(tag)) for tag in tags]
+    time.sleep(settle_s)
+    return [[pid for pid in tagged(tag) if pid in seen] for tag, seen in zip(tags, before)]
+
+
 def snapshot(tag):
     pids = tagged(tag)
     rss = pss = threads = 0
@@ -507,7 +519,7 @@ def warm_ping(args, base, out, screen, wayland, bus, identity):
     reports.mkdir()
     started = []
     try:
-        endpoints = {}
+        endpoints, tags = {}, {}
         for kind in ("upstream", "compass"):
             tag, child, _start, ready, logfile, sock = launch(kind, args, base, "warm", wayland, bus)
             started.append((tag, child, logfile))
@@ -519,7 +531,10 @@ def warm_ping(args, base, out, screen, wayland, bus, identity):
                 return ready()
 
             wait(answering, f"{kind} to answer pings")
-            endpoints[kind] = {"socket": str(sock), **identity[kind], "process_roots": tagged(tag)}
+            endpoints[kind] = {"socket": str(sock), **identity[kind]}
+            tags[kind] = tag
+        for kind, roots in zip(tags, lasting_roots(list(tags.values()))):
+            endpoints[kind]["process_roots"] = roots
         config = base / "ping-config.json"
         config.write_text(json.dumps({
             "cpp": endpoints["upstream"], "rust": endpoints["compass"],

@@ -90,7 +90,9 @@ as its daemon; include other independent worker roots if applicable. Descendants
 are discovered through all processes' PPids, not just the leader thread's child
 list. The engine's ping PID must appear among its roots. Run in the same PID
 namespace as the measured engines. Missing/inaccessible memory, zero memory,
-overlapping process trees, RPC errors and timeouts fail the run.
+overlapping process trees, RPC errors and timeouts fail the run. So list only
+processes that stay up: `compare.py` leaves out a startup helper that exits while
+the freshly started engines settle.
 
 ## What the output means
 
