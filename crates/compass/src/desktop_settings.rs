@@ -41,6 +41,9 @@ const FIRST_READ_BUDGET: Duration = Duration::from_millis(250);
 /// Where the last portal answer is kept, under `$XDG_CACHE_HOME`.
 const CACHE_FILE: &str = "compass/desktop-settings.json";
 
+/// Far above any real cache; a larger file is not one of ours.
+const MAX_CACHE_BYTES: u64 = 64 * 1024;
+
 /// Waits between attempts to reach the Settings portal.
 ///
 /// At login the launcher can start before the session bus or the portal
@@ -97,7 +100,8 @@ struct CachedFont {
 
 impl Cached {
     fn load(path: &Path) -> Option<Self> {
-        serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+        let bytes = compass_core::file_read::read(path, MAX_CACHE_BYTES).ok()?;
+        serde_json::from_slice(&bytes).ok()
     }
 
     /// Written beside the target and renamed over it, so a reader never sees half.
@@ -1209,6 +1213,17 @@ mod tests {
         let next = follow_delayed_portal(ColorMode::System, None, cache, Duration::ZERO);
         assert_eq!(next.appearance, Appearance::Dark);
         assert_eq!(next.font_family.as_deref(), Some("Old Sans"));
+    }
+
+    /// Property: the cache is read with a cap, so an oversized file is not one.
+    #[test]
+    fn an_oversized_cache_is_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = stale_cache(dir.path());
+        let mut contents = std::fs::read(&cache).unwrap();
+        contents.resize(1024 * 1024, b' ');
+        std::fs::write(&cache, contents).unwrap();
+        assert_eq!(Cached::load(&cache), None);
     }
 
     /// Property: without a usable cache the window still waits for the portal.
