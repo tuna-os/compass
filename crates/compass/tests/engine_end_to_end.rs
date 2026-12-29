@@ -521,15 +521,34 @@ fn a_change_moves_only_its_own_lists_stamp() {
     std::fs::write(scripts.join("hello.sh"), "#!/bin/sh\n").unwrap();
     let added = stamps();
     assert_ne!(added.1, start.1, "a new script command");
-    assert_eq!(added.0, start.0);
+    assert_eq!((added.0, added.2), (start.0, start.2));
+
+    std::fs::create_dir_all(scripts.join(".git")).unwrap();
+    std::fs::write(scripts.join(".git/index"), "x").unwrap();
+    assert_eq!(stamps(), added, "no scan reads a hidden directory");
 
     std::fs::create_dir_all(scripts.join("clock")).unwrap();
     std::fs::write(scripts.join("clock/script.toml"), "title = \"Clock\"").unwrap();
     let rhai = stamps();
     assert_ne!(rhai.2, added.2, "a new Rhai script");
+    assert_eq!((rhai.0, rhai.1), (added.0, added.1));
     std::fs::write(scripts.join("clock/script.toml"), "title = \"Zulu Clock\"").unwrap();
     let edited = stamps();
     assert_ne!(edited.2, rhai.2, "an edited Rhai script");
+    assert_eq!((edited.0, edited.1), (rhai.0, rhai.1));
+    // An entry may be hidden, where the command scan would not look.
+    std::fs::write(
+        scripts.join("clock/script.toml"),
+        "title = \"Zulu Clock\"\nentry = \".src/main.rhai\"",
+    )
+    .unwrap();
+    let pointed = stamps();
+    std::fs::create_dir_all(scripts.join("clock/.src")).unwrap();
+    std::fs::write(scripts.join("clock/.src/main.rhai"), "fn search(q) {}").unwrap();
+    let arrived = stamps();
+    assert_ne!(arrived.2, pointed.2, "a hidden entry file arriving");
+    assert_eq!(arrived.1, pointed.1);
+    let edited = arrived;
 
     let saved = daemon.request(Request::SaveShortcut {
         id: None,

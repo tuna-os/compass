@@ -247,12 +247,12 @@ pub(super) async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -
 
 /// What a summon asks before listing anything again.
 async fn catalog_generation(state: &Arc<RwLock<EngineState>>) -> Response {
-    let (generation, shortcuts, script_paths, rhai) = {
+    let (generation, shortcuts, directories, files, rhai) = {
         let state = state.read().await;
         let commands = &state.scripts.commands;
-        let mut script_paths = commands.directories.clone();
+        let mut files = commands.icon_paths();
         // An inline script's last line is its subtitle.
-        script_paths.extend(commands.metadata_path().map(Path::to_path_buf));
+        files.extend(commands.metadata_path().map(Path::to_path_buf));
         let mut shortcuts = DefaultHasher::new();
         if let Some(store) = &state.shortcuts.store {
             format!("{:?}", store.shortcuts()).hash(&mut shortcuts);
@@ -260,15 +260,16 @@ async fn catalog_generation(state: &Arc<RwLock<EngineState>>) -> Response {
         (
             state.search.generation,
             shortcuts.finish(),
-            script_paths,
+            commands.directories.clone(),
+            files,
             Arc::clone(&state.rhai.scripts),
         )
     };
     let stamps = tokio::task::spawn_blocking(move || {
-        let of = |paths: &[std::path::PathBuf]| {
-            crate::list_stamp::of_paths(paths.iter().map(std::path::PathBuf::as_path))
-        };
-        (of(&script_paths), of(&rhai.config().search_paths))
+        (
+            crate::list_stamp::of_script_commands(&directories, &files),
+            crate::list_stamp::of_rhai_scripts(&rhai.config().search_paths),
+        )
     })
     .await;
     match stamps {

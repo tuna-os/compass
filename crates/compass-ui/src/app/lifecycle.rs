@@ -1129,4 +1129,35 @@ mod cold_start_tests {
         *backend.generation.lock().unwrap() = None;
         assert_eq!(summon(), ["rhai", "scripts", "shortcuts"], "no probe");
     }
+
+    #[test]
+    fn a_failed_list_or_icon_request_is_asked_again_at_the_next_summon() {
+        use crate::app::test_support::{TestBackend, index, settle};
+        let dir = tempfile::tempdir().unwrap();
+        let backend = std::sync::Arc::new(TestBackend {
+            generation: std::sync::Mutex::new(Some(Default::default())),
+            rhai_scripts: Some(vec![]),
+            ..TestBackend::default()
+        });
+        let mut app = LauncherApp::with_index(index(dir.path()));
+        app.backend = Some(backend.clone());
+        let summon = |app: &mut LauncherApp| {
+            let id = window::Id::unique();
+            let task = app.update(Message::Opened(id));
+            settle(app, task);
+            let _ = app.update(Message::Closed(id));
+            std::mem::take(&mut *backend.list_calls.lock().unwrap())
+        };
+        summon(&mut app);
+        for (failure, list) in [
+            (Message::ShortcutsLoaded(Err("gone".into())), "shortcuts"),
+            (Message::ScriptsLoaded(Err("gone".into())), "scripts"),
+            (Message::ScriptIconsLoaded(Err("gone".into())), "scripts"),
+            (Message::RhaiScriptsLoaded(Err("gone".into())), "rhai"),
+        ] {
+            let what = format!("{failure:?}");
+            let _ = app.update(failure);
+            assert_eq!(summon(&mut app), [list], "after {what}");
+        }
+    }
 }
