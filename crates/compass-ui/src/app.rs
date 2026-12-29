@@ -115,7 +115,7 @@ mod view;
 mod windows;
 mod workspaces;
 
-pub use catalog::CatalogScan;
+pub use catalog::{CatalogScan, ScanTicket};
 
 pub use flags::AppFlags;
 pub use icons::IconLookup;
@@ -367,7 +367,17 @@ pub struct LauncherApp {
     app_index: AppIndex,
     /// The engine's catalog generation this index was last brought up to;
     /// see [`crate::backend::ApplicationBackend::catalog_generation`].
-    catalog_generation: u64,
+    /// `None` after a scan that failed, so that any generation tries again.
+    catalog_generation: Option<u64>,
+    /// Whether a scan for `catalog_generation` is still running.
+    catalog_scanning: bool,
+    /// What a running scan may still replace.
+    catalog_epochs: catalog::CatalogEpochs,
+    /// Whether the catalog was replaced since the root list was ranked.
+    root_stale: bool,
+    /// Whether the pending root search updates the list in place, keeping
+    /// its rows and selection.
+    search_in_place: bool,
     /// Current query text.
     query: String,
     /// Ranked results: applications as indices into `app_index.items()`,
@@ -811,7 +821,11 @@ impl LauncherApp {
     pub fn with_index(app_index: AppIndex) -> Self {
         Self {
             app_index,
-            catalog_generation: 0,
+            catalog_generation: Some(0),
+            catalog_scanning: false,
+            catalog_epochs: catalog::CatalogEpochs::default(),
+            root_stale: false,
+            search_in_place: false,
             query: String::new(),
             results: Vec::new(),
             calculator: None,
@@ -1007,6 +1021,10 @@ impl LauncherApp {
         let mut task = self.update_inner(message);
         if let Some(rates) = self.rates_on_demand() {
             task = Task::batch([task, rates]);
+        }
+        // Here, so that every path back to the root is covered.
+        if self.root_stale && matches!(self.page, Page::Root) {
+            task = Task::batch([task, self.refresh_root_task()]);
         }
         // A form that has just opened puts the keyboard on its first field,
         // whichever of the many paths opened it.

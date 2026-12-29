@@ -93,7 +93,7 @@ impl LauncherApp {
     }
 
     /// The root row an entrypoint id names, if this window knows it.
-    fn row_for_id(&self, id: &str) -> Option<RootRow> {
+    pub(super) fn row_for_id(&self, id: &str) -> Option<RootRow> {
         if let Some(command) = compass_core::commands::by_id(id) {
             return Some(RootRow::Command(command));
         }

@@ -309,8 +309,8 @@ pub enum Message {
     CatalogGeneration(Result<u64, String>),
     /// The scan a moved catalog generation started has finished.
     CatalogScanned {
-        /// The generation it was started for, so an overtaken one is dropped.
-        generation: u64,
+        /// Which scan this is, so that what was overtaken is dropped.
+        ticket: crate::app::ScanTicket,
         /// What it found; `None` when the scan thread died.
         scan: Option<std::sync::Arc<crate::app::CatalogScan>>,
     },

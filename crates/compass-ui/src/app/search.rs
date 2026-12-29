@@ -45,6 +45,12 @@ impl LauncherApp {
                     return Task::none();
                 }
                 self.search_task = None;
+                // Left for another page before an in-place update arrived:
+                // the list is ranked again on the way back.
+                if self.search_in_place && !matches!(self.page, Page::Root) {
+                    self.root_stale = true;
+                    return Task::none();
+                }
                 match result {
                     Ok(keys) => {
                         let shortcuts = self.app_index.shortcuts();
@@ -65,6 +71,11 @@ impl LauncherApp {
                                     // window last scanned, likewise.
                                     && (!key.starts_with('@')
                                         || self.app_index.extension(key).is_some())
+                                    // Likewise an application, while the
+                                    // scan that will bring it is running.
+                                    && (!self.catalog_behind()
+                                        || !key.starts_with("applications:")
+                                        || self.app_index.position_by_entrypoint(key).is_some())
                             })
                             .map(|key| {
                                 if let Some(command) = compass_core::commands::by_id(key) {
@@ -113,6 +124,10 @@ impl LauncherApp {
                             })
                             .collect();
                         if let Some(positions) = positions {
+                            let kept = self
+                                .search_in_place
+                                .then(|| self.selected_row_key())
+                                .flatten();
                             self.results = positions;
                             self.selected = 0;
                             self.apply_calculator();
@@ -120,6 +135,7 @@ impl LauncherApp {
                             self.apply_favorites();
                             self.apply_update();
                             self.apply_provider_results();
+                            self.restore_selection(kept);
                             self.warm_icons();
                         } else {
                             self.error = Some(
@@ -278,7 +294,7 @@ impl LauncherApp {
                 Task::none()
             }
             Message::CatalogGeneration(Ok(generation)) => self.catalog_moved(generation),
-            Message::CatalogScanned { generation, scan } => self.catalog_scanned(generation, scan),
+            Message::CatalogScanned { ticket, scan } => self.catalog_scanned(ticket, scan),
             Message::CatalogGeneration(Err(error)) => {
                 tracing::debug!(%error, "no catalog generation");
                 Task::none()
@@ -323,6 +339,9 @@ impl LauncherApp {
     pub(super) fn search_task(&mut self) -> Task<Message> {
         self.cancel_search();
         self.error = None;
+        if matches!(self.page, Page::Root) {
+            self.root_stale = false;
+        }
         // The provider search view ranks here: the engine's search is the
         // whole root list.
         if let Some(backend) = self.backend.clone()
@@ -363,6 +382,7 @@ impl LauncherApp {
     pub(super) fn cancel_search(&mut self) {
         self.search_generation = self.search_generation.wrapping_add(1);
         self.results_settling = false;
+        self.search_in_place = false;
         self.provider_results.clear();
         if let Some(handle) = self.search_task.take() {
             handle.abort();
