@@ -5,6 +5,10 @@
 //! environment is `unsafe`, which the workspace forbids. So the launcher
 //! replaces itself with the same command line plus the one variable. It stays
 //! the same process, so `compass start` still has its child.
+//!
+//! Asking loads the graphics driver, so `compass start` asks once and tells
+//! every child the answer ([`crate::supervise`]); only a launcher run without
+//! it asks, and restarts, for itself.
 
 use std::ffi::OsString;
 use std::os::unix::process::CommandExt as _;
@@ -15,6 +19,18 @@ use anyhow::{Context, Result};
 use compass_platform_linux::RENDERER_FALLBACK_ENV;
 use compass_ui::renderer::{self, Fallback};
 
+/// The fallback this process still has to switch to. `probe` is not called when
+/// `start` has `probed` already, and put its answer in this environment.
+pub fn needed(probed: bool, probe: impl FnOnce() -> Option<Fallback>) -> Option<Fallback> {
+    if probed { None } else { probe() }
+}
+
+/// Puts `fallback` in the environment `command` starts with.
+pub fn select(command: &mut Command, fallback: Fallback) {
+    let (name, value) = fallback.env();
+    command.env(name, value).env(RENDERER_FALLBACK_ENV, name);
+}
+
 /// Returns when the renderer Iced would pick is usable or the person's own
 /// choice, and otherwise restarts this process on one that is. Call it before
 /// the process holds anything a restart would lose.
@@ -22,8 +38,8 @@ use compass_ui::renderer::{self, Fallback};
 /// # Errors
 ///
 /// When the restart fails.
-pub fn ensure_usable() -> Result<()> {
-    let Some(fallback) = renderer::fallback() else {
+pub fn ensure_usable(probed: bool) -> Result<()> {
+    let Some(fallback) = needed(probed, renderer::fallback) else {
         return Ok(());
     };
     let (name, value) = fallback.env();
@@ -39,12 +55,9 @@ pub fn ensure_usable() -> Result<()> {
 
 /// The same command line, on `fallback`.
 fn restart(exe: &Path, args: impl Iterator<Item = OsString>, fallback: Fallback) -> Command {
-    let (name, value) = fallback.env();
     let mut command = Command::new(exe);
-    command
-        .args(args)
-        .env(name, value)
-        .env(RENDERER_FALLBACK_ENV, name);
+    command.args(args);
+    select(&mut command, fallback);
     command
 }
 

@@ -158,6 +158,9 @@ pub enum Command {
         /// Wait for activation without opening a window.
         #[arg(long)]
         hidden: bool,
+        /// `start` has asked which renderer works and set the environment.
+        #[arg(long)]
+        renderer_probed: bool,
     },
 
     /// Toggle the launcher window between shown and hidden.
