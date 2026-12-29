@@ -294,7 +294,7 @@ shortcuts, the power commands' two preferences, and a notification's urgency and
 | `src/services/oauth` | Rust ✅ | `compass-oauth-store`, `compass_worker_host::oauth_service` (authorize) | `a_token_set_round_trips`, `one_extension_cannot_read_anothers_tokens`, `an_oauth_authorization_opens_the_browser_and_the_redirect_answers_it` |
 | `src/services/power-manager` | Rust ✅ | `compass_power::PowerManager` (every call the abstract manager declares) | `logind_replies_are_read_rather_than_counted`, `the_capability_reply_is_read_and_not_merely_counted` |
 | `src/services/raycast` | Rust ✅ | `compass_core::raycast_store`, `compass::stores` | `the_raycast_store_badges_compatibility_and_notices_an_update` |
-| `src/services/script-command` | Rust ✅ | `compass_core::script_scan`, `compass::scripts` (rescan on summon, declared) | `script_commands_are_scanned_searched_and_run_in_their_modes` |
+| `src/services/script-command` | Rust ✅ | `compass_core::script_scan`, `compass::scripts` (rescan on a summon after a change, declared) | `script_commands_are_scanned_searched_and_run_in_their_modes` |
 | `src/services/selection` | Rust ✅ | data-control on wlroots, the Shell extension on GNOME | `the_primary_selection_is_its_text_or_nothing`, `on_sway_an_extension_reads_the_selection_the_windows_and_the_monitors`, `on_sway_a_shortcut_expands_the_selected_text` |
 | `src/services/snippet` | Rust ✅ | `compass_core::{snippet_store, snippet_expander}`, `compass-input-server` | `snippets_are_imported_created_expanded_edited_and_removed`, `the_input_server_is_told_the_keywords_and_follows_the_setting` |
 | `src/services/wallpaper` | Rust ✅ | `compass_core::wallpaper`, `compass::extension_wallpaper` (all six Linux backends) | `compass-core/tests/wallpaper.rs`, `a_failing_command_says_its_stderr_else_its_code` |
@@ -425,7 +425,7 @@ What differs, by row:
 | `builtins/system` | The current default carries a green check icon. | The same icon (`CheckCircle` in green) since "The gaps pass, icons and tray"; the `✓ Default` text only where the builtin icon set is not installed. | `the_default_pickers_mark_is_the_green_check_icon` |
 | `desktop-notification` | Every icon is rendered to a 128×128 PNG, with the theme's side of a themed image, and a file icon or `data:` URL drawn as the launcher would. | Since "The gaps pass, icons and tray" every source is: a PNG or JPEG is fitted into the 128×128 PNG, a file icon and a `data:` URL drawn. A file that does not decode is still passed as it is, for the server to try; a themed image uses its light side (a notification has no theme). | `a_remote_image_is_fetched_and_a_file_is_passed_or_drawn`, `a_data_url_is_decoded_and_drawn_into_the_square`, `a_file_icon_is_the_themes_mime_icon_or_the_builtin_document` |
 | `extension-registry` | `QFileSystemWatcher` on each extension directory: an extension appearing is seen, a `package.json` written into it afterwards is not, so `vicinae develop` (which creates the directory before building) waits for the next change or its own deeplink. | Each extension's directory is watched too, for its `package.json` only; a bundle being written is not a rescan. | `an_extension_built_into_place_while_the_engine_runs_joins_root_search` |
-| `app-service` | One process: `appsChanged` reloads the root items the window shows. | Two: the engine rescans on the watch; the window asks for the catalog generation on every summon and rescans its own index when it moved, so an open window catches up on its next summon. | `a_moved_catalog_generation_rescans_and_the_same_one_does_not` |
+| `app-service` | One process: `appsChanged` reloads the root items the window shows. | Two: the engine rescans on the watch; the window asks for the catalog generation on every summon and rescans its own index when it moved, so an open window catches up on its next summon. The same answer carries a stamp each for the shortcuts, script commands and Rhai scripts, and the window lists again only those that moved. | `a_moved_catalog_generation_rescans_and_the_same_one_does_not` |
 
 ### The gaps pass, icons and tray (2026-09-25)
 
@@ -2364,9 +2364,10 @@ the malformed escape that distinguishes "swallow everything until `[`" from the 
 And `ESC[287m` is red, because the accumulator is a `uint8_t` and 287 wraps to 31 — with 999,
 wrapping and saturating are indistinguishable.
 
-**The service row is green**: the scan runs in the engine at start and on each summon, which
-replaces the watcher, its 100 ms debounce and the 15-minute refresh (declared as "Script commands"
-#3), and the executor is the launcher's script view
+**The service row is green**: the scan runs in the engine at start, and on a summon only when a
+stamp of the file metadata it reads has moved, which replaces the watcher, its 100 ms debounce and
+the 15-minute refresh (declared as "Script commands" #3), and the executor is the launcher's script
+view
 (`script_commands_are_scanned_searched_and_run_in_their_modes`,
 `the_scan_finds_scripts_ids_them_by_path_and_lets_custom_dirs_win`). What a script's root row does
 not have yet — its two file actions and its own icon — is listed there too, as #6 and #9.
@@ -3828,7 +3829,7 @@ in the terminal emulator with the header's options. What differs:
 |---|---|---|---|
 | 1 | Every root is pushed on one stack, so the *last* directory is walked first and a packaged script shadows a custom one with the same id, although the preference promises the opposite. | Roots are walked in order, so a custom directory wins. | `the_scan_finds_scripts_ids_them_by_path_and_lets_custom_dirs_win`, `script_commands_are_scanned_searched_and_run_in_their_modes` |
 | 2 | Arguments are completion fields beside the search text; confirmation is an alert. | One form carries both: a field per argument (text, password, dropdown), and the confirmation sentence in its title when the header asks for one. | `a_script_asks_for_its_arguments_or_its_confirmation` |
-| 3 | The directories are watched (100 ms debounce) and rescanned every 15 minutes. | Rescanned at start and each time the launcher is summoned; no watcher. | — |
+| 3 | The directories are watched (100 ms debounce) and rescanned every 15 minutes. | Rescanned at start, and on a summon when a stamp of the files the scan reads (and the icons the scripts name) has moved; no watcher. | `a_change_moves_only_its_own_lists_stamp` |
 | 4 | `compact` and `inline` results are toasts; the window is reopened with the title as search text if it had closed. | The result shows in the root list's notice line; the window is not reopened. `silent`'s line goes to the launcher's HUD, or a transient notification where there is none, as the media commands' does. | `a_compact_script_says_its_first_line_and_a_silent_one_hides_the_launcher` |
 | 5 | The full-output view's action panel runs the script again or kills it, and a toast counts the seconds. | The same two actions (Ctrl+R to run again), and the count is in the view's heading; Escape kills a running script, as leaving the view does. | `a_full_output_script_asks_for_its_argument_and_shows_its_output` |
 | 6 | The root row's panel opens the script in the text editor and its folder in the file browser. | Run and Copy path only. | — |

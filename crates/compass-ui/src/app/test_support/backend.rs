@@ -7,6 +7,10 @@ pub(crate) type SnippetUse = (String, Vec<(String, String)>, bool);
 
 #[derive(Debug, Default)]
 pub(crate) struct TestBackend {
+    /// Answers the summon's probe; `None` as without an engine.
+    pub(crate) generation: std::sync::Mutex<Option<crate::backend::Generations>>,
+    /// Which lists were asked for, in order.
+    pub(crate) list_calls: std::sync::Mutex<Vec<&'static str>>,
     /// Local storage, by namespace.
     pub(crate) storage: Vec<(String, Vec<crate::backend::StorageItemRow>)>,
     /// Stored token sets.
@@ -870,9 +874,15 @@ impl crate::backend::ApplicationBackend for TestBackend {
         })
     }
 
+    fn catalog_generation(&self) -> crate::backend::BackendFuture<'_, crate::backend::Generations> {
+        let generation = *self.generation.lock().unwrap();
+        Box::pin(async move { generation.ok_or_else(|| "no engine".to_owned()) })
+    }
+
     fn list_scripts(
         &self,
     ) -> crate::backend::BackendFuture<'_, Vec<compass_core::script_scan::ScriptItem>> {
+        self.list_calls.lock().unwrap().push("scripts");
         Box::pin(async move { Ok(self.scripts.clone()) })
     }
 
@@ -1008,6 +1018,7 @@ impl crate::backend::ApplicationBackend for TestBackend {
     }
 
     fn list_shortcuts(&self) -> crate::backend::BackendFuture<'_, Vec<crate::backend::Shortcut>> {
+        self.list_calls.lock().unwrap().push("shortcuts");
         Box::pin(async move { Ok(self.shortcuts.lock().unwrap().clone()) })
     }
 
@@ -1232,6 +1243,7 @@ impl crate::backend::ApplicationBackend for TestBackend {
     fn list_rhai_scripts(
         &self,
     ) -> crate::backend::BackendFuture<'_, Vec<compass_core::rhai_scripts::RhaiScriptItem>> {
+        self.list_calls.lock().unwrap().push("rhai");
         let scripts = self.rhai_scripts.clone();
         Box::pin(async move { scripts.ok_or_else(|| "no Rhai scripts here".to_owned()) })
     }

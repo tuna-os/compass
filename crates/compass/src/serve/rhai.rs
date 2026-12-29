@@ -106,9 +106,10 @@ pub(super) async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -
             }
         }
         Request::ListRhaiScripts => {
-            // A rescan, as `ListScripts` does: the watcher is the fast path,
-            // this the one that cannot miss (a full inotify queue, a
-            // directory created after start).
+            // A rescan, as `ListScripts` does. A window asks when the Rhai
+            // stamp moved (`crate::list_stamp`), which covers what the
+            // watcher can miss: a full inotify queue, a directory created
+            // after start.
             let rhai = Arc::clone(&state.read().await.rhai.scripts);
             let scripts = match tokio::task::spawn_blocking(move || rhai.reload()).await {
                 Ok(scripts) => scripts,

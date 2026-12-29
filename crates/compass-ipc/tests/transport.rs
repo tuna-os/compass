@@ -266,7 +266,12 @@ async fn echo_handler(request: Request) -> Response {
             Response::ScriptGrants { grants: vec![] }
         }
         Request::LinkCommandGrant { .. } => Response::LinkCommandGrant { allowed: false },
-        Request::CatalogGeneration => Response::CatalogGeneration { generation: 0 },
+        Request::CatalogGeneration => Response::CatalogGeneration {
+            generation: 0,
+            shortcuts: 0,
+            scripts: 0,
+            rhai: 0,
+        },
         Request::ListDefaultApps { .. } => Response::DefaultApps { apps: vec![] },
         Request::SetDefaultApp { .. } => Response::Ack,
         Request::ListFonts => Response::Fonts {
