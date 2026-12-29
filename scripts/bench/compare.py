@@ -519,7 +519,12 @@ def warm_ping(args, base, out, screen, wayland, bus, identity):
                 return ready()
 
             wait(answering, f"{kind} to answer pings")
-            endpoints[kind] = {"socket": str(sock), **identity[kind], "process_roots": tagged(tag)}
+            endpoints[kind] = {"socket": str(sock), **identity[kind]}
+        # A first ping reply is not idle: `compass start` still has its renderer probe
+        # running, and head-to-head fails on a root that exits before it reads its memory.
+        time.sleep(IDLE_SETTLE_S)
+        for kind, (tag, _child, _logfile) in zip(endpoints, started):
+            endpoints[kind]["process_roots"] = tagged(tag)
         config = base / "ping-config.json"
         config.write_text(json.dumps({
             "cpp": endpoints["upstream"], "rust": endpoints["compass"],
@@ -531,8 +536,11 @@ def warm_ping(args, base, out, screen, wayland, bus, identity):
         for index in range(1, args.runs + 1):
             report = reports / f"report-{index}.json"
             with (base / "head-to-head.log").open("a") as output:
-                subprocess.run([str(args.head_to_head), str(config), str(report)],
-                               check=True, timeout=120, stdout=output, stderr=subprocess.STDOUT)
+                try:
+                    subprocess.run([str(args.head_to_head), str(config), str(report)],
+                                   check=True, timeout=120, stdout=output, stderr=subprocess.STDOUT)
+                except subprocess.CalledProcessError as error:
+                    raise RuntimeError(f"head-to-head exited {error.returncode}{tail(output)}") from error
             row = json.loads(report.read_text())["latency"][0]
             rounds.append({"upstream": row["cpp"]["median"], "compass": row["rust"]["median"]})
             log(f"  ping round {index}: upstream {rounds[-1]['upstream']} ns, "

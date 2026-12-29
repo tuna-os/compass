@@ -1,5 +1,12 @@
+import json
+import os
+import pathlib
+import subprocess
 import tempfile
+import time
+import types
 import unittest
+from unittest import mock
 
 import compare
 
@@ -48,6 +55,46 @@ class EngineLogTests(unittest.TestCase):
             log.write("vicinae-server: error while loading shared libraries: libOpenGL.so.0\n")
             quoted = compare.tail(log, lines=1)
         self.assertEqual(quoted, "\n  | vicinae-server: error while loading shared libraries: libOpenGL.so.0")
+
+
+class WarmPingTests(unittest.TestCase):
+    def test_process_roots_are_the_processes_still_running_once_the_engines_are_idle(self):
+        # Property: a helper that only lives through startup, such as `compass start`'s
+        # renderer probe, is not declared as a root whose memory head-to-head must read.
+        children = []
+
+        def launch(kind, args, base, run, wayland, bus):
+            tag = f"{kind}-{run}-{os.getpid()}"
+            for seconds in ("30", "0.2"):
+                children.append(subprocess.Popen(["sleep", seconds], env={"COMPASS_BENCH_TAG": tag}))
+            logfile = (base / f"{kind}.log").open("w")
+            return tag, children[-2], 0.0, lambda: True, logfile, base / f"{kind}.sock"
+
+        def head_to_head(argv, **_):
+            time.sleep(0.4)  # the pings; memory is read after them
+            config = json.loads(pathlib.Path(argv[1]).read_text())
+            for side in ("cpp", "rust"):
+                for pid in config[side]["process_roots"]:
+                    self.assertTrue(pathlib.Path(f"/proc/{pid}/smaps_rollup").read_text(),
+                                    f"{side} root {pid} has no memory to read")
+            pathlib.Path(argv[2]).write_text(
+                json.dumps({"latency": [{"cpp": {"median": 2}, "rust": {"median": 1}}]}))
+
+        args = types.SimpleNamespace(runs=1, head_to_head="head-to-head")
+        screen = types.SimpleNamespace(blank=lambda: True)
+        identity = {"upstream": {}, "compass": {}}
+        try:
+            with tempfile.TemporaryDirectory() as directory, \
+                    mock.patch.object(compare, "launch", launch), \
+                    mock.patch.object(compare, "IDLE_SETTLE_S", 0.5), \
+                    mock.patch.object(compare.subprocess, "run", head_to_head):
+                base = pathlib.Path(directory)
+                rounds = compare.warm_ping(args, base, base, screen, "wayland", "bus", identity)
+        finally:
+            for child in children:
+                child.kill()
+                child.wait()
+        self.assertEqual(rounds, [{"upstream": 2, "compass": 1}])
 
 
 class SummonTests(unittest.TestCase):
