@@ -1,0 +1,20 @@
+[package]
+name = "compass-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# The keypress client (#660). Its point is what it does not link: no UI, no
+# engine, no extension host. Keep this list short.
+[dependencies]
+compass-ipc.workspace = true
+tokio = { workspace = true }
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true
