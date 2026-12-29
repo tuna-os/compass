@@ -723,7 +723,9 @@ impl Launcher {
             // Only `false` hides on focus loss, and Rune reports no loss, so
             // this just makes the AT-SPI tree active and focused.
             launcher.send(Message::WindowFocusChanged(true));
-            launcher.send(Message::FrameDrawn);
+            // Sent once, so `summon_painted_ms` is not logged here: the frame
+            // is already presented, and `summon_draw_ms` includes its paint.
+            launcher.send(Message::FrameDrawn(id));
         }));
     }
 

@@ -156,6 +156,27 @@ The earlier head-to-head ping measurement, over persistent sockets, is in
 [HEAD-TO-HEAD.md](./HEAD-TO-HEAD.md). Compass answered in 8.6–17.4 µs and upstream in 20.7–37.4 µs
 (median).
 
+## Summon on Sway with llvmpipe: commit 70ddeef27
+
+Compass only, from the `perf.yaml` artifact
+`upstream-compare-70ddeef275e0bf977f424417597f08a45aedc6d0` of run 52563400292. **This is llvmpipe
+on a hosted runner, not the GPU and GNOME figure.**
+
+Machine: hosted runner, 4 CPUs of an AMD EPYC 7763, 16 GB, Ubuntu 24.04.5, kernel
+7.0.0-1020-azure, load average 3.47 at the start and 1.08 at the end. Sway 1.9, headless, pixman,
+1280x800. Method: the two summon rows under [Reproduce](#reproduce), with 5 runs of 10 summons (50 samples) and
+a 0.3 s rest between summons. One screenshot takes a median of 16 ms.
+
+| Figure | p50 | p95 |
+|---|---:|---:|
+| Summon (`compass show` to first screenshot) | 197.2 ms | 219.5 ms |
+| of which client spawn to engine acknowledgement | 102.6 ms | 108.3 ms |
+
+The launcher also logs two in-process figures from the engine's `Show`: `summon_draw_ms`, taken
+at the first redraw request, and `summon_painted_ms`, taken at the redraw request after that one,
+so the first paint and present are inside it. Both are floors: neither is compositor presentation
+or photons. `summon_painted_ms` is newer than this run.
+
 ## Still to measure
 
 - **Flatpak size**, for both. `flatpak` is not available in the measurement container, and
@@ -164,7 +185,8 @@ The earlier head-to-head ping measurement, over persistent sockets, is in
 - **The same run on a GPU and on GNOME** (Mutter, portals, the Shell extension). Everything above
   used llvmpipe on wlroots. The VM tier boots GNOME but does not time upstream.
 - **Summon latency on a GPU and GNOME**, and **upstream's** on any machine. Compass's is timed on
-  Sway with llvmpipe by every run (`report.json`, `summon`); no run of it is quoted on this page yet.
+  Sway with llvmpipe by every run (`report.json`, `summon`); one run is quoted
+  [above](#summon-on-sway-with-llvmpipe-commit-70ddeef27).
 - **Peak memory with extensions running**, for both. Neither engine ran TypeScript extensions.
 - **Root search over IPC on the same index**. Unmodified upstream has no `rootQuery` endpoint;
   [HEAD-TO-HEAD.md](./HEAD-TO-HEAD.md) has the instrumented-build route.

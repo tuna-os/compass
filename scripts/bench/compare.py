@@ -213,6 +213,25 @@ def tagged(tag):
     return sorted(pids)
 
 
+def settled_roots(tags):
+    """Each tag's processes, once none has started or exited for IDLE_SETTLE_S.
+
+    An engine answers a ping while short-lived startup children (Compass's renderer
+    probe) still run, and head-to-head fails on a memory root that has exited.
+    """
+    seen = [tagged(tag) for tag in tags]
+    since = time.monotonic()
+    end = since + DEADLINE_S
+    while time.monotonic() < end:
+        time.sleep(0.05)
+        now = [tagged(tag) for tag in tags]
+        if now != seen:
+            seen, since = now, time.monotonic()
+        elif time.monotonic() - since >= IDLE_SETTLE_S:
+            return seen
+    raise RuntimeError("the engines' processes never settled")
+
+
 def snapshot(tag):
     pids = tagged(tag)
     rss = pss = threads = 0
@@ -520,11 +539,8 @@ def warm_ping(args, base, out, screen, wayland, bus, identity):
 
             wait(answering, f"{kind} to answer pings")
             endpoints[kind] = {"socket": str(sock), **identity[kind]}
-        # A first ping reply is not idle: `compass start` still has its renderer probe
-        # running, and head-to-head fails on a root that exits before it reads its memory.
-        time.sleep(IDLE_SETTLE_S)
-        for kind, (tag, _child, _logfile) in zip(endpoints, started):
-            endpoints[kind]["process_roots"] = tagged(tag)
+        for endpoint, roots in zip(endpoints.values(), settled_roots([tag for tag, *_ in started])):
+            endpoint["process_roots"] = roots
         config = base / "ping-config.json"
         config.write_text(json.dumps({
             "cpp": endpoints["upstream"], "rust": endpoints["compass"],
