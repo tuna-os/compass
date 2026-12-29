@@ -307,6 +307,13 @@ pub enum Message {
     /// The engine's catalog generation, asked on every summon: when it moved,
     /// applications or extensions were installed or removed.
     CatalogGeneration(Result<u64, String>),
+    /// The scan a moved catalog generation started has finished.
+    CatalogScanned {
+        /// The generation it was started for, so an overtaken one is dropped.
+        generation: u64,
+        /// What it found; `None` when the scan thread died.
+        scan: Option<std::sync::Arc<crate::app::CatalogScan>>,
+    },
     /// Script Permissions' filter changed.
     GrantsQueryChanged(String),
     /// A script row was clicked, by position in the shown list.

@@ -230,6 +230,14 @@ pub struct ClockSettings {
     pub interval: u64,
 }
 
+/// What is installed now, as scanned off the UI thread after the engine's
+/// catalog generation moved.
+#[derive(Debug)]
+pub struct CatalogScan {
+    applications: compass_core::AppIndex,
+    extensions: Vec<compass_core::extension_commands::ExtensionCommand>,
+}
+
 /// One row of the root list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RootRow {
@@ -1072,7 +1080,8 @@ impl LauncherApp {
             | Message::MoveSelection(_)
             | Message::LaunchSelected
             | Message::Launched(_)
-            | Message::CatalogGeneration(_) => self.search_message(message),
+            | Message::CatalogGeneration(_)
+            | Message::CatalogScanned { .. } => self.search_message(message),
             Message::SearchProvidersLoaded(result) => self.search_providers_loaded(result),
             Message::RootItemEdited(result) => self.root_item_edited(result),
             Message::Dismiss => self.conceal(),

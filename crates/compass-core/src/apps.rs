@@ -1257,14 +1257,21 @@ impl AppIndex {
     /// takes what is installed now, as `ExtensionRegistry::requestScan`
     /// does after an install or an uninstall.
     pub fn rescan_extensions(&mut self) {
-        let extensions = if self.extension_dirs.is_empty() {
-            Vec::new()
-        } else {
-            crate::extension_commands::ExtensionCommand::from_manifests(
-                &crate::manifest::registry::scan(&self.extension_dirs).extensions,
-            )
-        };
+        let extensions = Self::scan_extensions(&self.extension_dirs);
         self.set_extensions(extensions);
+    }
+
+    /// The commands of the extensions installed under `dirs`. Needs no index,
+    /// so a rescan can run off the thread that owns one and be handed to
+    /// [`AppIndex::set_extensions`].
+    #[must_use]
+    pub fn scan_extensions(dirs: &[PathBuf]) -> Vec<crate::extension_commands::ExtensionCommand> {
+        if dirs.is_empty() {
+            return Vec::new();
+        }
+        crate::extension_commands::ExtensionCommand::from_manifests(
+            &crate::manifest::registry::scan(dirs).extensions,
+        )
     }
 
     /// Replaces the installed extensions' commands, applying the
