@@ -114,7 +114,7 @@ mod view;
 mod windows;
 mod workspaces;
 
-pub use flags::AppFlags;
+pub use flags::{AppFlags, EngineApplications};
 pub use icons::IconLookup;
 pub use keyboard::quick_launch_position;
 pub use lifecycle::Dismissal;
@@ -762,9 +762,20 @@ fn chord_direction(
 }
 
 impl LauncherApp {
-    /// Create a new launcher application, indexing the environment.
-    pub fn new(flags: AppFlags) -> (Self, Task<Message>) {
-        let mut app = Self::with_index(AppIndex::from_environment());
+    /// Create a new launcher application over [`AppFlags::applications`], or
+    /// by indexing the environment when there are none.
+    pub fn new(mut flags: AppFlags) -> (Self, Task<Message>) {
+        let mut app = match flags.applications.take() {
+            Some(engine) => {
+                let index =
+                    compass_core::AppIndexBuilder::from_environment().build_from(engine.snapshot);
+                let mut app = Self::with_index(index);
+                // Only a rescan after the snapshot is news to this window.
+                app.catalog_generation = engine.generation;
+                app
+            }
+            None => Self::with_index(AppIndex::from_environment()),
+        };
         app.apply(flags);
         (app, Task::none())
     }

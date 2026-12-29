@@ -950,6 +950,7 @@ dependencies = [
  "notify",
  "notify-rust",
  "oo7",
+ "postcard",
  "pulldown-cmark",
  "resvg",
  "seccompiler",

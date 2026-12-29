@@ -1017,6 +1017,7 @@ dependencies = [
  "notify",
  "notify-rust",
  "oo7",
+ "postcard",
  "pulldown-cmark",
  "resvg",
  "rustix 1.1.6",

@@ -124,8 +124,11 @@ use serde::{Deserialize, Serialize};
 /// version 32, search providers' results as each provider answers
 /// ([`Response::SearchProviderResults`]'s `more`,
 /// [`Request::MoreSearchProviderResults`]); version 33, what moved in the
-/// shortcut and script lists ([`Response::CatalogGeneration`]).
-pub const PROTOCOL_VERSION: u16 = 33;
+/// shortcut and script lists ([`Response::CatalogGeneration`]); version 34,
+/// the engine's scanned applications, so an attached window does not scan for
+/// them again ([`Request::ApplicationSnapshot`],
+/// [`Response::ApplicationSnapshot`]).
+pub const PROTOCOL_VERSION: u16 = 34;
 
 /// How long the engine holds an [`Request::ExtensionView`] open waiting for a
 /// change before it answers with the version it has.
@@ -1206,6 +1209,9 @@ pub enum Request {
         /// Search terms passed to the provider.
         terms: Vec<String>,
     },
+    /// The applications the engine has indexed. Answered with
+    /// [`Response::ApplicationSnapshot`]. (v34.)
+    ApplicationSnapshot,
 }
 
 /// What the person allowed a [`Request::RunAgent`]. (v29.)
@@ -1829,6 +1835,14 @@ pub enum Response {
         program: String,
         /// The agent's name.
         name: String,
+    },
+    /// Answer to [`Request::ApplicationSnapshot`]. (v34.)
+    ApplicationSnapshot {
+        /// [`Response::CatalogGeneration`]'s `generation` when it was taken.
+        generation: u64,
+        /// `compass_core::ApplicationSnapshot` in postcard, opaque here so
+        /// that this crate does not depend on the index.
+        snapshot: Vec<u8>,
     },
 }
 

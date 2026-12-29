@@ -391,6 +391,113 @@ impl Drop for Daemon {
 
 // ---------------------------------------------------------------------------
 
+/// Property: the index a launcher builds from a real engine's snapshot has the
+/// engine's precedence, shadowing and `Hidden` results, and reading it takes
+/// no `.desktop` file: it holds with every source file gone.
+#[test]
+fn an_index_from_the_engines_snapshot_matches_the_engine_without_scanning() {
+    use compass_ipc::{Request, Response};
+    let shadowed = entry("Shadowed Editor", "");
+    let deleted = entry("Deleted Mail", "");
+    let plain = entry("Plain Terminal", "");
+    let daemon = Daemon::start_prepared(
+        &[
+            ("editor.desktop", shadowed.as_str()),
+            ("mail.desktop", deleted.as_str()),
+            ("terminal.desktop", plain.as_str()),
+        ],
+        "{}",
+        |root| {
+            // `XDG_DATA_HOME`, which outranks the `XDG_DATA_DIRS` above.
+            write_apps(
+                &root.join("data-home"),
+                &[
+                    ("editor.desktop", &entry("Winning Editor", "")),
+                    ("mail.desktop", &entry("Deleted Mail", "Hidden=true\n")),
+                    ("secret.desktop", &entry("Secret Tool", "NoDisplay=true\n")),
+                ],
+            );
+            Vec::new()
+        },
+    );
+    let socket = compass_ipc::SocketPath::exact(&daemon.socket);
+    let engine = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(compass::engine_applications::fetch(
+            &socket,
+            STARTUP_TIMEOUT,
+        ))
+        .expect("the engine's applications");
+    let Response::QueryResults { hits } = daemon.request(Request::Query {
+        text: "Editor".into(),
+    }) else {
+        panic!("expected query results");
+    };
+    assert!(hits.iter().any(|hit| hit.title == "Winning Editor"));
+    assert!(!hits.iter().any(|hit| hit.title == "Shadowed Editor"));
+
+    let dirs = ["data-home", "data"].map(|dir| daemon._dirs.path().join(dir).join("applications"));
+    for dir in &dirs {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    let index = compass_core::AppIndex::builder()
+        .dirs(dirs)
+        .build_from(engine.snapshot);
+
+    let names = |items: &[compass_core::AppItem]| -> Vec<String> {
+        let mut names: Vec<_> = items.iter().map(|item| item.name().to_owned()).collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(index.items()), ["Plain Terminal", "Winning Editor"]);
+    assert_eq!(names(index.hidden_applications()), ["Secret Tool"]);
+}
+
+/// Property: whatever goes wrong asking for the snapshot (no engine, a silent
+/// one, an answer that is not a snapshot) yields `None`, on which the launcher
+/// scans for itself, and never an error or a hang.
+#[test]
+fn a_snapshot_that_is_absent_or_does_not_decode_is_none() {
+    use compass_ipc::{Request, Response};
+    let dir = TempDir::new().unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let fetch = |socket: compass_ipc::SocketPath| async move {
+            compass::engine_applications::fetch(&socket, Duration::from_millis(500)).await
+        };
+        let absent = compass_ipc::SocketPath::exact(dir.path().join("absent.sock"));
+        assert!(fetch(absent).await.is_none());
+
+        let silent = compass_ipc::SocketPath::exact(dir.path().join("silent.sock"));
+        let _listener = tokio::net::UnixListener::bind(silent.as_path()).unwrap();
+        assert!(fetch(silent).await.is_none());
+
+        let answers = [
+            Response::ApplicationSnapshot {
+                generation: 0,
+                snapshot: vec![0xff; 16],
+            },
+            Response::Ack,
+        ];
+        for (number, answer) in answers.into_iter().enumerate() {
+            let socket = compass_ipc::SocketPath::exact(dir.path().join(format!("{number}.sock")));
+            let listener = compass_ipc::Listener::bind(socket.as_path()).await.unwrap();
+            let server = tokio::spawn(listener.serve(move |request: Request| {
+                assert_eq!(request, Request::ApplicationSnapshot);
+                let answer = answer.clone();
+                async move { answer }
+            }));
+            assert!(fetch(socket).await.is_none());
+            server.abort();
+        }
+    });
+}
+
 /// `AppService`'s directory watch: an application installed while the engine
 /// runs is found without a restart, one removed is gone, and the catalog
 /// generation a window compares says so.
