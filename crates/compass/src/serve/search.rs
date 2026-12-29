@@ -6,6 +6,8 @@
 //! write lock. Search Files sits beside them as the launcher's other search;
 //! its indexer keeps its own state, so only the handle lives here.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::Path;
 use std::sync::Arc;
 
 use compass_core::{AppIndex, Config, FrecencyStore, JsonFrecencyStore, SystemClock};
@@ -235,12 +237,50 @@ pub(super) async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -
         }
 
         Request::OpenFile { path, reveal } => open_file(state, path, reveal).await,
-        Request::CatalogGeneration => Response::CatalogGeneration {
-            generation: state.read().await.search.generation,
-        },
+        Request::CatalogGeneration => catalog_generation(state).await,
         _ => Response::Error(ProtocolError::new(
             ErrorKind::BadRequest,
             "not a search request",
+        )),
+    }
+}
+
+/// What a summon asks before listing anything again.
+async fn catalog_generation(state: &Arc<RwLock<EngineState>>) -> Response {
+    let (generation, shortcuts, script_paths, rhai) = {
+        let state = state.read().await;
+        let commands = &state.scripts.commands;
+        let mut script_paths = commands.directories.clone();
+        // An inline script's last line is its subtitle.
+        script_paths.extend(commands.metadata_path().map(Path::to_path_buf));
+        let mut shortcuts = DefaultHasher::new();
+        if let Some(store) = &state.shortcuts.store {
+            format!("{:?}", store.shortcuts()).hash(&mut shortcuts);
+        }
+        (
+            state.search.generation,
+            shortcuts.finish(),
+            script_paths,
+            Arc::clone(&state.rhai.scripts),
+        )
+    };
+    let stamps = tokio::task::spawn_blocking(move || {
+        let of = |paths: &[std::path::PathBuf]| {
+            crate::list_stamp::of_paths(paths.iter().map(std::path::PathBuf::as_path))
+        };
+        (of(&script_paths), of(&rhai.config().search_paths))
+    })
+    .await;
+    match stamps {
+        Ok((scripts, rhai)) => Response::CatalogGeneration {
+            generation,
+            shortcuts,
+            scripts,
+            rhai,
+        },
+        Err(err) => Response::Error(ProtocolError::new(
+            ErrorKind::Internal,
+            format!("stamping the script directories failed: {err}"),
         )),
     }
 }

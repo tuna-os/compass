@@ -106,6 +106,12 @@ impl Scripts {
         }
     }
 
+    /// Where inline runs are recorded, when they are kept.
+    #[must_use]
+    pub fn metadata_path(&self) -> Option<&Path> {
+        self.metadata_path.as_deref()
+    }
+
     /// Scans the directories again.
     pub fn rescan(&mut self) {
         self.files = compass_core::script_scan::scan(&self.directories);

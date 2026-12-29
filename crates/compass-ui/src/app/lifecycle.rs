@@ -131,12 +131,10 @@ impl LauncherApp {
                 Task::batch([
                     focus_search(),
                     search,
-                    self.refresh_shortcuts_task(),
-                    self.refresh_scripts_task(),
-                    self.refresh_rhai_scripts_task(),
                     self.refresh_subtitles_task(),
                     self.refresh_update_task(),
                     self.refresh_agent_task(),
+                    // Lists shortcuts and scripts again only if they moved.
                     self.catalog_task(),
                     self.window_capabilities_task(),
                     self.apply_dmenu_size(),
@@ -1088,5 +1086,47 @@ mod cold_start_tests {
             app.first_frame_at.is_some(),
             "the latch still closes, or the subscription would never stop"
         );
+    }
+
+    #[test]
+    fn a_summon_with_nothing_moved_lists_nothing_again() {
+        use crate::app::test_support::{TestBackend, index, settle};
+        let dir = tempfile::tempdir().unwrap();
+        let backend = std::sync::Arc::new(TestBackend {
+            generation: std::sync::Mutex::new(Some(Default::default())),
+            rhai_scripts: Some(vec![]),
+            ..TestBackend::default()
+        });
+        let mut app = LauncherApp::with_index(index(dir.path()));
+        app.backend = Some(backend.clone());
+        let mut summon = || {
+            let id = window::Id::unique();
+            let task = app.update(Message::Opened(id));
+            settle(&mut app, task);
+            let _ = app.update(Message::Closed(id));
+            let mut calls = std::mem::take(&mut *backend.list_calls.lock().unwrap());
+            calls.sort_unstable();
+            calls
+        };
+        assert_eq!(summon(), ["rhai", "scripts", "shortcuts"], "first open");
+        assert!(summon().is_empty(), "nothing moved");
+
+        let moved = |scripts, rhai, shortcuts| {
+            *backend.generation.lock().unwrap() = Some(crate::backend::Generations {
+                catalog: 0,
+                shortcuts,
+                scripts,
+                rhai,
+            });
+        };
+        moved(1, 0, 0);
+        assert_eq!(summon(), ["scripts"]);
+        moved(1, 1, 0);
+        assert_eq!(summon(), ["rhai"]);
+        moved(1, 1, 1);
+        assert_eq!(summon(), ["shortcuts"]);
+
+        *backend.generation.lock().unwrap() = None;
+        assert_eq!(summon(), ["rhai", "scripts", "shortcuts"], "no probe");
     }
 }
