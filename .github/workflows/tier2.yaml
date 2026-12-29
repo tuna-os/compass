@@ -362,12 +362,11 @@ jobs:
   # (rune/rust-toolchain.toml), as rune.yaml does, so it does not wait for the
   # Flatpak and needs no privilege.
   #
-  # KNOWN TO FAIL UNTIL THE LAUNCHER HAS A SURFACE ON MUTTER. This tier runs
-  # Mutter, which advertises no wlr-layer-shell, and `compass-rune` draws
-  # only a layer surface. `orca.sh` starts its window directly
-  # (`launcher-child`, not the `start` supervisor that would keep answering
-  # `ping` while the window fails), so the gate fails at its first step with
-  # the launcher's refusal in its log, which is the finding.
+  # Because Mutter advertises no wlr-layer-shell, `compass-rune` falls back to
+  # Rune's overlay `xdg_toplevel` and reaches the AT-SPI checks. `orca.sh`
+  # starts the window directly (`launcher-child`, not the `start` supervisor
+  # that would keep answering `ping` if the window failed). Report-only
+  # (`continue-on-error`) until it has a week of green runs.
   rune-orca:
     name: "Orca gate on the Rune launcher (Fedora ${{ matrix.fedora }})"
     runs-on: ubuntu-24.04

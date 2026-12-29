@@ -380,19 +380,21 @@ job (`.github/workflows/rune.yaml`). Three things differ:
 - **A fifth gate.** The script makes a second output and unplugs the
   launcher's. Rune then takes the surface down without reporting it
   unavailable, and one `compass toggle` must still bring the launcher back.
-- **Its control.** It has no `xdg_toplevel` to be forced onto yet, so with
-  `COMPASS_LAYER_SHELL=0` it must refuse to start and say why.
+- **Its control.** Runs the same `COMPASS_LAYER_SHELL=0` `xdg_toplevel` control
+  in Sway's window tree (gate 2 must fail there), over a Wayland socket proxy
+  that hides `zwlr_layer_shell_v1` because Rune's overlay only takes its
+  toplevel fallback when layer-shell is absent.
 - **It needs a Vulkan driver.** Rune has no other way to draw a layer surface;
   Mesa's software driver (`mesa-vulkan-drivers`) is enough.
 
 The Orca gate (`scripts/tier2/orca.sh`) also runs on the Rune launcher, in the
 `rune-orca` job of `tier2.yaml`: it builds `compass-rune` and passes it as
-`COMPASS_BIN`. It is report-only, as the Iced step is. It runs on Mutter, where
-`compass-rune` has no layer shell to draw on yet, so it fails at startup until the
-Rune window has a surface on GNOME (ADR-0025). The script starts the Rune window
-directly (`launcher-child`, not the `start` supervisor), so the missing layer
-shell is a deterministic startup failure with its reason in the log, rather than
-a later `show` failing without an AT-SPI check having run.
+`COMPASS_BIN`. Because `compass-rune` now uses Rune's overlay `xdg_toplevel`
+fallback on Mutter (ADR-0025), the job reaches the AT-SPI checks and stays
+report-only (`continue-on-error`) until it has a week of green runs, as the
+Iced step is. The script starts the Rune window directly (`launcher-child`, not
+the `start` supervisor) so any startup failure fails immediately rather than
+leaving the supervisor answering `ping`.
 
 Below this rung are `rune/crates/compass-ui-rune/tests`: the show and hide
 decisions against a model, with a stand-in for the compositor that takes the

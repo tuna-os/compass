@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use compass_ui::keys::{Key, KeyEvent, Modifiers, Named};
 use compass_ui::{AppFlags, EngineLink, Message, UiOutcome};
 use compass_ui_rune::tasks::{Post, Step};
-use compass_ui_rune::window::{Launcher, OnHidden, OnPresented, Pill, Surface, view};
+use compass_ui_rune::window::{Backing, Launcher, OnHidden, OnPresented, Pill, Surface, view};
 use rune::{Env, Runtime};
 use tokio::sync::mpsc;
 
@@ -119,22 +119,32 @@ pub struct World {
 impl World {
     /// A launcher driven by an engine, started hidden or not.
     pub fn driven(flags: AppFlags, hidden: bool) -> Self {
+        Self::driven_on(flags, hidden, Backing::Layer)
+    }
+
+    /// A launcher driven by an engine on `backing`, started hidden or not.
+    pub fn driven_on(flags: AppFlags, hidden: bool, backing: Backing) -> Self {
         let (_commands, receiver) = mpsc::unbounded_channel();
         let (sender, outcomes) = mpsc::unbounded_channel();
         let flags = AppFlags {
             link: Some(EngineLink::new(receiver, sender)),
             ..flags
         };
-        Self::new(flags, hidden, outcomes)
+        Self::new(flags, hidden, backing, outcomes)
     }
 
     /// A launcher with no engine.
     pub fn alone(flags: AppFlags) -> Self {
         let (_sender, outcomes) = mpsc::unbounded_channel();
-        Self::new(flags, false, outcomes)
+        Self::new(flags, false, Backing::Layer, outcomes)
     }
 
-    fn new(flags: AppFlags, hidden: bool, outcomes: mpsc::UnboundedReceiver<UiOutcome>) -> Self {
+    fn new(
+        flags: AppFlags,
+        hidden: bool,
+        backing: Backing,
+        outcomes: mpsc::UnboundedReceiver<UiOutcome>,
+    ) -> Self {
         let tasks = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
             .enable_all()
@@ -158,7 +168,8 @@ impl World {
             compass_core::AppIndex::builder().build(),
             tasks.handle().clone(),
             post,
-        );
+        )
+        .on_backing(backing);
         launcher.attach(Box::new(compositor.clone()), hidden);
         let env = Env {
             system_dark: true,

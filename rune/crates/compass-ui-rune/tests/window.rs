@@ -9,7 +9,7 @@ use compass_ui::{
     ViewModel,
 };
 use compass_ui_rune::window::{
-    CARD, PANEL, PANEL_FIELD, PANEL_SELECTED, QUESTION, SEARCH_FIELD, SELECTED,
+    Backing, CARD, PANEL, PANEL_FIELD, PANEL_SELECTED, QUESTION, SEARCH_FIELD, SELECTED,
 };
 use rune::PointerButton;
 use rune::{Key, KeyEvent, Mods};
@@ -406,18 +406,23 @@ fn the_copied_hud_carries_its_builtin_icon() {
     assert_eq!(file, Some(icons.join("copy-clipboard.svg")));
 }
 
-fn shown_closing_on_focus_loss(close_on_focus_loss: bool) -> World {
-    let mut world = World::driven(
+fn shown_closing_on_focus_loss_on(close_on_focus_loss: bool, backing: Backing) -> World {
+    let mut world = World::driven_on(
         AppFlags {
             close_on_focus_loss,
             ..AppFlags::default()
         },
         true,
+        backing,
     );
     world.runtime.state.command(UiCommand::Show);
     world.until("shown", |world| world.runtime.state.app().is_visible());
     world.runtime.frame(0.1);
     world
+}
+
+fn shown_closing_on_focus_loss(close_on_focus_loss: bool) -> World {
+    shown_closing_on_focus_loss_on(close_on_focus_loss, Backing::Layer)
 }
 
 fn click(world: &mut World, x: f32, y: f32, button: PointerButton) {
@@ -571,4 +576,27 @@ fn the_press_handlers_do_not_make_the_card_or_the_backdrop_buttons() {
         assert_ne!(element.role, "button", "{key}");
         assert!(!element.focusable, "{key} takes no keyboard focus");
     }
+}
+
+#[test]
+fn losing_window_focus_closes_only_the_toplevel_launcher() {
+    let mut toplevel = shown_closing_on_focus_loss_on(true, Backing::Toplevel);
+    toplevel.runtime.window_focus(true);
+    toplevel.runtime.frame(0.1);
+    toplevel.runtime.window_focus(false);
+    toplevel.runtime.frame(0.1);
+    toplevel.until("hidden on focus loss", |world| {
+        !world.runtime.state.app().is_visible()
+    });
+
+    let mut layer = shown_closing_on_focus_loss_on(true, Backing::Layer);
+    layer.runtime.window_focus(true);
+    layer.runtime.frame(0.1);
+    layer.runtime.window_focus(false);
+    layer.runtime.frame(0.1);
+    layer.deliver();
+    assert!(
+        layer.runtime.state.app().is_visible(),
+        "layer surface ignores window focus loss"
+    );
 }

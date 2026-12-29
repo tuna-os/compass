@@ -729,9 +729,9 @@ impl Launcher {
             });
             launcher.watch(id);
             launcher.send(Message::Opened(id));
-            // The exclusive surface has the keyboard from its first frame.
-            // Only `false` hides on focus loss, and Rune reports no loss, so
-            // this just makes the AT-SPI tree active and focused.
+            // The surface has the keyboard from its first frame. On a layer
+            // surface Rune reports no loss, so `false` never arrives there; on
+            // a toplevel `on_window_focus` sends `false` when focus leaves.
             launcher.send(Message::WindowFocusChanged(true));
             launcher.send(Message::FrameDrawn);
         }));
@@ -2084,7 +2084,9 @@ pub fn run_on(flags: AppFlags, backing: Backing) -> Result<(), RunError> {
             }
         });
 
-    // The process's arguments are `compass`'s, not Rune's.
+    // The process's arguments are `compass`'s, not Rune's. Setting the app id
+    // lets Rune's toplevel fallback carry `org.tunaos.compass` on Wayland.
+    rune::set_app_id(compass_ui::APP_ID);
     let mut app = App::new(AppSpec::new("Compass", (1.0, 1.0), || (), |(), _| el()))
         .args([])
         .windowless();
