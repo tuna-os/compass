@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::error::ScriptError;
-use crate::manifest::ScriptManifest;
+use crate::manifest::{MANIFEST_FILE, ScriptManifest};
 
 /// The application's directory name under each XDG data root.
 pub const DATA_DIR_NAME: &str = "compass";
@@ -84,6 +84,45 @@ pub fn load(directory: &Path) -> Result<DiscoveredScript, ScriptError> {
     Ok(DiscoveredScript { manifest, source })
 }
 
+/// The script directories under `root`, in name order.
+fn script_directories(root: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut directories: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| !name.starts_with('.'))
+        })
+        .collect();
+    directories.sort();
+    directories
+}
+
+/// The files a [`scan`] of `paths` reads, so a host can tell from their
+/// metadata whether another scan could find something else: each script's
+/// manifest, then the entry file it names, there or not. A folder without a
+/// manifest is no script and contributes nothing.
+#[must_use]
+pub fn files_read(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for directory in paths.iter().flat_map(|root| script_directories(root)) {
+        let manifest = directory.join(MANIFEST_FILE);
+        if !manifest.is_file() {
+            continue;
+        }
+        files.push(manifest);
+        if let Ok(manifest) = ScriptManifest::from_directory(&directory) {
+            files.push(manifest.entry);
+        }
+    }
+    files
+}
+
 /// Scans `paths` in order, keeping the first script of each name.
 #[must_use]
 pub fn scan(paths: &[PathBuf]) -> Scan {
@@ -91,23 +130,10 @@ pub fn scan(paths: &[PathBuf]) -> Scan {
     let mut seen: BTreeMap<String, PathBuf> = BTreeMap::new();
 
     for root in paths {
-        let Ok(entries) = std::fs::read_dir(root) else {
-            continue;
-        };
-        let mut directories: Vec<PathBuf> = entries
-            .filter_map(Result::ok)
-            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-            .map(|entry| entry.path())
-            .collect();
-        directories.sort();
-
-        for path in directories {
+        for path in script_directories(root) {
             let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
                 continue;
             };
-            if name.starts_with('.') {
-                continue;
-            }
             if let Some(winner) = seen.get(name) {
                 scan.shadowed.push((path.clone(), winner.clone()));
                 continue;

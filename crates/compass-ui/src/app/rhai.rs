@@ -90,6 +90,7 @@ impl LauncherApp {
                 Task::none()
             }
             Message::RhaiScriptsLoaded(Err(reason)) => {
+                self.listed.rhai = None;
                 tracing::debug!(%reason, "could not list Rhai scripts");
                 Task::none()
             }

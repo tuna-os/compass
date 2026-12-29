@@ -1064,7 +1064,12 @@ fn all_responses() -> Vec<Response> {
                 ..Default::default()
             }],
         },
-        Response::CatalogGeneration { generation: 3 },
+        Response::CatalogGeneration {
+            generation: 3,
+            shortcuts: 4,
+            scripts: 5,
+            rhai: 6,
+        },
         Response::DefaultApps {
             apps: vec![compass_ipc::DefaultAppEntry {
                 id: "firefox.desktop".into(),

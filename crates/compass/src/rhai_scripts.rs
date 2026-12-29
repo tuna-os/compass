@@ -242,7 +242,7 @@ impl RhaiScripts {
 
         let (rebuilt, removed, items) = {
             let mut scripts = self.lock();
-            // Said once per breakage, not on every rescan (every summon).
+            // Said once per breakage, not on every rescan.
             let failed: BTreeMap<PathBuf, String> = scan
                 .failed
                 .iter()

@@ -358,6 +358,15 @@ enum Page {
     StoreIntro(crate::compass_pages::StoreIntroPage),
 }
 
+/// Per list, the engine's stamp when it was last asked for; `None` asks
+/// again at the next summon.
+#[derive(Debug, Default)]
+struct ListStamps {
+    shortcuts: Option<u64>,
+    scripts: Option<u64>,
+    rhai: Option<u64>,
+}
+
 /// The launcher application state.
 pub struct LauncherApp {
     /// The application index.
@@ -365,6 +374,8 @@ pub struct LauncherApp {
     /// The engine's catalog generation this index was last brought up to;
     /// see [`crate::backend::ApplicationBackend::catalog_generation`].
     catalog_generation: u64,
+    /// The stamps the lists were last asked for at.
+    listed: ListStamps,
     /// Current query text.
     query: String,
     /// Ranked results: applications as indices into `app_index.items()`,
@@ -809,6 +820,7 @@ impl LauncherApp {
         Self {
             app_index,
             catalog_generation: 0,
+            listed: ListStamps::default(),
             query: String::new(),
             results: Vec::new(),
             calculator: None,

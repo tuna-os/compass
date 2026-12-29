@@ -24,6 +24,19 @@ mod windows;
 /// An asynchronous backend operation, without a socket dependency in the UI.
 pub type BackendFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
 
+/// The answer to [`ApplicationBackend::catalog_generation`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Generations {
+    /// Rescans of the applications and extensions.
+    pub catalog: u64,
+    /// The shortcut list's stamp.
+    pub shortcuts: u64,
+    /// The script commands' stamp.
+    pub scripts: u64,
+    /// The Rhai scripts' stamp.
+    pub rhai: u64,
+}
+
 /// The shared application catalog's ranking and successful-launch history.
 pub trait ApplicationBackend: std::fmt::Debug + Send + Sync {
     /// Return root-item ENTRYPOINT ids in presentation order.
@@ -173,10 +186,9 @@ pub trait ApplicationBackend: std::fmt::Debug + Send + Sync {
         Box::pin(async { Err(NEEDS_ENGINE.to_owned()) })
     }
 
-    /// How many times the engine has rescanned its catalog because an
-    /// application or extension directory changed. A window whose last
-    /// answer differs scans its own copy again.
-    fn catalog_generation(&self) -> BackendFuture<'_, u64> {
+    /// Where the engine's catalog and lists stand, so a window scans or
+    /// lists again only what differs from its last answer.
+    fn catalog_generation(&self) -> BackendFuture<'_, Generations> {
         Box::pin(async { Err(NEEDS_ENGINE.to_owned()) })
     }
 

@@ -439,13 +439,23 @@ impl ApplicationBackend for DaemonBackend {
         self.set_default_app(kind, id)
     }
 
-    fn catalog_generation(&self) -> BackendFuture<'_, u64> {
+    fn catalog_generation(&self) -> BackendFuture<'_, compass_ui::backend::Generations> {
         Box::pin(async move {
             match self
                 .ask(Request::CatalogGeneration, "Asking what changed")
                 .await?
             {
-                compass_ipc::Response::CatalogGeneration { generation } => Ok(generation),
+                compass_ipc::Response::CatalogGeneration {
+                    generation,
+                    shortcuts,
+                    scripts,
+                    rhai,
+                } => Ok(compass_ui::backend::Generations {
+                    catalog: generation,
+                    shortcuts,
+                    scripts,
+                    rhai,
+                }),
                 other => Err(format!("Unexpected answer from the engine: {other:?}")),
             }
         })

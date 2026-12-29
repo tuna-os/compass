@@ -51,6 +51,7 @@ pub mod indexer_watch;
 pub mod input_server;
 pub(crate) mod interface;
 pub mod ipc;
+pub mod list_stamp;
 pub mod login_start_cmd;
 pub mod logs;
 pub mod notification_icon;
