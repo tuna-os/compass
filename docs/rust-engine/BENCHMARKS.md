@@ -51,9 +51,12 @@ engine runs TypeScript extensions. The measurements are:
 | Keystroke to frame | `wtype fire` until the first changed screenshot outside those rows |
 | Idle / after-search memory | the summed `smaps_rollup` RSS and PSS of every process carrying the run's environment tag, so detached helpers count. Taken 5 s after the first frame, and again 1 s after the typed frame settles |
 | Threads, processes, shared objects | from `/proc` at idle, over the same process set |
+| Summon (Compass only) | after those, the resident launcher is hidden and shown again 10 times in each run: from spawning `compass show` until the first screenshot that differs from the empty output. `report.json` has every sample, p50 and p95 under `summon` |
+| Summon client spawn (Compass only) | from spawning `compass show` until that process exits, which it does once the engine has acknowledged the request. It is part of the summon figure, not added to it |
 | Warm IPC ping | after the cold starts, both engines are started once and left idle, and `head-to-head` (`compass-testkit`) pings both over persistent sockets: 1,000 samples after 100 warm-ups, alternating AB/BA, once per run. Its median excludes connection setup and process spawn |
 
-One screenshot takes a median of 16 ms, so that is the time resolution of the frame metrics.
+One screenshot takes a median of 16 ms, so that is the time resolution of the frame metrics,
+summon included.
 
 `perf.yaml` runs this on a hosted runner for every pull request, every push to `main` and every six
 hours. Its `upstream-gate` job holds five of these actions to no worse than upstream: the warm ping,
@@ -160,7 +163,8 @@ The earlier head-to-head ping measurement, over persistent sockets, is in
   will come from.
 - **The same run on a GPU and on GNOME** (Mutter, portals, the Shell extension). Everything above
   used llvmpipe on wlroots. The VM tier boots GNOME but does not time upstream.
-- **Summon latency** (resident, hidden to shown) for both. Only cold start is timed here.
+- **Summon latency on a GPU and GNOME**, and **upstream's** on any machine. Compass's is timed on
+  Sway with llvmpipe by every run (`report.json`, `summon`); no run of it is quoted on this page yet.
 - **Peak memory with extensions running**, for both. Neither engine ran TypeScript extensions.
 - **Root search over IPC on the same index**. Unmodified upstream has no `rootQuery` endpoint;
   [HEAD-TO-HEAD.md](./HEAD-TO-HEAD.md) has the instrumented-build route.
