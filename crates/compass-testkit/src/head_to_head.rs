@@ -13,6 +13,7 @@ use tokio::net::UnixStream;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_FRAME: usize = 16 * 1024 * 1024;
+const MEMORY_ATTEMPTS: usize = 5;
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -196,6 +197,28 @@ struct Memory {
 }
 
 fn memory(roots: &[u32]) -> Result<Memory> {
+    memory_from(roots, |path| std::fs::read_to_string(path))
+}
+
+fn memory_from(
+    roots: &[u32],
+    mut read: impl FnMut(&str) -> std::io::Result<String>,
+) -> Result<Memory> {
+    // A descendant can exit between being listed and being read. Such a reading is
+    // discarded whole and the tree is listed again; it is never summed in part.
+    for _ in 1..MEMORY_ATTEMPTS {
+        match snapshot(roots, &mut read) {
+            Err(error) if error.is::<std::io::Error>() => {}
+            result => return result,
+        }
+    }
+    snapshot(roots, &mut read)
+}
+
+fn snapshot(
+    roots: &[u32],
+    read: &mut impl FnMut(&str) -> std::io::Result<String>,
+) -> Result<Memory> {
     let mut pids: BTreeSet<_> = roots.iter().copied().collect();
     // Scan PPid instead of only /task/<leader>/children: any thread may spawn.
     let mut parents = Vec::new();
@@ -235,8 +258,14 @@ fn memory(roots: &[u32]) -> Result<Memory> {
     };
     for pid in &result.pids {
         let path = format!("/proc/{pid}/smaps_rollup");
-        let contents = std::fs::read_to_string(&path)
-            .with_context(|| format!("read {path}; missing processes are not zero memory"))?;
+        let contents = read(&path).with_context(|| {
+            let kind = if roots.contains(pid) {
+                "declared root"
+            } else {
+                "descendant"
+            };
+            format!("read {path} of a {kind}; missing processes are not zero memory")
+        })?;
         let field = |key: &str| -> Result<u64> {
             contents
                 .lines()
@@ -418,6 +447,30 @@ mod tests {
         let reading = memory(&[std::process::id()]).expect("own memory");
         assert!(reading.rss_kib >= reading.pss_kib);
         assert!(memory(&[u32::MAX]).is_err());
+    }
+
+    #[test]
+    fn memory_rescans_when_a_descendant_exits_but_not_past_an_exited_root() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .expect("child");
+        let pid = child.id();
+        let own_path = format!("/proc/{pid}/smaps_rollup");
+        // The child exits after the tree was listed and before its memory is read.
+        let reading = memory_from(&[std::process::id()], |path| {
+            if path == own_path {
+                child.kill().expect("kill");
+                child.wait().expect("reap");
+            }
+            std::fs::read_to_string(path)
+        })
+        .expect("the tree without the exited descendant");
+        child.wait().expect("reaped");
+        assert!(!reading.pids.contains(&pid));
+        assert!(reading.rss_kib > 0);
+        let error = memory(&[pid]).expect_err("a declared root that exited");
+        assert!(format!("{error:#}").contains("declared root"), "{error:#}");
     }
 
     #[tokio::test]

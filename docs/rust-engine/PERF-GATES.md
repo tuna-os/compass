@@ -251,6 +251,9 @@ have recorded it, and their p50 spread gives a tolerance (4 × the relative scal
 timing than screenshots first. The p95 of 50 samples rests on its three slowest, so it would stay
 recorded.
 
+The launcher's own `summon_draw_ms` and `summon_painted_ms` (the frame after the first, so the
+first paint is inside) are recorded by Tier 2's `session.sh` and gate nothing either.
+
 ### A point, and its series
 
 One point per action and run. Its `value` is Compass's median. Its `upstream` field holds
