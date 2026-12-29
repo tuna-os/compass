@@ -731,7 +731,7 @@ impl Launcher {
             launcher.send(Message::Opened(id));
             // The surface has the keyboard from its first frame. On a layer
             // surface Rune reports no loss, so `false` never arrives there; on
-            // a toplevel `on_window_focus` sends `false` when focus leaves.
+            // a toplevel `on_window_focus` tracks focus changes as they arrive.
             launcher.send(Message::WindowFocusChanged(true));
             launcher.send(Message::FrameDrawn);
         }));
@@ -1014,10 +1014,8 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
     // gain is sent once the first frame is up.
     let around = if launcher.backing == Backing::Toplevel {
         around.on_window_focus(|launcher: &mut Launcher, focused: bool, tx: &mut Tx| {
-            if !focused {
-                launcher.send(Message::WindowFocusChanged(false));
-                launcher.finish(tx);
-            }
+            launcher.send(Message::WindowFocusChanged(focused));
+            launcher.finish(tx);
         })
     } else {
         around

@@ -600,3 +600,27 @@ fn losing_window_focus_closes_only_the_toplevel_launcher() {
         "layer surface ignores window focus loss"
     );
 }
+
+#[test]
+fn toggling_a_refocused_toplevel_launcher_hides_it() {
+    let mut world = shown_closing_on_focus_loss_on(false, Backing::Toplevel);
+    world.until("opened", |world| {
+        world.compositor.overlay().on_screen && !world.runtime.state.app().is_awaiting()
+    });
+    assert_eq!(world.outcomes.try_recv(), Ok(UiOutcome::Shown));
+
+    world.runtime.window_focus(true);
+    world.runtime.frame(0.1);
+    world.runtime.window_focus(false);
+    world.runtime.frame(0.1);
+    world.runtime.window_focus(true);
+    world.runtime.frame(0.1);
+    world.deliver();
+
+    world.runtime.state.command(UiCommand::Toggle);
+    world.until("toggle answered", |world| {
+        !world.runtime.state.app().is_awaiting()
+    });
+    assert!(!world.compositor.overlay().on_screen);
+    assert_eq!(world.outcomes.try_recv(), Ok(UiOutcome::Hidden));
+}
