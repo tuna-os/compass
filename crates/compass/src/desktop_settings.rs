@@ -14,7 +14,12 @@
 //! before the session bus or portal backend is ready, the window opens after at
 //! most one budget (or sooner when the bus fails immediately) and all followed
 //! links catch up together once the portal comes up.
+//!
+//! That budget is only spent without a cache. Every portal answer is kept in
+//! `$XDG_CACHE_HOME/compass/`, and the next window is drawn from it at once; the
+//! watcher then corrects whatever changed in between over the same links.
 
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -26,11 +31,18 @@ use compass_ui::interface::{InterfaceChange, InterfaceLink, InterfaceSender};
 use compass_ui::typography::{TypographyLink, TypographySender};
 use futures_util::future::{FutureExt, LocalBoxFuture};
 use futures_util::stream::{self, StreamExt};
+use serde::{Deserialize, Serialize};
 
 use crate::appearance::ColorMode;
 
 /// How long the window waits for the first portal read before drawing anyway.
 const FIRST_READ_BUDGET: Duration = Duration::from_millis(250);
+
+/// Where the last portal answer is kept, under `$XDG_CACHE_HOME`.
+const CACHE_FILE: &str = "compass/desktop-settings.json";
+
+/// Far above any real cache; a larger file is not one of ours.
+const MAX_CACHE_BYTES: u64 = 64 * 1024;
 
 /// Waits between attempts to reach the Settings portal.
 ///
@@ -68,6 +80,72 @@ pub(crate) struct DesktopSettings {
     pub interface_link: Option<InterfaceLink>,
 }
 
+/// What the portal last said, so the next window can start from it.
+///
+/// Only what was followed is recorded: a fixed color mode or a configured font
+/// must not replace what is remembered of the desktop.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+struct Cached {
+    dark: Option<bool>,
+    font: Option<CachedFont>,
+    accent: Option<String>,
+    text_scale: Option<f32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct CachedFont {
+    family: Option<String>,
+    size: Option<f32>,
+}
+
+impl Cached {
+    fn load(path: &Path) -> Option<Self> {
+        let bytes = compass_core::file_read::read(path, MAX_CACHE_BYTES).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    /// Written beside the target and renamed over it, so a reader never sees half.
+    fn store(&self, path: &Path) -> std::io::Result<()> {
+        let dir = path.parent().unwrap_or(Path::new("."));
+        std::fs::create_dir_all(dir)?;
+        let mut file = tempfile::NamedTempFile::new_in(dir)?;
+        serde_json::to_writer(&mut file, self)?;
+        file.persist(path)?;
+        Ok(())
+    }
+
+    /// The first frame, if everything this window follows is remembered.
+    fn snapshot(
+        &self,
+        fixed_appearance: Option<Appearance>,
+        configured_font: Option<&str>,
+    ) -> Option<InitialSnapshot> {
+        let appearance = match fixed_appearance {
+            Some(fixed) => fixed,
+            None if self.dark? => Appearance::Dark,
+            None => Appearance::Light,
+        };
+        let (font_family, font_size) = match configured_font {
+            Some(family) => (Some(family.to_owned()), None),
+            None => {
+                let font = self.font.clone()?;
+                (font.family, font.size)
+            }
+        };
+        Some(InitialSnapshot {
+            appearance,
+            font_family,
+            font_size,
+            accent: AccentColor::from_name(self.accent.as_deref()?),
+            text_scale: self.text_scale,
+        })
+    }
+}
+
+fn accent_name(accent: AccentColor) -> String {
+    format!("{accent:?}").to_ascii_lowercase()
+}
+
 #[derive(Debug, Clone)]
 struct InitialSnapshot {
     appearance: Appearance,
@@ -93,9 +171,29 @@ struct PumpContext {
     appearance_sender: Option<AppearanceSender>,
     typography_sender: Option<TypographySender>,
     interface_sender: Option<InterfaceSender>,
+    cache_path: Option<PathBuf>,
+    cached: Cached,
+    /// The window started from [`Cached`], so the answer must also undo values
+    /// that have since gone back to their defaults.
+    from_cache: bool,
+    answered: bool,
 }
 
 impl PumpContext {
+    fn remember(&mut self, change: impl FnOnce(&mut Cached)) {
+        let mut next = self.cached.clone();
+        change(&mut next);
+        if next == self.cached {
+            return;
+        }
+        if let Some(path) = &self.cache_path
+            && let Err(error) = next.store(path)
+        {
+            tracing::debug!(%error, "could not cache the desktop settings");
+        }
+        self.cached = next;
+    }
+
     fn dismiss_first(&mut self) {
         if let Some(first) = self.first.take() {
             let _ = first.try_send(None);
@@ -112,6 +210,22 @@ impl PumpContext {
         if let Some(first) = self.first.take() {
             let _ = first.try_send(Some(snapshot.clone()));
         }
+        self.answered = true;
+        let follows_appearance = self.fixed_appearance.is_none();
+        let follows_font = self.configured_font.is_none();
+        self.remember(|cached| {
+            if follows_appearance {
+                cached.dark = Some(snapshot.appearance == Appearance::Dark);
+            }
+            if follows_font {
+                cached.font = Some(CachedFont {
+                    family: snapshot.font_family.clone(),
+                    size: snapshot.font_size,
+                });
+            }
+            cached.accent = Some(accent_name(snapshot.accent));
+            cached.text_scale = snapshot.text_scale;
+        });
         // Always forward on the live senders too: if the main thread timed out
         // and dropped `first_rx` just as `try_send` ran, the window drew the
         // fallback and these sends are what correct it.
@@ -120,27 +234,52 @@ impl PumpContext {
         {
             self.appearance_sender = None;
         }
-        if let Some(family) = snapshot.font_family
+        // An empty family is the window's spelling of "the default".
+        if let Some(family) = snapshot
+            .font_family
+            .or_else(|| self.from_cache.then(String::new))
             && let Some(sender) = &self.typography_sender
             && sender.send(family).is_err()
         {
             self.typography_sender = None;
         }
-        if let Some(sender) = &self.interface_sender {
-            if sender
-                .send(InterfaceChange::Accent(snapshot.accent))
-                .is_err()
-            {
-                self.interface_sender = None;
-            } else if let Some(factor) = snapshot.text_scale
-                && sender.send(InterfaceChange::TextScale(factor)).is_err()
-            {
-                self.interface_sender = None;
-            }
+        let text_scale = snapshot.text_scale.or(self.from_cache.then_some(1.0));
+        let changes = [
+            Some(InterfaceChange::Accent(snapshot.accent)),
+            text_scale.map(InterfaceChange::TextScale),
+            (self.from_cache && follows_font)
+                .then_some(InterfaceChange::FontPoints(snapshot.font_size)),
+        ];
+        for change in changes.into_iter().flatten() {
+            self.send_interface(change);
+        }
+    }
+
+    fn send_interface(&mut self, change: InterfaceChange) {
+        if let Some(sender) = &self.interface_sender
+            && sender.send(change).is_err()
+        {
+            self.interface_sender = None;
         }
     }
 
     fn forward_event(&mut self, event: WatchEvent) {
+        self.remember(|cached| match &event {
+            WatchEvent::Appearance(appearance) => {
+                cached.dark = Some(*appearance == Appearance::Dark);
+            }
+            WatchEvent::Font(description) => {
+                let (family, size) = parse_font_parts(description);
+                cached.font = Some(CachedFont { family, size });
+            }
+            WatchEvent::Interface(InterfaceChange::Accent(accent)) => {
+                cached.accent = Some(accent_name(*accent));
+            }
+            WatchEvent::Interface(InterfaceChange::TextScale(factor)) => {
+                cached.text_scale = Some(*factor);
+            }
+            WatchEvent::Interface(InterfaceChange::FontPoints(_)) => {}
+        });
         match event {
             WatchEvent::Appearance(appearance) => {
                 if let Some(sender) = &self.appearance_sender
@@ -157,13 +296,7 @@ impl PumpContext {
                     self.typography_sender = None;
                 }
             }
-            WatchEvent::Interface(change) => {
-                if let Some(sender) = &self.interface_sender
-                    && sender.send(change).is_err()
-                {
-                    self.interface_sender = None;
-                }
-            }
+            WatchEvent::Interface(change) => self.send_interface(change),
         }
     }
 }
@@ -171,14 +304,17 @@ impl PumpContext {
 /// Start following the desktop's Settings portal for appearance, typography,
 /// accent colour, and text scaling.
 ///
-/// Returns the first-frame values (within [`FIRST_READ_BUDGET`], falling back
-/// to `gsettings` and documented defaults) and the links later changes arrive on.
+/// Returns the first-frame values and the links later changes arrive on. The
+/// values are the cached last answer, without waiting; failing that, the
+/// portal's within [`FIRST_READ_BUDGET`], then `gsettings` and documented
+/// defaults.
 pub(crate) fn follow(color_mode: ColorMode, configured_font: Option<String>) -> DesktopSettings {
     follow_with_config(
         color_mode,
         configured_font,
         PortalConfig::default(),
         FIRST_READ_BUDGET,
+        compass_core::xdg_dirs::cache_home().map(|dir| dir.join(CACHE_FILE)),
     )
 }
 
@@ -187,6 +323,7 @@ fn follow_with_config(
     configured_font: Option<String>,
     config: PortalConfig,
     budget: Duration,
+    cache_path: Option<PathBuf>,
 ) -> DesktopSettings {
     follow_with_pump(
         color_mode,
@@ -194,6 +331,7 @@ fn follow_with_config(
         config,
         budget,
         &RETRY_DELAYS,
+        cache_path,
         |context| pump_once(context).boxed_local(),
     )
 }
@@ -204,6 +342,7 @@ fn follow_with_pump<F>(
     config: PortalConfig,
     budget: Duration,
     delays: &'static [Duration],
+    cache_path: Option<PathBuf>,
     mut attempt: F,
 ) -> DesktopSettings
 where
@@ -227,6 +366,12 @@ where
     let (interface_link, interface_sender) = InterfaceLink::new();
     let (first_tx, first_rx) = mpsc::sync_channel::<Option<InitialSnapshot>>(1);
     let thread_configured_font = configured_font.clone();
+    let stored = cache_path
+        .as_deref()
+        .and_then(Cached::load)
+        .unwrap_or_default();
+    let cached = stored.snapshot(fixed_appearance, configured_font.as_deref());
+    let from_cache = cached.is_some();
 
     // Its own thread and its own runtime: `compass ui` runs Iced on the main
     // thread before any runtime exists (ADR-0011), so there is nothing here to
@@ -249,17 +394,30 @@ where
                 config,
                 fixed_appearance,
                 configured_font: thread_configured_font,
-                first: Some(first_tx),
+                first: (!from_cache).then_some(first_tx),
                 appearance_sender,
                 typography_sender,
                 interface_sender: Some(interface_sender),
+                cache_path,
+                cached: stored,
+                from_cache,
+                answered: false,
             };
             runtime.block_on(retry_until(delays, &mut context, &mut attempt));
+            // No portal stands behind the cache any more (another session,
+            // say): drop it rather than draw it forever.
+            if !context.answered
+                && !context.all_senders_closed()
+                && let Some(path) = &context.cache_path
+            {
+                let _ = std::fs::remove_file(path);
+            }
         });
 
     if let Err(error) = spawned {
         tracing::warn!(%error, "could not start the desktop-settings watcher");
-        let fallback = fallback_snapshot(fixed_appearance, configured_font.as_deref());
+        let fallback = cached
+            .unwrap_or_else(|| fallback_snapshot(fixed_appearance, configured_font.as_deref()));
         return DesktopSettings {
             appearance: fallback.appearance,
             appearance_link: None,
@@ -272,10 +430,10 @@ where
         };
     }
 
-    let initial = match first_rx.recv_timeout(budget) {
+    let initial = cached.unwrap_or_else(|| match first_rx.recv_timeout(budget) {
         Ok(Some(snapshot)) => snapshot,
         Ok(None) | Err(_) => fallback_snapshot(fixed_appearance, configured_font.as_deref()),
-    };
+    });
 
     DesktopSettings {
         appearance: initial.appearance,
@@ -619,6 +777,7 @@ mod tests {
             Some("Inter".to_owned()),
             unreachable.clone(),
             Duration::from_millis(20),
+            None,
         );
         assert_eq!(light.appearance, Appearance::Light);
         assert!(light.appearance_link.is_none());
@@ -632,6 +791,7 @@ mod tests {
             Some("Inter".to_owned()),
             unreachable,
             Duration::from_millis(20),
+            None,
         );
         assert_eq!(dark.appearance, Appearance::Dark);
         assert!(dark.appearance_link.is_none());
@@ -665,6 +825,10 @@ mod tests {
             appearance_sender: Some(app_tx),
             typography_sender: Some(typo_tx),
             interface_sender: Some(iface_tx),
+            cache_path: None,
+            cached: Cached::default(),
+            from_cache: false,
+            answered: false,
         };
 
         // First attempt failed at autostart and dismissed `first_rx`.
@@ -741,8 +905,13 @@ mod tests {
             .with_call_timeout(Duration::from_millis(500));
 
         // No bus yet: the first attempt fails and the window draws the fallback.
-        let mut settings =
-            follow_with_config(ColorMode::System, None, config, Duration::from_millis(50));
+        let mut settings = follow_with_config(
+            ColorMode::System,
+            None,
+            config,
+            Duration::from_millis(50),
+            None,
+        );
         let mut app = settings
             .appearance_link
             .take()
@@ -835,6 +1004,7 @@ mod tests {
             PortalConfig::default(),
             Duration::from_millis(200),
             &DELAYS,
+            None,
             move |context| {
                 let attempts = std::sync::Arc::clone(&attempts_in_thread);
                 async move {
@@ -900,6 +1070,201 @@ mod tests {
         assert_eq!(t2.as_deref(), Some("Cantarell"));
         assert_eq!(i1, Some(InterfaceChange::Accent(AccentColor::Purple)));
         assert!(matches!(i2, Some(InterfaceChange::TextScale(f)) if (f - 1.5).abs() < 1e-6));
+    }
+
+    fn stale_cache(dir: &std::path::Path) -> PathBuf {
+        let path = dir.join(CACHE_FILE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            r#"{"dark":true,"font":{"family":"Old Sans","size":14.0},"accent":"teal","text_scale":1.5}"#,
+        )
+        .unwrap();
+        path
+    }
+
+    /// The portal's answer in these tests: every key back at its default.
+    fn defaults() -> InitialSnapshot {
+        InitialSnapshot {
+            appearance: Appearance::Light,
+            font_family: None,
+            font_size: None,
+            accent: AccentColor::Blue,
+            text_scale: None,
+        }
+    }
+
+    fn follow_delayed_portal(
+        color_mode: ColorMode,
+        configured_font: Option<String>,
+        cache: PathBuf,
+        delay: Duration,
+    ) -> DesktopSettings {
+        follow_with_pump(
+            color_mode,
+            configured_font,
+            PortalConfig::default(),
+            Duration::from_secs(5),
+            &[],
+            Some(cache),
+            move |context| {
+                async move {
+                    tokio::time::sleep(delay).await;
+                    let mut answer = defaults();
+                    answer.appearance = context.fixed_appearance.unwrap_or(answer.appearance);
+                    answer.font_family = context.configured_font.clone();
+                    context.send_initial(answer);
+                    true
+                }
+                .boxed_local()
+            },
+        )
+    }
+
+    fn drain<T>(mut updates: tokio::sync::mpsc::UnboundedReceiver<T>) -> Vec<T> {
+        let mut got = Vec::new();
+        while let Some(value) = updates.blocking_recv() {
+            got.push(value);
+        }
+        got
+    }
+
+    #[test]
+    fn every_accent_survives_the_cache() {
+        for accent in [
+            AccentColor::Blue,
+            AccentColor::Teal,
+            AccentColor::Green,
+            AccentColor::Yellow,
+            AccentColor::Orange,
+            AccentColor::Red,
+            AccentColor::Pink,
+            AccentColor::Purple,
+            AccentColor::Slate,
+        ] {
+            assert_eq!(AccentColor::from_name(&accent_name(accent)), accent);
+        }
+    }
+
+    /// Property (#658): a warm cache is drawn without waiting for the portal.
+    #[test]
+    fn a_warm_cache_is_drawn_without_waiting_for_a_delayed_portal() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = stale_cache(dir.path());
+        let started = std::time::Instant::now();
+        let settings =
+            follow_delayed_portal(ColorMode::System, None, cache, Duration::from_millis(500));
+        assert!(started.elapsed() < Duration::from_millis(50));
+        assert_eq!(settings.appearance, Appearance::Dark);
+        assert_eq!(settings.font_family.as_deref(), Some("Old Sans"));
+        assert_eq!(settings.font_size, Some(14.0));
+        assert_eq!(settings.accent, AccentColor::Teal);
+        assert_eq!(settings.text_scale, Some(1.5));
+    }
+
+    /// Property: whatever the cache held, the portal's answer replaces it on
+    /// the window and on disk, including values that returned to the default.
+    #[test]
+    fn a_late_portal_answer_corrects_a_stale_cache_on_the_links_and_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = stale_cache(dir.path());
+        let delay = Duration::from_millis(100);
+        let settings = follow_delayed_portal(ColorMode::System, None, cache.clone(), delay);
+
+        let app = settings.appearance_link.unwrap().take_updates().unwrap();
+        let typo = settings.typography_link.unwrap().take_updates().unwrap();
+        let iface = settings.interface_link.unwrap().take_updates().unwrap();
+        assert_eq!(drain(app), [Appearance::Light]);
+        assert_eq!(drain(typo), [String::new()]);
+        assert_eq!(
+            drain(iface),
+            [
+                InterfaceChange::Accent(AccentColor::Blue),
+                InterfaceChange::TextScale(1.0),
+                InterfaceChange::FontPoints(None),
+            ]
+        );
+
+        let next = follow_delayed_portal(ColorMode::System, None, cache, delay);
+        assert_eq!(next.appearance, Appearance::Light);
+        assert_eq!(next.font_family, None);
+        assert_eq!(next.font_size, None);
+        assert_eq!(next.accent, AccentColor::Blue);
+        assert_eq!(next.text_scale, None);
+    }
+
+    /// Property: a fixed color mode and a configured font beat the cache, and
+    /// do not overwrite what it remembers of the desktop.
+    #[test]
+    fn configured_choices_win_over_the_cache_and_leave_it_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = stale_cache(dir.path());
+        let settings = follow_delayed_portal(
+            ColorMode::Light,
+            Some("Inter".to_owned()),
+            cache.clone(),
+            Duration::ZERO,
+        );
+        assert_eq!(settings.appearance, Appearance::Light);
+        assert_eq!(settings.font_family.as_deref(), Some("Inter"));
+        assert_eq!(settings.font_size, None);
+        drain(settings.interface_link.unwrap().take_updates().unwrap());
+
+        let next = follow_delayed_portal(ColorMode::System, None, cache, Duration::ZERO);
+        assert_eq!(next.appearance, Appearance::Dark);
+        assert_eq!(next.font_family.as_deref(), Some("Old Sans"));
+    }
+
+    /// Property: the cache is read with a cap, so an oversized file is not one.
+    #[test]
+    fn an_oversized_cache_is_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = stale_cache(dir.path());
+        let mut contents = std::fs::read(&cache).unwrap();
+        contents.resize(1024 * 1024, b' ');
+        std::fs::write(&cache, contents).unwrap();
+        assert_eq!(Cached::load(&cache), None);
+    }
+
+    /// Property: without a usable cache the window still waits for the portal.
+    #[test]
+    fn a_missing_or_corrupt_cache_still_follows_the_portal() {
+        for contents in [None, Some("{not json"), Some("{}")] {
+            let dir = tempfile::tempdir().unwrap();
+            let cache = dir.path().join(CACHE_FILE);
+            if let Some(contents) = contents {
+                std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
+                std::fs::write(&cache, contents).unwrap();
+            }
+            let settings = follow_delayed_portal(
+                ColorMode::System,
+                None,
+                cache.clone(),
+                Duration::from_millis(20),
+            );
+            assert_eq!(settings.accent, AccentColor::Blue);
+            assert_eq!(settings.appearance, Appearance::Light);
+            drain(settings.interface_link.unwrap().take_updates().unwrap());
+            assert!(Cached::load(&cache).is_some());
+        }
+    }
+
+    /// Property: a cache no portal stands behind does not outlive the retries.
+    #[test]
+    fn a_cache_is_dropped_once_the_portal_never_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = stale_cache(dir.path());
+        let settings = follow_with_pump(
+            ColorMode::System,
+            None,
+            PortalConfig::default(),
+            Duration::from_secs(5),
+            &[Duration::ZERO],
+            Some(cache.clone()),
+            |_| async { false }.boxed_local(),
+        );
+        drain(settings.interface_link.unwrap().take_updates().unwrap());
+        assert!(!cache.exists());
     }
 
     #[test]
