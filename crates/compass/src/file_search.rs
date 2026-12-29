@@ -31,8 +31,11 @@ use crate::indexer_service::WireCategory;
 pub const INDEXER_UNAVAILABLE: &str = "file search is unavailable: the file indexer is not \
                                        running (it is turned off, or not installed)";
 
-/// How long a search that had to start the helper waits for it to be ready.
-const WAKE_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long a search waits for a helper that is still starting.
+pub(crate) const WAKE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// How long a query may wait on an indexer that has started.
+pub(crate) const FILE_SEARCH_TIMEOUT: Duration = Duration::from_millis(1500);
 
 /// A heading and the files under it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,8 +53,6 @@ pub struct FileSearch {
     settings: Mutex<Option<IndexingSettings>>,
     /// Whether the helper's start is still deferred (see [`crate::warm_up`]).
     held: AtomicBool,
-    /// Makes concurrent first searches wait for the one starting the helper.
-    waking: Mutex<()>,
 }
 
 impl Default for FileSearch {
@@ -60,7 +61,6 @@ impl Default for FileSearch {
             indexer: IndexerClient::new(),
             settings: Mutex::new(None),
             held: AtomicBool::new(false),
-            waking: Mutex::new(()),
         }
     }
 }
@@ -92,30 +92,31 @@ impl FileSearch {
     }
 
     /// Ends the deferral, starting the helper if indexing is enabled.
-    /// Returns whether this call started it.
-    pub fn release(&self) -> bool {
+    pub fn release(&self) {
         let applied = self.settings.lock().unwrap_or_else(PoisonError::into_inner);
-        if !self.held.swap(false, Ordering::SeqCst) {
-            return false;
-        }
-        let enabled = applied.as_ref().is_some_and(|settings| settings.enabled);
-        if enabled {
-            self.indexer.start();
-        }
-        enabled
-    }
-
-    /// For a caller about to use the index: ends the deferral and, if that
-    /// started the helper, waits for it to be ready. Blocking.
-    pub fn wake(&self) {
-        let _waking = self.waking.lock().unwrap_or_else(PoisonError::into_inner);
-        if !self.release() {
+        if !self.held.load(Ordering::SeqCst) {
             return;
         }
+        if applied.as_ref().is_some_and(|settings| settings.enabled) {
+            self.indexer.start();
+        }
+        // After the start, so `start_pending` never sees neither.
+        self.held.store(false, Ordering::SeqCst);
+    }
+
+    /// For a caller about to use the index: ends the deferral and waits for a
+    /// helper that is still starting, whoever started it. Blocking.
+    pub fn wake(&self) {
+        self.release();
         let deadline = Instant::now() + WAKE_TIMEOUT;
-        while !self.index_available() && Instant::now() < deadline {
+        while self.indexer.is_starting() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    /// Whether [`wake`](Self::wake) may have a start to wait for.
+    pub(crate) fn start_pending(&self) -> bool {
+        self.held.load(Ordering::SeqCst) || self.indexer.is_starting()
     }
 
     /// Applies a settings snapshot to the existing helper, without rebuilding

@@ -9,8 +9,9 @@ client is exercised as well as its outgoing configuration.
 import json
 import os
 import sys
+import time
 
-from fake_indexer import read_frame, reply
+from fake_indexer import read_frame, reply, write_frame
 
 
 def record(**fields):
@@ -20,6 +21,9 @@ def record(**fields):
 
 def main():
     record(event="start")
+    # A helper that is slow to come up, or that refuses its configuration.
+    time.sleep(float(os.environ.get("COMPASS_TEST_INDEXER_DELAY", "0")))
+    reject = "COMPASS_TEST_INDEXER_REJECT" in os.environ
     config = {"paths": [], "excluded_paths": []}
     while True:
         msg = read_frame(sys.stdin.buffer)
@@ -30,7 +34,13 @@ def main():
         record(method=method, params=msg.get("params", {}))
         if method == "FileIndexer/configure":
             config = msg["params"]["config"]
-            reply(sys.stdout.buffer, msg["id"], None)
+            if reject:
+                write_frame(sys.stdout.buffer, {
+                    "jsonrpc": "2.0", "id": msg["id"],
+                    "error": {"code": -32603, "message": "rejected"},
+                })
+            else:
+                reply(sys.stdout.buffer, msg["id"], None)
         elif method == "FileIndexer/query":
             reply(sys.stdout.buffer, msg["id"], {
                 "matches": [

@@ -265,7 +265,7 @@ pub async fn fs_query(
     }
     let limit = i32::try_from(limit).unwrap_or(i32::MAX);
     let search = tokio::task::spawn_blocking(move || files.index_query(&query, limit, category));
-    match tokio::time::timeout(super::search::FILE_SEARCH_TIMEOUT, search).await {
+    match tokio::time::timeout(crate::file_search::FILE_SEARCH_TIMEOUT, search).await {
         Ok(Ok(rows)) => Response::Files {
             heading: String::new(),
             files: rows

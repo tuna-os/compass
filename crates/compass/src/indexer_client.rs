@@ -135,6 +135,9 @@ enum ConfigurationState {
 
 struct State {
     generation: u64,
+    /// Whether a first helper is still on its way up: neither acknowledged or
+    /// refused its configuration, nor died or failed to spawn.
+    starting: bool,
     stdin: Option<ChildStdin>,
     stdin_owner: Option<u64>,
     reader: Option<std::thread::JoinHandle<()>>,
@@ -159,6 +162,7 @@ impl IndexerClient {
                 want_running: AtomicBool::new(false),
                 state: Mutex::new(State {
                     generation: 0,
+                    starting: false,
                     stdin: None,
                     stdin_owner: None,
                     reader: None,
@@ -202,6 +206,30 @@ impl IndexerClient {
             .unwrap_or_else(PoisonError::into_inner)
             .stdin
             .is_some()
+    }
+
+    /// Whether the helper was started and has not yet settled. False again
+    /// once it answers its configuration either way, dies, or cannot be
+    /// spawned, so a crash's restart backoff is not a start to wait for.
+    #[must_use]
+    pub fn is_starting(&self) -> bool {
+        self.inner
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .starting
+    }
+
+    /// Ends the start of `generation`, unless a newer one replaced it.
+    fn settle_start(&self, generation: u64) {
+        let mut state = self
+            .inner
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if state.generation == generation {
+            state.starting = false;
+        }
     }
 
     /// Whether the current helper acknowledged its latest configuration.
@@ -262,6 +290,7 @@ impl IndexerClient {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             state.generation += 1;
+            state.starting = false;
             state.stdin = None;
             state.stdin_owner = None;
             state.reader.take()
@@ -369,6 +398,7 @@ impl IndexerClient {
         }
         let client = Arc::clone(self);
         let generation = state.generation;
+        state.starting = true;
         state.reader = Some(std::thread::spawn(move || client.supervise(generation)));
     }
 
@@ -400,6 +430,7 @@ impl IndexerClient {
                 break;
             }
             let status = self.route(stdout, child);
+            self.settle_start(generation);
             self.reset_configuration();
             self.interrupt_scans();
             self.fail_pending("the file indexer exited");
@@ -468,6 +499,9 @@ impl IndexerClient {
         if state.stdin_owner == Some(generation) {
             state.stdin = None;
             state.stdin_owner = None;
+        }
+        if state.generation == generation {
+            state.starting = false;
         }
         state.reader = None;
     }
@@ -561,7 +595,10 @@ impl IndexerClient {
             }
         };
         if let Some(id) = value.get("id").and_then(serde_json::Value::as_i64) {
-            if !self.complete_configuration(id, &value) {
+            if self.complete_configuration(id, &value) {
+                // Only the live helper's reader routes frames.
+                self.settle_start(self.current_generation());
+            } else {
                 self.complete_query(id, &value);
             }
         } else if let Some(method) = value.get("method").and_then(serde_json::Value::as_str) {
