@@ -16,10 +16,9 @@ all-features = true
 unmaintained = "all"
 yanked = "warn"
 #
-# All but one of the ignored advisories are unmaintained notices. The exception
-# is RUSTSEC-2026-0724, a vulnerability (see its entry). None has a
-# semver-compatible release that a lockfile bump can reach, so each goes when
-# the crate that pulls it in moves on.
+# All but two of the ignored advisories are unmaintained notices. The exceptions
+# are RUSTSEC-2026-0724 and RUSTSEC-2026-0733, vulnerabilities (see their
+# entries). Each entry says what it waits for.
 ignore = [
   # ttf-parser: used directly by compass and by Iced's text stack (fontdb,
   # cosmic-text). Goes when Iced moves to skrifa.
@@ -57,6 +56,12 @@ ignore = [
   # lockfile bump cannot reach it. Goes with the zbus 6 move.
   # https://rustsec.org/advisories/RUSTSEC-2026-0724
   { id = "RUSTSEC-2026-0724", reason = "VULNERABILITY (local denial of service, same-user peer only): zbus 5.19 stops reading on an unknown header field, fixed in zbus 6.9; zbus 5 is pinned by ksni, mundy, system-tray, accesskit_unix and atspi, plus ashpd, oo7 and notify-rust until bumped; review by 2027-01-01" },
+  # eventsource-stream 0.2.3 (the latest, no fixed release): panics on a stream
+  # that starts with a byte order mark. Not reachable here: compass-ai strips
+  # leading marks before the parser sees the body (sse.rs, strip_leading_bom),
+  # held by the BOM tests in compass-ai's tests/properties.rs.
+  # https://rustsec.org/advisories/RUSTSEC-2026-0733
+  { id = "RUSTSEC-2026-0733", reason = "VULNERABILITY, mitigated: compass-ai strips leading byte order marks before eventsource-stream 0.2.3 sees them; no fixed release; review by 2027-01-01" },
 ]
 
 [bans]
