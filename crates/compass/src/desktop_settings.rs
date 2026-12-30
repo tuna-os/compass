@@ -1094,6 +1094,9 @@ mod tests {
         }
     }
 
+    /// How long the window may wait for the portal in these tests.
+    const PORTAL_BUDGET: Duration = Duration::from_secs(5);
+
     fn follow_delayed_portal(
         color_mode: ColorMode,
         configured_font: Option<String>,
@@ -1104,7 +1107,7 @@ mod tests {
             color_mode,
             configured_font,
             PortalConfig::default(),
-            Duration::from_secs(5),
+            PORTAL_BUDGET,
             &[],
             Some(cache),
             move |context| {
@@ -1151,10 +1154,11 @@ mod tests {
     fn a_warm_cache_is_drawn_without_waiting_for_a_delayed_portal() {
         let dir = tempfile::tempdir().unwrap();
         let cache = stale_cache(dir.path());
+        // The portal answers long after the budget, so a window that waited for
+        // it at all took the whole budget. A tighter limit times the scheduler.
         let started = std::time::Instant::now();
-        let settings =
-            follow_delayed_portal(ColorMode::System, None, cache, Duration::from_millis(500));
-        assert!(started.elapsed() < Duration::from_millis(50));
+        let settings = follow_delayed_portal(ColorMode::System, None, cache, PORTAL_BUDGET * 12);
+        assert!(started.elapsed() < PORTAL_BUDGET);
         assert_eq!(settings.appearance, Appearance::Dark);
         assert_eq!(settings.font_family.as_deref(), Some("Old Sans"));
         assert_eq!(settings.font_size, Some(14.0));
