@@ -66,6 +66,12 @@ const SITES: &[Site] = &[
         why: "testkit compares against the reference binary; its name comes from the test",
     },
     Site {
+        path: "crates/compass-testkit/src/head_to_head.rs",
+        call: "Command::new(\"sleep\")",
+        builder: None,
+        why: "test fixture starts a fixed program, not text from outside the app",
+    },
+    Site {
         path: "crates/compass-testkit/src/parity.rs",
         call: "Command::new(binary);",
         builder: None,
