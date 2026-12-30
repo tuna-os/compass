@@ -25,12 +25,13 @@ class Compass < Formula
     system "./scripts/build-extension-runtime.sh"
     # One install per crate: `-p` cannot combine with the `--path` inside
     # `std_cargo_args` (cargo rejects it), and `brew audit` refuses
-    # `cargo build` outright. A shared target dir keeps the three installs
-    # from rebuilding dependencies three times. The layout below mirrors
+    # `cargo build` outright. A shared target dir keeps the installs
+    # from rebuilding dependencies each time. The layout below mirrors
     # scripts/packaging/install-rust-engine.sh, which stays the canonical
     # list of what an install contains.
     ENV["CARGO_TARGET_DIR"] = buildpath/"cargo-target"
     system "cargo", "install", *std_cargo_args(path: "crates/compass")
+    system "cargo", "install", *std_cargo_args(path: "crates/compass-client")
     system "cargo", "install", "--bin", "compass-sandbox-exec",
            *std_cargo_args(path: "crates/compass-sandbox")
     system "cargo", "install", *std_cargo_args(path: "crates/compass-input-server")

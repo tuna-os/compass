@@ -272,6 +272,20 @@ snapshot could not be fetched or decoded. Such a failure warns at the default lo
 launcher's stderr goes to these logs. A successful fetch logs nothing, so this is inferred from the
 missing warning; the logs do not positively record that the scan was skipped.
 
+## Thin client: warm `ping` (Compass only)
+
+`compass-client` answers `toggle`, `show`, `hide` and `ping` without loading the launcher
+([#660](https://github.com/tuna-os/compass/issues/660)). The figure recorded in
+[#664](https://github.com/tuna-os/compass/pull/664) is 50 warm `ping`s from a release
+`compass-client` against a debug engine, each timed from process spawn to exit:
+
+| Median | Max | Client binary |
+|---:|---:|---:|
+| 0.92 ms | 3.28 ms | 1.45 MB |
+
+`toggle` with a window attached was not measured, and neither was the cost of the Flatpak sandbox
+(`flatpak run --command=compass-client`).
+
 ## Still to measure
 
 - **Flatpak size**, for both. `flatpak` is not available in the measurement container, and

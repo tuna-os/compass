@@ -44,15 +44,17 @@ helpers="$destdir$libexecdir/compass"
 share="$root/share"
 app_id=org.tunaos.compass
 
-for bin in compass compass-file-indexer compass-sandbox-exec compass-browser-host; do
+for bin in compass compass-client compass-file-indexer compass-sandbox-exec compass-browser-host; do
   if [ ! -x "$bin_dir/$bin" ]; then
     echo "missing $bin_dir/$bin; build with:" >&2
-    echo "  cargo build --release --locked -p compass -p compass-sandbox -p compass-browser-host -p compass-input-server --bins" >&2
+    echo "  cargo build --release --locked -p compass -p compass-client -p compass-sandbox -p compass-browser-host -p compass-input-server --bins" >&2
     exit 1
   fi
 done
 
 install -Dm755 "$bin_dir/compass" "$root/bin/compass"
+# The thin client a key binding runs (#660); it hands the rest to the compass beside it.
+install -Dm755 "$bin_dir/compass-client" "$root/bin/compass-client"
 # Both helpers sit where the engine searches: ../libexec/compass or
 # ../lib/compass from bin/. compass-sandbox-exec confines the extension runtime
 # (Landlock + seccomp) and the engine refuses to run extensions without it.

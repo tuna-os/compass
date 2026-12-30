@@ -192,10 +192,11 @@ modules:
         if commit="$(git -c safe.directory='*' rev-parse HEAD)"; then
           export COMPASS_GIT_COMMIT="$commit"
         fi
-        cargo --offline build --release --locked -p compass -p compass-sandbox -p compass-browser-host --bins
+        cargo --offline build --release --locked -p compass -p compass-client -p compass-sandbox -p compass-browser-host --bins
       # The same install the AppImage, Arch and Nix packages run, so every output ships the
       # same files in the same places (Suite 5, scripts/packaging/smoke.sh, checks them):
       #   bin/compass
+      #   bin/compass-client                    the thin client a key binding runs
       #   libexec/compass/compass-sandbox-exec  confines the extension runtime (Landlock +
       #                                         seccomp); the engine refuses to run
       #                                         extensions without it
