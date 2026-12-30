@@ -1,6 +1,7 @@
 import argparse
 import json
 import pathlib
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -116,6 +117,30 @@ class WarmPingTests(unittest.TestCase):
             args = argparse.Namespace(runs=1, head_to_head=base / "head-to-head")
             compare.warm_ping(args, base, base, mock.Mock(), "wayland", "bus", identity)
         self.assertEqual(configs[0]["rust"]["process_roots"], [2, 3])
+
+    def test_a_failed_or_timed_out_head_to_head_run_quotes_its_log(self):
+        """The CI log must show why the ping failed, not only that head-to-head exited non-zero."""
+        def launch(kind, *_):
+            return kind, mock.Mock(**{"poll.return_value": None}), 0.0, lambda: True, mock.Mock(), pathlib.Path(f"/run/{kind}.sock")
+
+        identity = {kind: {"revision": "r", "build": "b"} for kind in ("upstream", "compass")}
+        failures = (subprocess.CalledProcessError(1, "head-to-head"),
+                    subprocess.TimeoutExpired("head-to-head", 120))
+        for failure in failures:
+            def head_to_head(argv, stdout, **_):
+                stdout.write("Error: read /proc/7/smaps_rollup\n")
+                raise failure
+
+            with self.subTest(failure=type(failure).__name__), \
+                    tempfile.TemporaryDirectory() as directory, \
+                    mock.patch.object(compare, "launch", launch), \
+                    mock.patch.object(compare, "settled_roots", lambda tags: [[1], [2]]), \
+                    mock.patch.object(compare, "kill_tag"), \
+                    mock.patch.object(compare.subprocess, "run", head_to_head):
+                base = pathlib.Path(directory)
+                args = argparse.Namespace(runs=1, head_to_head=base / "head-to-head")
+                with self.assertRaisesRegex(RuntimeError, r"\| Error: read /proc/7/smaps_rollup"):
+                    compare.warm_ping(args, base, base, mock.Mock(), "wayland", "bus", identity)
 
 
 if __name__ == "__main__":
