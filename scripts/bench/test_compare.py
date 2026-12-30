@@ -1,11 +1,7 @@
 import argparse
 import json
-import os
 import pathlib
-import subprocess
 import tempfile
-import time
-import types
 import unittest
 from unittest import mock
 
@@ -58,6 +54,25 @@ class EngineLogTests(unittest.TestCase):
         self.assertEqual(quoted, "\n  | vicinae-server: error while loading shared libraries: libOpenGL.so.0")
 
 
+class SummonTests(unittest.TestCase):
+    def test_percentiles_are_nearest_rank_over_every_sample_of_every_run(self):
+        runs = [{"summons": [{"shown_ms": float(n), "ack_ms": n / 10} for n in range(start, start + 10)]}
+                for start in (11, 1)]
+        figures = compare.summon_figures(runs)
+        self.assertEqual(figures["shown_ms"]["samples"], [float(n) for n in [*range(11, 21), *range(1, 11)]])
+        self.assertEqual((figures["shown_ms"]["p50"], figures["shown_ms"]["p95"]), (10.0, 19.0))
+        self.assertEqual((figures["ack_ms"]["p50"], figures["ack_ms"]["p95"]), (1.0, 1.9))
+
+    def test_a_percentile_is_always_a_measured_sample(self):
+        self.assertEqual(compare.percentile([7.0], 95), 7.0)
+        self.assertEqual(compare.percentile([30.0, 10.0, 20.0], 50), 20.0)
+        self.assertEqual(compare.percentile([30.0, 10.0, 20.0], 95), 30.0)
+
+    def test_no_samples_is_an_error_not_a_zero(self):
+        with self.assertRaises(ValueError):
+            compare.summon_figures([{"summons": []}])
+
+
 class FakeClock:
     def __init__(self):
         self.now = 0.0
@@ -70,44 +85,6 @@ class FakeClock:
 
 
 class WarmPingTests(unittest.TestCase):
-    def test_process_roots_are_the_processes_still_running_once_the_engines_are_idle(self):
-        # Property: a helper that only lives through startup, such as `compass start`'s
-        # renderer probe, is not declared as a root whose memory head-to-head must read.
-        children = []
-
-        def launch(kind, args, base, run, wayland, bus):
-            tag = f"{kind}-{run}-{os.getpid()}"
-            for seconds in ("30", "0.2"):
-                children.append(subprocess.Popen(["sleep", seconds], env={"COMPASS_BENCH_TAG": tag}))
-            logfile = (base / f"{kind}.log").open("w")
-            return tag, children[-2], 0.0, lambda: True, logfile, base / f"{kind}.sock"
-
-        def head_to_head(argv, **_):
-            time.sleep(0.4)  # the pings; memory is read after them
-            config = json.loads(pathlib.Path(argv[1]).read_text())
-            for side in ("cpp", "rust"):
-                for pid in config[side]["process_roots"]:
-                    self.assertTrue(pathlib.Path(f"/proc/{pid}/smaps_rollup").read_text(),
-                                    f"{side} root {pid} has no memory to read")
-            pathlib.Path(argv[2]).write_text(
-                json.dumps({"latency": [{"cpp": {"median": 2}, "rust": {"median": 1}}]}))
-
-        args = types.SimpleNamespace(runs=1, head_to_head="head-to-head")
-        screen = types.SimpleNamespace(blank=lambda: True)
-        identity = {"upstream": {}, "compass": {}}
-        try:
-            with tempfile.TemporaryDirectory() as directory, \
-                    mock.patch.object(compare, "launch", launch), \
-                    mock.patch.object(compare, "IDLE_SETTLE_S", 0.5), \
-                    mock.patch.object(compare.subprocess, "run", head_to_head):
-                base = pathlib.Path(directory)
-                rounds = compare.warm_ping(args, base, base, screen, "wayland", "bus", identity)
-        finally:
-            for child in children:
-                child.kill()
-                child.wait()
-        self.assertEqual(rounds, [{"upstream": 2, "compass": 1}])
-
     def test_a_short_lived_startup_child_is_not_a_memory_root(self):
         """head-to-head samples every root's memory and fails on one that has exited."""
         clock = FakeClock()
@@ -139,25 +116,6 @@ class WarmPingTests(unittest.TestCase):
             args = argparse.Namespace(runs=1, head_to_head=base / "head-to-head")
             compare.warm_ping(args, base, base, mock.Mock(), "wayland", "bus", identity)
         self.assertEqual(configs[0]["rust"]["process_roots"], [2, 3])
-
-
-class SummonTests(unittest.TestCase):
-    def test_percentiles_are_nearest_rank_over_every_sample_of_every_run(self):
-        runs = [{"summons": [{"shown_ms": float(n), "ack_ms": n / 10} for n in range(start, start + 10)]}
-                for start in (11, 1)]
-        figures = compare.summon_figures(runs)
-        self.assertEqual(figures["shown_ms"]["samples"], [float(n) for n in [*range(11, 21), *range(1, 11)]])
-        self.assertEqual((figures["shown_ms"]["p50"], figures["shown_ms"]["p95"]), (10.0, 19.0))
-        self.assertEqual((figures["ack_ms"]["p50"], figures["ack_ms"]["p95"]), (1.0, 1.9))
-
-    def test_a_percentile_is_always_a_measured_sample(self):
-        self.assertEqual(compare.percentile([7.0], 95), 7.0)
-        self.assertEqual(compare.percentile([30.0, 10.0, 20.0], 50), 20.0)
-        self.assertEqual(compare.percentile([30.0, 10.0, 20.0], 95), 30.0)
-
-    def test_no_samples_is_an_error_not_a_zero(self):
-        with self.assertRaises(ValueError):
-            compare.summon_figures([{"summons": []}])
 
 
 if __name__ == "__main__":

@@ -552,11 +552,8 @@ def warm_ping(args, base, out, screen, wayland, bus, identity):
         for index in range(1, args.runs + 1):
             report = reports / f"report-{index}.json"
             with (base / "head-to-head.log").open("a") as output:
-                try:
-                    subprocess.run([str(args.head_to_head), str(config), str(report)],
-                                   check=True, timeout=120, stdout=output, stderr=subprocess.STDOUT)
-                except subprocess.CalledProcessError as error:
-                    raise RuntimeError(f"head-to-head exited {error.returncode}{tail(output)}") from error
+                subprocess.run([str(args.head_to_head), str(config), str(report)],
+                               check=True, timeout=120, stdout=output, stderr=subprocess.STDOUT)
             row = json.loads(report.read_text())["latency"][0]
             rounds.append({"upstream": row["cpp"]["median"], "compass": row["rust"]["median"]})
             log(f"  ping round {index}: upstream {rounds[-1]['upstream']} ns, "
