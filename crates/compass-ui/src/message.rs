@@ -43,14 +43,14 @@ pub struct AgentPending {
 pub enum Message {
     /// Initialize the application (connect portals, bind shortcuts).
     Initialize,
-    /// The window is about to draw a frame.
+    /// A window is about to draw a frame.
     ///
-    /// Only the first one is acted on, to time cold start (#13 §8.5). Iced
+    /// Times cold start (#13 §8.5) and each summon. Iced
     /// yields this on `RedrawRequested`, which is the moment the compositor
     /// asks for a frame rather than the moment one reaches the screen -- see
     /// [`crate::app::LauncherApp`]'s handling for why that distinction is
     /// recorded rather than glossed.
-    FrameDrawn,
+    FrameDrawn(crate::window::Id),
     /// The search query changed.
     QueryChanged(String),
     /// An asynchronous search completed. Only the current generation may apply.

@@ -213,16 +213,23 @@ def tagged(tag):
     return sorted(pids)
 
 
-def lasting_roots(tags, settle_s=IDLE_SETTLE_S):
-    """Per tag, the processes alive both now and `settle_s` later.
+def settled_roots(tags):
+    """Each tag's processes, once none has started or exited for IDLE_SETTLE_S.
 
-    An engine that has only just answered may still be running startup helpers.
-    One that exits before `head-to-head` samples memory fails the run, as a
-    missing process is not zero memory.
+    An engine answers a ping while short-lived startup children (Compass's renderer
+    probe) still run, and head-to-head fails on a memory root that has exited.
     """
-    before = [set(tagged(tag)) for tag in tags]
-    time.sleep(settle_s)
-    return [[pid for pid in tagged(tag) if pid in seen] for tag, seen in zip(tags, before)]
+    seen = [tagged(tag) for tag in tags]
+    since = time.monotonic()
+    end = since + DEADLINE_S
+    while time.monotonic() < end:
+        time.sleep(0.05)
+        now = [tagged(tag) for tag in tags]
+        if now != seen:
+            seen, since = now, time.monotonic()
+        elif time.monotonic() - since >= IDLE_SETTLE_S:
+            return seen
+    raise RuntimeError("the engines' processes never settled")
 
 
 def snapshot(tag):
@@ -519,7 +526,7 @@ def warm_ping(args, base, out, screen, wayland, bus, identity):
     reports.mkdir()
     started = []
     try:
-        endpoints, tags = {}, {}
+        endpoints = {}
         for kind in ("upstream", "compass"):
             tag, child, _start, ready, logfile, sock = launch(kind, args, base, "warm", wayland, bus)
             started.append((tag, child, logfile))
@@ -532,9 +539,8 @@ def warm_ping(args, base, out, screen, wayland, bus, identity):
 
             wait(answering, f"{kind} to answer pings")
             endpoints[kind] = {"socket": str(sock), **identity[kind]}
-            tags[kind] = tag
-        for kind, roots in zip(tags, lasting_roots(list(tags.values()))):
-            endpoints[kind]["process_roots"] = roots
+        for endpoint, roots in zip(endpoints.values(), settled_roots([tag for tag, *_ in started])):
+            endpoint["process_roots"] = roots
         config = base / "ping-config.json"
         config.write_text(json.dumps({
             "cpp": endpoints["upstream"], "rust": endpoints["compass"],
