@@ -177,6 +177,39 @@ at the first redraw request, and `summon_painted_ms`, taken at the redraw reques
 so the first paint and present are inside it. Both are floors: neither is compositor presentation
 or photons. `summon_painted_ms` is newer than this run.
 
+## Summon before and after: 2026-12-29 (Compass only)
+
+This is the re-measurement for [#657](https://github.com/tuna-os/compass/issues/657), where a
+summon stopped listing scripts and shortcuts again unless they had changed
+([#670](https://github.com/tuna-os/compass/pull/670)). Both runs are `perf.yaml` on a hosted runner,
+under headless Sway with llvmpipe. The figures are `summon.compass` in each run's `report.json`
+(artifact `upstream-compare-<commit>`), pooled over 5 cold starts of 10 summons each. Summon and
+client spawn are defined in [Reproduce](#reproduce).
+
+| | Before | After |
+|---|---:|---:|
+| Workflow run | 52563400292 | 52607693943 |
+| Commit | `70ddeef` | `65915f0` |
+| Samples | 50 | 50 |
+| Summon, p50 | 197.2 ms | 180.4 ms |
+| Summon, p95 | 219.5 ms | 212.7 ms |
+| Summon client spawn, p50 | 102.6 ms | 98.7 ms |
+| Summon client spawn, p95 | 108.3 ms | 110.0 ms |
+
+**The difference cannot be attributed to #670 alone.** The two commits also differ by other summon
+and startup changes, [#667](https://github.com/tuna-os/compass/pull/667) and
+[#669](https://github.com/tuna-os/compass/pull/669), and by
+[#671](https://github.com/tuna-os/compass/pull/671), which changes how the application index is
+built. The summon p50 is 16.8 ms lower, about one screenshot interval (16 ms), and the p95 is
+6.8 ms lower. The client spawn p95 is 1.7 ms higher.
+
+Both reports name the same CPU model (AMD EPYC 7763, 4 vCPU), kernel, rustc, Sway and corpus. They
+were separate jobs, not alternated in one session, and the load average at the start was higher in
+the later one (1, 5 and 15 minutes: 3.57, 4.11, 2.52, against 3.47, 1.11, 0.44).
+
+No separate VM-tier (GNOME) round trip was measured. This Sway figure is the accepted
+re-measurement for #657.
+
 ## Still to measure
 
 - **Flatpak size**, for both. `flatpak` is not available in the measurement container, and
@@ -186,7 +219,8 @@ or photons. `summon_painted_ms` is newer than this run.
   used llvmpipe on wlroots. The VM tier boots GNOME but does not time upstream.
 - **Summon latency on a GPU and GNOME**, and **upstream's** on any machine. Compass's is timed on
   Sway with llvmpipe by every run (`report.json`, `summon`); one run is quoted
-  [above](#summon-on-sway-with-llvmpipe-commit-70ddeef27).
+  [above](#summon-on-sway-with-llvmpipe-commit-70ddeef27), and the comparison for #657 under
+  [Summon before and after](#summon-before-and-after-2026-12-29-compass-only).
 - **Peak memory with extensions running**, for both. Neither engine ran TypeScript extensions.
 - **Root search over IPC on the same index**. Unmodified upstream has no `rootQuery` endpoint;
   [HEAD-TO-HEAD.md](./HEAD-TO-HEAD.md) has the instrumented-build route.
