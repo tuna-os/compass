@@ -252,6 +252,7 @@ fn all_requests() -> Vec<Request> {
             remember: true,
         },
         Request::CatalogGeneration,
+        Request::ApplicationSnapshot,
         Request::ListDefaultApps {
             kind: compass_ipc::DefaultAppKind::Browser,
         },
@@ -1064,6 +1065,10 @@ fn all_responses() -> Vec<Response> {
                 ..Default::default()
             }],
         },
+        Response::ApplicationSnapshot {
+            generation: 3,
+            snapshot: vec![0, 1, 255],
+        },
         Response::CatalogGeneration {
             generation: 3,
             shortcuts: 4,
@@ -1296,6 +1301,7 @@ fn request_variants_are_exhaustive() {
             | Request::RevokeScriptGrant { .. }
             | Request::LinkCommandGrant { .. }
             | Request::CatalogGeneration
+            | Request::ApplicationSnapshot
             | Request::ListDefaultApps { .. }
             | Request::SetDefaultApp { .. }
             | Request::ClipboardHistoryOfKind { .. }
@@ -1400,6 +1406,7 @@ fn response_variants_are_exhaustive() {
             | Response::ScriptGrants { .. }
             | Response::LinkCommandGrant { .. }
             | Response::CatalogGeneration { .. }
+            | Response::ApplicationSnapshot { .. }
             | Response::DefaultApps { .. }
             | Response::ClipboardDetail { .. }
             | Response::ClipboardMonitoring { .. }

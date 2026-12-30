@@ -6,6 +6,16 @@ use super::{
     design,
 };
 
+/// The applications an engine already scanned, for a window to take instead of
+/// scanning for them itself.
+#[derive(Debug, Clone)]
+pub struct EngineApplications {
+    /// The engine's applications.
+    pub snapshot: compass_core::ApplicationSnapshot,
+    /// The engine's catalog generation when it took them.
+    pub generation: u64,
+}
+
 /// Flags for configuring the launcher app.
 #[derive(Debug, Clone)]
 pub struct AppFlags {
@@ -32,6 +42,8 @@ pub struct AppFlags {
     pub clipboard: Option<Arc<dyn crate::backend::ClipboardBackend>>,
     /// Window switching, which only an attached engine has.
     pub windows: Option<Arc<dyn crate::backend::WindowBackend>>,
+    /// The attached engine's applications; `None` makes the window scan.
+    pub applications: Option<EngineApplications>,
     /// Startup root settings for local searches; attached searches use the engine's settings.
     pub root_config: compass_core::root_items::RootConfig,
     /// The extension deny policy (#401), applied to this window's own index.
@@ -232,6 +244,7 @@ impl Default for AppFlags {
             backend: None,
             clipboard: None,
             windows: None,
+            applications: None,
             root_config: compass_core::root_items::RootConfig::default(),
             deny: compass_core::extension_deny::ExtensionDeny::default(),
             accent: crate::accent::AccentColor::default(),
@@ -340,6 +353,34 @@ mod tests {
     use crate::app::test_support::{app, theme_name};
     use crate::message::Message;
     use compass_core::AppItem;
+
+    /// Property: a launcher given an engine's snapshot holds that snapshot's
+    /// applications, at its generation, and none it scanned for itself.
+    #[test]
+    fn a_launcher_given_a_snapshot_does_not_scan_for_applications() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("only-in-the-snapshot.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Snapshot Only\nExec=true\n",
+        )
+        .unwrap();
+        let snapshot = compass_core::AppIndex::builder()
+            .dir(dir.path())
+            .build()
+            .application_snapshot();
+
+        let (app, _task) = LauncherApp::new(AppFlags {
+            applications: Some(EngineApplications {
+                snapshot,
+                generation: 3,
+            }),
+            ..AppFlags::default()
+        });
+
+        let ids: Vec<_> = app.app_index.items().iter().map(AppItem::key).collect();
+        assert_eq!(ids, ["only-in-the-snapshot.desktop"]);
+        assert_eq!(app.catalog_generation, 3);
+    }
 
     #[test]
     fn standalone_search_respects_startup_root_settings() {

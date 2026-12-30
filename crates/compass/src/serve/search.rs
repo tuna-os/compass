@@ -238,9 +238,32 @@ pub(super) async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -
 
         Request::OpenFile { path, reveal } => open_file(state, path, reveal).await,
         Request::CatalogGeneration => catalog_generation(state).await,
+        Request::ApplicationSnapshot => application_snapshot(state).await,
         _ => Response::Error(ProtocolError::new(
             ErrorKind::BadRequest,
             "not a search request",
+        )),
+    }
+}
+
+/// The applications and the generation they are at, under one lock so that a
+/// rescan cannot come between them.
+async fn application_snapshot(state: &Arc<RwLock<EngineState>>) -> Response {
+    let (generation, snapshot) = {
+        let state = state.read().await;
+        (
+            state.search.generation,
+            state.search.index.application_snapshot(),
+        )
+    };
+    match postcard::to_stdvec(&snapshot) {
+        Ok(snapshot) => Response::ApplicationSnapshot {
+            generation,
+            snapshot,
+        },
+        Err(err) => Response::Error(ProtocolError::new(
+            ErrorKind::Internal,
+            format!("encoding the application index failed: {err}"),
         )),
     }
 }

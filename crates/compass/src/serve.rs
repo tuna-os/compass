@@ -530,7 +530,8 @@ pub async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -> Respo
         | Request::RootItemEdit { .. }
         | Request::SearchFiles { .. }
         | Request::OpenFile { .. }
-        | Request::CatalogGeneration) => search::handle(state, request).await,
+        | Request::CatalogGeneration
+        | Request::ApplicationSnapshot) => search::handle(state, request).await,
         request @ (Request::ListSearchProviders
         | Request::SearchProviders { .. }
         | Request::MoreSearchProviderResults { .. }

@@ -266,6 +266,10 @@ async fn echo_handler(request: Request) -> Response {
             Response::ScriptGrants { grants: vec![] }
         }
         Request::LinkCommandGrant { .. } => Response::LinkCommandGrant { allowed: false },
+        Request::ApplicationSnapshot => Response::ApplicationSnapshot {
+            generation: 0,
+            snapshot: vec![],
+        },
         Request::CatalogGeneration => Response::CatalogGeneration {
             generation: 0,
             shortcuts: 0,
