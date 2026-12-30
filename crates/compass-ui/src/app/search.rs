@@ -277,10 +277,18 @@ impl LauncherApp {
                 self.error = Some(format!("could not launch: {err}"));
                 Task::none()
             }
-            Message::CatalogGeneration(Ok(generation)) => self.catalog_moved(generation),
+            Message::CatalogGeneration(Ok(now)) => {
+                Task::batch([self.catalog_moved(now.catalog), self.moved_lists_task(now)])
+            }
+            // Without an answer nothing says the lists are current.
             Message::CatalogGeneration(Err(error)) => {
                 tracing::debug!(%error, "no catalog generation");
-                Task::none()
+                self.listed = Default::default();
+                Task::batch([
+                    self.refresh_shortcuts_task(),
+                    self.refresh_scripts_task(),
+                    self.refresh_rhai_scripts_task(),
+                ])
             }
             _ => Task::none(),
         }
@@ -699,6 +707,21 @@ impl LauncherApp {
         )
     }
 
+    /// Asks again for each list whose stamp is not the one last asked at.
+    fn moved_lists_task(&mut self, now: crate::backend::Generations) -> Task<Message> {
+        let mut tasks = Vec::new();
+        if self.listed.shortcuts.replace(now.shortcuts) != Some(now.shortcuts) {
+            tasks.push(self.refresh_shortcuts_task());
+        }
+        if self.listed.scripts.replace(now.scripts) != Some(now.scripts) {
+            tasks.push(self.refresh_scripts_task());
+        }
+        if self.listed.rhai.replace(now.rhai) != Some(now.rhai) {
+            tasks.push(self.refresh_rhai_scripts_task());
+        }
+        Task::batch(tasks)
+    }
+
     /// The engine rescanned applications or extensions: this window scans
     /// its own copy again, as the C++'s one process reloads its root items on
     /// `appsChanged`, and searches again so no row points at a moved entry.
@@ -759,6 +782,13 @@ mod tests {
     use compass_core::{AppIndex, AppItem};
     use std::fs;
 
+    fn catalog(catalog: u64) -> crate::backend::Generations {
+        crate::backend::Generations {
+            catalog,
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn a_moved_catalog_generation_rescans_and_the_same_one_does_not() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -768,10 +798,10 @@ mod tests {
             "[Desktop Entry]\nType=Application\nName=Zephyr\nExec=/bin/true\n",
         )
         .expect("write entry");
-        let _ = app.update(Message::CatalogGeneration(Ok(0)));
+        let _ = app.update(Message::CatalogGeneration(Ok(catalog(0))));
         assert!(app.app_index.get("zephyr.desktop").is_none(), "unchanged");
 
-        let _ = app.update(Message::CatalogGeneration(Ok(1)));
+        let _ = app.update(Message::CatalogGeneration(Ok(catalog(1))));
         assert!(app.app_index.get("zephyr.desktop").is_some());
         let _ = app.update(Message::QueryChanged("zeph".into()));
         assert_eq!(
@@ -780,13 +810,13 @@ mod tests {
         );
 
         fs::remove_file(dir.path().join("zephyr.desktop")).expect("remove");
-        let _ = app.update(Message::CatalogGeneration(Ok(1)));
+        let _ = app.update(Message::CatalogGeneration(Ok(catalog(1))));
         assert!(
             app.app_index.get("zephyr.desktop").is_some(),
             "same generation"
         );
         let _ = app.update(Message::CatalogGeneration(Err("no engine".into())));
-        let _ = app.update(Message::CatalogGeneration(Ok(2)));
+        let _ = app.update(Message::CatalogGeneration(Ok(catalog(2))));
         assert!(app.app_index.get("zephyr.desktop").is_none());
     }
 

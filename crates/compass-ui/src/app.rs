@@ -358,6 +358,15 @@ enum Page {
     StoreIntro(crate::compass_pages::StoreIntroPage),
 }
 
+/// Per list, the engine's stamp when it was last asked for; `None` asks
+/// again at the next summon.
+#[derive(Debug, Default)]
+struct ListStamps {
+    shortcuts: Option<u64>,
+    scripts: Option<u64>,
+    rhai: Option<u64>,
+}
+
 /// The launcher application state.
 pub struct LauncherApp {
     /// The application index.
@@ -365,6 +374,8 @@ pub struct LauncherApp {
     /// The engine's catalog generation this index was last brought up to;
     /// see [`crate::backend::ApplicationBackend::catalog_generation`].
     catalog_generation: u64,
+    /// The stamps the lists were last asked for at.
+    listed: ListStamps,
     /// Current query text.
     query: String,
     /// Ranked results: applications as indices into `app_index.items()`,
@@ -579,6 +590,10 @@ pub struct LauncherApp {
     summoned_at: Option<std::time::Instant>,
     /// The last summon figure, kept so it can be asserted on.
     last_summon_draw: Option<std::time::Duration>,
+    /// The start of a summon whose draw figure is logged, until the frame
+    /// after it shows that the first one was painted and presented.
+    unpainted_summon: Option<std::time::Instant>,
+    last_summon_painted: Option<std::time::Duration>,
     /// When the process started. See [`AppFlags::started_at`].
     started_at: Option<std::time::Instant>,
     /// Whether result rows show the application's icon. See [`AppFlags::icons`].
@@ -809,6 +824,7 @@ impl LauncherApp {
         Self {
             app_index,
             catalog_generation: 0,
+            listed: ListStamps::default(),
             query: String::new(),
             results: Vec::new(),
             calculator: None,
@@ -909,6 +925,8 @@ impl LauncherApp {
             first_frame_at: None,
             summoned_at: None,
             last_summon_draw: None,
+            unpainted_summon: None,
+            last_summon_painted: None,
             started_at: None,
             awaiting: false,
             parked_shortcuts: None,
@@ -1048,7 +1066,7 @@ impl LauncherApp {
         match message {
             Message::Initialize => Task::none(),
 
-            Message::FrameDrawn
+            Message::FrameDrawn(_)
             | Message::CloseWindow(_)
             | Message::EngineDisconnected
             | Message::Opened(_)

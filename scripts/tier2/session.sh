@@ -109,3 +109,13 @@ else
   printf 'summon figure NOT LOGGED: either the window process does not inherit\n'
   printf 'RUST_LOG inside the sandbox, or its stderr is not in this log.\n'
 fi
+# The same summons up to the frame after the first, so the first paint and
+# present are inside it. Still a floor, and recorded only.
+painted=$(sed 's/\x1b\[[0-9;]*m//g' /tmp/tier2-session.log |
+  sed -n 's/.*summon_painted_ms=\([0-9]\+\).*/\1/p' | paste -sd' ' -)
+if [ -n "$painted" ]; then
+  printf 'summon to first frame painted (ms, each summon in order): %s\n' "$painted"
+else
+  printf 'summon painted figure NOT LOGGED: either the window process does not inherit\n'
+  printf 'RUST_LOG inside the sandbox, its stderr is not in this log, or no second frame came.\n'
+fi

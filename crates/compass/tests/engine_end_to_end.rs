@@ -410,7 +410,7 @@ fn an_application_installed_while_the_engine_runs_is_found_without_a_restart() {
             .collect()
     };
     let generation = || match daemon.request(Request::CatalogGeneration) {
-        Response::CatalogGeneration { generation } => generation,
+        Response::CatalogGeneration { generation, .. } => generation,
         other => panic!("unexpected answer: {other:?}"),
     };
     assert_eq!(generation(), 0);
@@ -457,7 +457,7 @@ fn an_extension_built_into_place_while_the_engine_runs_joins_root_search() {
             .collect()
     };
     let generation = || match daemon.request(Request::CatalogGeneration) {
-        Response::CatalogGeneration { generation } => generation,
+        Response::CatalogGeneration { generation, .. } => generation,
         other => panic!("unexpected answer: {other:?}"),
     };
     assert!(ids("Zulu Clock").is_empty());
@@ -493,6 +493,74 @@ fn an_extension_built_into_place_while_the_engine_runs_joins_root_search() {
         std::thread::sleep(Duration::from_millis(100));
     }
     assert!(generation() > seen);
+}
+
+/// The stamps a summon compares: they hold while nothing changes, and an
+/// edit on disk or a saved shortcut moves only its own list's.
+#[test]
+fn a_change_moves_only_its_own_lists_stamp() {
+    use compass_ipc::{Request, Response};
+    let daemon = Daemon::start_prepared(&[], "{}", |root| {
+        std::fs::create_dir_all(root.join("data-home/compass/scripts")).unwrap();
+        Vec::new()
+    });
+    // (shortcuts, scripts, rhai)
+    let stamps = || match daemon.request(Request::CatalogGeneration) {
+        Response::CatalogGeneration {
+            shortcuts,
+            scripts,
+            rhai,
+            ..
+        } => (shortcuts, scripts, rhai),
+        other => panic!("unexpected answer: {other:?}"),
+    };
+    let start = stamps();
+    assert_eq!(stamps(), start, "nothing changed");
+
+    let scripts = daemon._dirs.path().join("data-home/compass/scripts");
+    std::fs::write(scripts.join("hello.sh"), "#!/bin/sh\n").unwrap();
+    let added = stamps();
+    assert_ne!(added.1, start.1, "a new script command");
+    assert_eq!((added.0, added.2), (start.0, start.2));
+
+    std::fs::create_dir_all(scripts.join(".git")).unwrap();
+    std::fs::write(scripts.join(".git/index"), "x").unwrap();
+    assert_eq!(stamps(), added, "no scan reads a hidden directory");
+
+    std::fs::create_dir_all(scripts.join("clock")).unwrap();
+    std::fs::write(scripts.join("clock/script.toml"), "title = \"Clock\"").unwrap();
+    let rhai = stamps();
+    assert_ne!(rhai.2, added.2, "a new Rhai script");
+    assert_eq!((rhai.0, rhai.1), (added.0, added.1));
+    std::fs::write(scripts.join("clock/script.toml"), "title = \"Zulu Clock\"").unwrap();
+    let edited = stamps();
+    assert_ne!(edited.2, rhai.2, "an edited Rhai script");
+    assert_eq!((edited.0, edited.1), (rhai.0, rhai.1));
+    // An entry may be hidden, where the command scan would not look.
+    std::fs::write(
+        scripts.join("clock/script.toml"),
+        "title = \"Zulu Clock\"\nentry = \".src/main.rhai\"",
+    )
+    .unwrap();
+    let pointed = stamps();
+    std::fs::create_dir_all(scripts.join("clock/.src")).unwrap();
+    std::fs::write(scripts.join("clock/.src/main.rhai"), "fn search(q) {}").unwrap();
+    let arrived = stamps();
+    assert_ne!(arrived.2, pointed.2, "a hidden entry file arriving");
+    assert_eq!(arrived.1, pointed.1);
+    let edited = arrived;
+
+    let saved = daemon.request(Request::SaveShortcut {
+        id: None,
+        name: "Docs".into(),
+        icon: "icon://omnicast/link".into(),
+        url: "https://docs.rs".into(),
+        app: "default".into(),
+    });
+    assert!(matches!(saved, Response::Shortcuts { .. }), "{saved:?}");
+    let shortcut = stamps();
+    assert_ne!(shortcut.0, edited.0, "a saved shortcut");
+    assert_eq!((shortcut.1, shortcut.2), (edited.1, edited.2));
 }
 
 /// Set Default Browser and Set Default Terminal against a real engine: the

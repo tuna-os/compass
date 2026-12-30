@@ -1,5 +1,9 @@
+import argparse
+import json
+import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
 import compare
 
@@ -67,6 +71,51 @@ class SummonTests(unittest.TestCase):
     def test_no_samples_is_an_error_not_a_zero(self):
         with self.assertRaises(ValueError):
             compare.summon_figures([{"summons": []}])
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 0.0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+class WarmPingTests(unittest.TestCase):
+    def test_a_short_lived_startup_child_is_not_a_memory_root(self):
+        """head-to-head samples every root's memory and fails on one that has exited."""
+        clock = FakeClock()
+        configs = []
+
+        def launch(kind, *_):
+            logfile = mock.Mock()
+            return kind, mock.Mock(), 0.0, lambda: True, logfile, pathlib.Path(f"/run/{kind}.sock")
+
+        def tagged(tag):
+            # Compass answers a ping while its renderer probe (99) is still running.
+            if tag == "upstream":
+                return [1]
+            return [2, 99] if clock.now < 0.8 else [2, 3]
+
+        def head_to_head(argv, **_):
+            configs.append(json.loads(pathlib.Path(argv[1]).read_text()))
+            row = {"cpp": {"median": 1}, "rust": {"median": 1}}
+            pathlib.Path(argv[2]).write_text(json.dumps({"latency": [row]}))
+
+        identity = {kind: {"revision": "r", "build": "b"} for kind in ("upstream", "compass")}
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(compare, "time", clock), \
+                mock.patch.object(compare, "launch", launch), \
+                mock.patch.object(compare, "tagged", tagged), \
+                mock.patch.object(compare, "kill_tag"), \
+                mock.patch.object(compare.subprocess, "run", head_to_head):
+            base = pathlib.Path(directory)
+            args = argparse.Namespace(runs=1, head_to_head=base / "head-to-head")
+            compare.warm_ping(args, base, base, mock.Mock(), "wayland", "bus", identity)
+        self.assertEqual(configs[0]["rust"]["process_roots"], [2, 3])
 
 
 if __name__ == "__main__":

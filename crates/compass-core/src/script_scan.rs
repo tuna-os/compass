@@ -529,7 +529,8 @@ pub fn scan(dirs: &[PathBuf]) -> Vec<ScriptCommandFile> {
 
 /// Whether `entry` is a Rhai script (a folder with a `script.toml`) or one
 /// of its files, which the script-command scan leaves to the Rhai tier.
-fn is_rhai_script(entry: &DirEntryInfo) -> bool {
+#[must_use]
+pub fn is_rhai_script(entry: &DirEntryInfo) -> bool {
     if entry.is_dir {
         return entry.path.join("script.toml").is_file();
     }
@@ -541,7 +542,7 @@ fn is_rhai_script(entry: &DirEntryInfo) -> bool {
 }
 
 /// Whether this is the first time this process sees `error` for `path`: a
-/// broken script is said once, not at every rescan (every summon).
+/// broken script is said once, not at every rescan.
 fn first_report(path: &Path, error: &str) -> bool {
     static SEEN: std::sync::Mutex<Option<HashSet<(PathBuf, String)>>> = std::sync::Mutex::new(None);
     SEEN.lock()
