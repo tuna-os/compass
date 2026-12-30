@@ -1093,6 +1093,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "compass-client"
+version = "0.31.0"
+dependencies = [
+ "compass-ipc",
+ "proptest",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "compass-clipboard"
 version = "0.31.0"
 dependencies = [

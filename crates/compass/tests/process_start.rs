@@ -24,6 +24,12 @@ struct Site {
 const SITES: &[Site] = &[
     // path, call text, builder that owns the command line, reason the value is safe.
     Site {
+        path: "crates/compass-client/src/main.rs",
+        call: "Command::new(&sibling).args(&args).exec();",
+        builder: None,
+        why: "hands the user's own command line, unchanged, to the compass beside this binary",
+    },
+    Site {
         path: "crates/compass-core/src/process_start.rs",
         call: "Command::new(\"program\");",
         builder: None,
