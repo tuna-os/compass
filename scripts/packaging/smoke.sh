@@ -14,7 +14,8 @@
 #                 portal: a doctor that passed would be the useless one 8.6
 #                 warns about;
 #   5. engine  -- `serve` starts on a private socket, `ping` answers, doctor
-#                 now reports the socket ok, and `shutdown` stops it.
+#                 now reports the socket ok, with --prefix `compass-client ping`
+#                 answers too, and `shutdown` stops it.
 #
 # Usage:
 #   scripts/packaging/smoke.sh [--prefix DIR] [--libexecdir DIR]
@@ -68,6 +69,7 @@ if [ -n "$prefix" ]; then
     if [ -x "$1" ]; then pass "$1"; else fail "missing or not executable: $1"; fi
   }
   expect_exec "$prefix/bin/compass"
+  expect_exec "$prefix/bin/compass-client"
   expect_exec "$libexecdir/compass/compass-sandbox-exec"
   expect_exec "$libexecdir/compass/compass-file-indexer"
   expect_exec "$libexecdir/compass/compass-browser-host"
@@ -206,6 +208,13 @@ if [ "$answered" = 1 ]; then
     pass "doctor sees the running engine"
   else
     fail "doctor does not see the running engine on $socket"
+  fi
+  if [ -n "$prefix" ]; then
+    if "$prefix/bin/compass-client" --socket "$socket" ping > "$work/client-ping.txt" 2>&1; then
+      pass "compass-client ping"
+    else
+      fail "compass-client did not reach the engine: $(cat "$work/client-ping.txt")"
+    fi
   fi
   if "${compass[@]}" --socket "$socket" shutdown > /dev/null && wait "$engine_pid"; then
     pass "shutdown stopped the engine"

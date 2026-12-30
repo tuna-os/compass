@@ -170,7 +170,7 @@ smoke-tested in CI. See [`packaging/README.md`](packaging/README.md). They insta
 The toolchain is pinned in `rust-toolchain.toml`, and [rustup](https://rustup.rs) fetches it:
 
 ```sh
-cargo build --release -p compass
+cargo build --release -p compass -p compass-client
 target/release/compass start
 ```
 
@@ -178,14 +178,17 @@ target/release/compass start
 
 ```sh
 compass start        # start the engine and open the launcher (what the app grid entry runs)
-compass toggle       # show or hide it; bind this to a key in your compositor
+compass toggle       # show or hide it
 compass doctor       # what works on this machine and what does not
 ```
 
 When running from the Flatpak, prefix these with `flatpak run org.tunaos.compass`.
 
 On GNOME and KDE, `start` asks the GlobalShortcuts portal for <kbd>Super</kbd>+<kbd>Space</kbd>.
-On Sway, Hyprland or niri, bind `compass toggle` in your compositor config.
+On Sway, Hyprland or niri, bind a key in your compositor config to `compass-client toggle`, or
+with the Flatpak to `flatpak run --command=compass-client org.tunaos.compass toggle`.
+`compass-client` is a small front end to `compass toggle`, in releases after 0.31.0; on 0.31.0 and
+earlier, bind `compass toggle`. With the AppImage, bind the AppImage itself with `toggle`.
 <kbd>Ctrl</kbd>+<kbd>B</kbd> opens the action panel, and <kbd>Esc</kbd> goes back or hides the
 launcher.
 
