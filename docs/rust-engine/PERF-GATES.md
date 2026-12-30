@@ -252,7 +252,8 @@ timing than screenshots first. The p95 of 50 samples rests on its three slowest,
 recorded.
 
 The launcher's own `summon_draw_ms` and `summon_painted_ms` (the frame after the first, so the
-first paint is inside) are recorded by Tier 2's `session.sh` and gate nothing either.
+first paint is inside) are recorded by Tier 2's `session.sh` and gate nothing either. It prints
+the samples, p50 and p95 of both over 50 summons on headless Mutter.
 
 ### A point, and its series
 
