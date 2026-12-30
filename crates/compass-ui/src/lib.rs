@@ -79,7 +79,9 @@ pub mod window;
 pub mod windows_page;
 pub mod workspaces_page;
 
-pub use app::{AppFlags, ClockSettings, Dismissal, LauncherApp, next_selection};
+pub use app::{
+    AppFlags, ClockSettings, Dismissal, EngineApplications, LauncherApp, next_selection,
+};
 pub use appearance::{AppearanceLink, AppearanceSender};
 pub use interface::{InterfaceChange, InterfaceLink, InterfaceSender};
 pub use typography::{TypographyLink, TypographySender};

@@ -28,6 +28,7 @@ pub mod developer;
 pub mod dmenu;
 pub mod doctor;
 pub mod engine;
+pub mod engine_applications;
 pub mod exchange_rates;
 pub mod extension_ai;
 pub mod extension_apps;
@@ -315,6 +316,12 @@ fn run_on(cli: Cli, front_end: Option<FrontEnd>) -> Result<ExitCode> {
             tracing::info!("no engine attached; Escape will exit rather than hide");
         }
 
+        // Asked for now, so that the answer arrives while the configuration
+        // and the desktop's settings are being read.
+        let applications = link
+            .as_ref()
+            .map(|_| engine_applications::fetch_in_background(cli.socket_path()));
+
         // The one place that knows which platform this is. ADR-0013: the
         // shared crates name what a platform can do; the binary picks who
         // does it.
@@ -469,7 +476,10 @@ fn run_on(cli: Cli, front_end: Option<FrontEnd>) -> Result<ExitCode> {
             None => (None, None),
         };
 
+        let applications = applications.and_then(|fetch| fetch.join().ok().flatten());
+
         let flags = compass_ui::AppFlags {
+            applications,
             config_link,
             theme: theme_choice,
             launcher: std::sync::Arc::new(compass_platform_linux::LinuxLauncher),
