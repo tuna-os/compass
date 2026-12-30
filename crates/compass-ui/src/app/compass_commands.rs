@@ -99,7 +99,7 @@ impl LauncherApp {
                 Task::batch([rescan, self.say_in_root(SCRIPTS_RESCANNED.to_owned())])
             }
             "refresh-apps" => {
-                self.app_index.rescan_applications();
+                self.rescan_applications_now();
                 let search = self.search_task();
                 Task::batch([search, self.say_in_root(APPS_REFRESHED.to_owned())])
             }

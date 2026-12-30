@@ -1,8 +1,10 @@
 import argparse
 import json
+import os
 import pathlib
 import subprocess
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -53,6 +55,25 @@ class EngineLogTests(unittest.TestCase):
             log.write("vicinae-server: error while loading shared libraries: libOpenGL.so.0\n")
             quoted = compare.tail(log, lines=1)
         self.assertEqual(quoted, "\n  | vicinae-server: error while loading shared libraries: libOpenGL.so.0")
+
+
+class ProcessRootTests(unittest.TestCase):
+    def test_a_startup_helper_that_exits_is_not_a_memory_root(self):
+        tag = f"roots-test-{os.getpid()}"
+        env = {**os.environ, "COMPASS_BENCH_TAG": tag}
+        engine = subprocess.Popen(["sleep", "30"], env=env)
+        helper = subprocess.Popen(["sleep", "0.2"], env=env)
+        # Reap the helper as soon as it exits, as its parent engine would.
+        reaper = threading.Thread(target=helper.wait, daemon=True)
+        reaper.start()
+        try:
+            compare.wait(lambda: {engine.pid, helper.pid} <= set(compare.tagged(tag)), "both tagged")
+            with mock.patch.object(compare, "IDLE_SETTLE_S", 1.0):
+                self.assertEqual(compare.settled_roots([tag]), [[engine.pid]])
+        finally:
+            engine.kill()
+            engine.wait()
+            reaper.join()
 
 
 class SummonTests(unittest.TestCase):

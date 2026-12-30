@@ -55,6 +55,7 @@ mod ai_models;
 mod ai_search;
 mod apps;
 mod calculator;
+mod catalog;
 mod clipboard;
 mod commands;
 mod compass_commands;
@@ -114,6 +115,7 @@ mod view;
 mod windows;
 mod workspaces;
 
+pub use catalog::{CatalogScan, ScanTicket};
 pub use flags::{AppFlags, EngineApplications};
 pub use icons::IconLookup;
 pub use keyboard::quick_launch_position;
@@ -373,7 +375,20 @@ pub struct LauncherApp {
     app_index: AppIndex,
     /// The engine's catalog generation this index was last brought up to;
     /// see [`crate::backend::ApplicationBackend::catalog_generation`].
-    catalog_generation: u64,
+    /// `None` after a scan that failed, so that any generation tries again.
+    catalog_generation: Option<u64>,
+    /// Whether a scan for `catalog_generation` is still running.
+    catalog_scanning: bool,
+    /// What a running scan may still replace.
+    catalog_epochs: catalog::CatalogEpochs,
+    /// Whether the catalog was replaced since the root list was ranked.
+    root_stale: bool,
+    /// Whether the pending root search updates the list in place, keeping
+    /// its rows and selection.
+    search_in_place: bool,
+    /// The last error a root search raised, so that a later answer takes back
+    /// that message and no other.
+    search_error: Option<String>,
     /// The stamps the lists were last asked for at.
     listed: ListStamps,
     /// Current query text.
@@ -775,7 +790,7 @@ impl LauncherApp {
                     compass_core::AppIndexBuilder::from_environment().build_from(engine.snapshot);
                 let mut app = Self::with_index(index);
                 // Only a rescan after the snapshot is news to this window.
-                app.catalog_generation = engine.generation;
+                app.catalog_generation = Some(engine.generation);
                 app
             }
             None => Self::with_index(AppIndex::from_environment()),
@@ -834,7 +849,12 @@ impl LauncherApp {
     pub fn with_index(app_index: AppIndex) -> Self {
         Self {
             app_index,
-            catalog_generation: 0,
+            catalog_generation: Some(0),
+            catalog_scanning: false,
+            catalog_epochs: catalog::CatalogEpochs::default(),
+            root_stale: false,
+            search_in_place: false,
+            search_error: None,
             listed: ListStamps::default(),
             query: String::new(),
             results: Vec::new(),
@@ -1034,6 +1054,10 @@ impl LauncherApp {
         if let Some(rates) = self.rates_on_demand() {
             task = Task::batch([task, rates]);
         }
+        // Here, so that every path back to the root is covered.
+        if self.root_stale && matches!(self.page, Page::Root) {
+            task = Task::batch([task, self.refresh_root_task()]);
+        }
         // A form that has just opened puts the keyboard on its first field,
         // whichever of the many paths opened it.
         if let Page::Preferences(page) = &mut self.page
@@ -1101,7 +1125,8 @@ impl LauncherApp {
             | Message::MoveSelection(_)
             | Message::LaunchSelected
             | Message::Launched(_)
-            | Message::CatalogGeneration(_) => self.search_message(message),
+            | Message::CatalogGeneration(_)
+            | Message::CatalogScanned { .. } => self.search_message(message),
             Message::SearchProvidersLoaded(result) => self.search_providers_loaded(result),
             Message::RootItemEdited(result) => self.root_item_edited(result),
             Message::Dismiss => self.conceal(),

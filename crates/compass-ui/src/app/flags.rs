@@ -379,7 +379,7 @@ mod tests {
 
         let ids: Vec<_> = app.app_index.items().iter().map(AppItem::key).collect();
         assert_eq!(ids, ["only-in-the-snapshot.desktop"]);
-        assert_eq!(app.catalog_generation, 3);
+        assert_eq!(app.catalog_generation, Some(3));
     }
 
     #[test]

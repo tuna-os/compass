@@ -45,6 +45,12 @@ impl LauncherApp {
                     return Task::none();
                 }
                 self.search_task = None;
+                // Left for another page before an in-place update arrived:
+                // the list is ranked again on the way back.
+                if self.search_in_place && !matches!(self.page, Page::Root) {
+                    self.root_stale = true;
+                    return Task::none();
+                }
                 match result {
                     Ok(keys) => {
                         let shortcuts = self.app_index.shortcuts();
@@ -65,6 +71,11 @@ impl LauncherApp {
                                     // window last scanned, likewise.
                                     && (!key.starts_with('@')
                                         || self.app_index.extension(key).is_some())
+                                    // Likewise an application, while the
+                                    // scan that will bring it is running.
+                                    && (!self.catalog_behind()
+                                        || !key.starts_with("applications:")
+                                        || self.app_index.position_by_entrypoint(key).is_some())
                             })
                             .map(|key| {
                                 if let Some(command) = compass_core::commands::by_id(key) {
@@ -113,6 +124,10 @@ impl LauncherApp {
                             })
                             .collect();
                         if let Some(positions) = positions {
+                            let kept = self
+                                .search_in_place
+                                .then(|| self.selected_row_key())
+                                .flatten();
                             self.results = positions;
                             self.selected = 0;
                             self.apply_calculator();
@@ -120,14 +135,22 @@ impl LauncherApp {
                             self.apply_favorites();
                             self.apply_update();
                             self.apply_provider_results();
+                            self.restore_selection(kept);
                             self.warm_icons();
+                            // An in-place update clears nothing when asked,
+                            // unlike `search_task`.
+                            if let Some(failed) = self.search_error.take()
+                                && self.error.as_ref() == Some(&failed)
+                            {
+                                self.error = None;
+                            }
                         } else {
-                            self.error = Some(
+                            self.fail_search(
                                 "The application catalog changed. Restart the launcher.".to_owned(),
                             );
                         }
                     }
-                    Err(error) => self.error = Some(format!("could not search: {error}")),
+                    Err(error) => self.fail_search(format!("could not search: {error}")),
                 }
                 if self.query.is_empty() {
                     return crate::scroll::reveal_root_selection();
@@ -277,6 +300,7 @@ impl LauncherApp {
                 self.error = Some(format!("could not launch: {err}"));
                 Task::none()
             }
+            Message::CatalogScanned { ticket, scan } => self.catalog_scanned(ticket, scan),
             Message::CatalogGeneration(Ok(now)) => {
                 Task::batch([self.catalog_moved(now.catalog), self.moved_lists_task(now)])
             }
@@ -309,6 +333,11 @@ impl LauncherApp {
         })
     }
 
+    fn fail_search(&mut self, line: String) {
+        self.search_error = Some(line.clone());
+        self.error = Some(line);
+    }
+
     fn settle_results_task(&mut self, generation: u64) -> Task<Message> {
         self.results_settling = true;
         let settled = Task::perform(
@@ -330,6 +359,9 @@ impl LauncherApp {
     pub(super) fn search_task(&mut self) -> Task<Message> {
         self.cancel_search();
         self.error = None;
+        if matches!(self.page, Page::Root) {
+            self.root_stale = false;
+        }
         // The provider search view ranks here: the engine's search is the
         // whole root list.
         if let Some(backend) = self.backend.clone()
@@ -370,6 +402,7 @@ impl LauncherApp {
     pub(super) fn cancel_search(&mut self) {
         self.search_generation = self.search_generation.wrapping_add(1);
         self.results_settling = false;
+        self.search_in_place = false;
         self.provider_results.clear();
         if let Some(handle) = self.search_task.take() {
             handle.abort();
@@ -695,18 +728,6 @@ impl LauncherApp {
         }
     }
 
-    /// Asks the engine whether its catalog moved since this window last
-    /// looked.
-    pub(super) fn catalog_task(&self) -> Task<Message> {
-        let Some(backend) = self.backend.clone() else {
-            return Task::none();
-        };
-        Task::perform(
-            async move { backend.catalog_generation().await },
-            Message::CatalogGeneration,
-        )
-    }
-
     /// Asks again for each list whose stamp is not the one last asked at.
     fn moved_lists_task(&mut self, now: crate::backend::Generations) -> Task<Message> {
         let mut tasks = Vec::new();
@@ -720,24 +741,6 @@ impl LauncherApp {
             tasks.push(self.refresh_rhai_scripts_task());
         }
         Task::batch(tasks)
-    }
-
-    /// The engine rescanned applications or extensions: this window scans
-    /// its own copy again, as the C++'s one process reloads its root items on
-    /// `appsChanged`, and searches again so no row points at a moved entry.
-    fn catalog_moved(&mut self, generation: u64) -> Task<Message> {
-        if generation == self.catalog_generation {
-            return Task::none();
-        }
-        self.catalog_generation = generation;
-        self.app_index.rescan_applications();
-        self.app_index.rescan_extensions();
-        if matches!(self.page, Page::Root) {
-            self.search_task()
-        } else {
-            self.results.clear();
-            Task::none()
-        }
     }
 }
 
@@ -774,58 +777,13 @@ mod tests {
     use super::*;
     use crate::app::flags::AppFlags;
     use crate::app::test_support::{
-        LaunchedEntries, RecordingLaunchTarget, TestBackend, app, click, extension_app, index,
-        settle, shortcuts_app, store_backend, task_messages,
+        LaunchedEntries, RecordingLaunchTarget, TestBackend, app, click, deliver, extension_app,
+        index, settle, shortcuts_app, store_backend, task_messages,
     };
     use crate::message::Direction;
     use crate::window;
-    use compass_core::{AppIndex, AppItem};
+    use compass_core::AppIndex;
     use std::fs;
-
-    fn catalog(catalog: u64) -> crate::backend::Generations {
-        crate::backend::Generations {
-            catalog,
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn a_moved_catalog_generation_rescans_and_the_same_one_does_not() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let mut app = app(dir.path());
-        fs::write(
-            dir.path().join("zephyr.desktop"),
-            "[Desktop Entry]\nType=Application\nName=Zephyr\nExec=/bin/true\n",
-        )
-        .expect("write entry");
-        let _ = app.update(Message::CatalogGeneration(Ok(catalog(0))));
-        assert!(app.app_index.get("zephyr.desktop").is_none(), "unchanged");
-
-        let _ = app.update(Message::CatalogGeneration(Ok(catalog(1))));
-        assert!(app.app_index.get("zephyr.desktop").is_some());
-        let _ = app.update(Message::QueryChanged("zeph".into()));
-        assert_eq!(
-            app.selected_item().map(AppItem::key),
-            Some("zephyr.desktop")
-        );
-
-        fs::remove_file(dir.path().join("zephyr.desktop")).expect("remove");
-        let _ = app.update(Message::CatalogGeneration(Ok(catalog(1))));
-        assert!(
-            app.app_index.get("zephyr.desktop").is_some(),
-            "same generation"
-        );
-        let _ = app.update(Message::CatalogGeneration(Err("no engine".into())));
-        let _ = app.update(Message::CatalogGeneration(Ok(catalog(2))));
-        assert!(app.app_index.get("zephyr.desktop").is_none());
-    }
-
-    fn deliver(app: &mut LauncherApp, messages: Vec<Message>) {
-        for message in messages {
-            let task = app.update(message);
-            settle(app, task);
-        }
-    }
 
     /// The desktop entries launched, by name.
     /// Four applications, all matching "Application", the first selected.

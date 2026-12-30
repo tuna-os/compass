@@ -619,7 +619,7 @@ impl LauncherApp {
         if let Some(parked) = &mut self.parked_store {
             parked.mark(id, installed);
         }
-        self.app_index.rescan_extensions();
+        self.rescan_extensions_now();
     }
 
     /// Handles the store messages.
