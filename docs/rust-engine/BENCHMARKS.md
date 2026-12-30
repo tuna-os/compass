@@ -210,6 +210,68 @@ the later one (1, 5 and 15 minutes: 3.57, 4.11, 2.52, against 3.47, 1.11, 0.44).
 No separate VM-tier (GNOME) round trip was measured. This Sway figure is the accepted
 re-measurement for #657.
 
+## Cold start before and after: 2026-12-30
+
+This is the re-measurement for [#655](https://github.com/tuna-os/compass/issues/655), where an
+attached launcher started from the engine's application snapshot instead of scanning every
+`.desktop` file again ([#671](https://github.com/tuna-os/compass/pull/671),
+[#673](https://github.com/tuna-os/compass/pull/673)). Both runs are `perf.yaml` on a hosted runner,
+under headless Sway with llvmpipe and the 738-entry corpus. **These are not GPU or GNOME figures.**
+The figures are from each run's `report.json` (artifact `upstream-compare-<commit>`), 5 cold starts
+of each engine. The metrics are defined in [Reproduce](#reproduce).
+
+| | Before | After |
+|---|---:|---:|
+| Workflow run | 52607693943 | 52656525835 |
+| Commit | `65915f0` | `492bb92` |
+| CPU (4 vCPU) | AMD EPYC 7763 | Intel Xeon 6973P-C |
+| Memory (`mem_kib`) | 16,367,500 | 16,366,488 |
+| Load average at the start (1, 5, 15 min) | 3.57, 4.11, 2.52 | 3.11, 0.86, 0.30 |
+| Load average at the end | 1.08, 2.65, 2.22 | 1.62, 0.98, 0.43 |
+
+Both runs are x86_64 with Ubuntu 24.04.5, kernel 7.0.0-1020-azure, rustc 1.94.1, Sway 1.9 and the
+same corpus SHA-256.
+
+Medians, in ms. Upstream is Vicinae 0.29.0, the same binary in both runs, and is the control for the
+difference between the two runners. The gap is the median of each run's first frame minus its engine
+ready.
+
+| | Compass before | Compass after | Vicinae before | Vicinae after |
+|---|---:|---:|---:|---:|
+| Engine ready | 75.0 | 42.2 | 1,042.5 | 737.1 |
+| First frame | 612.7 | 361.8 | 1,071.6 | 763.0 |
+| Launcher populated | 1,198.5 | 1,100.6 | 1,635.8 | 1,336.9 |
+| Engine ready to first frame | 536.1 | 319.3 | 31.2 | 26.1 |
+
+Per-run values (ms: ready / first frame / populated):
+
+| Run | Compass before | Compass after | Vicinae before | Vicinae after |
+|---|---|---|---|---|
+| 1 | 64.1 / 1,677.5 / 2,034.0 | 41.6 / 4,459.6 / 4,459.6 | 1,054.6 / 1,085.8 / 1,626.8 | 1,014.8 / 1,041.6 / 1,592.6 |
+| 2 | 75.0 / 612.8 / 1,205.9 | 47.9 / 365.0 / 1,106.0 | 1,064.8 / 1,097.2 / 1,659.3 | 737.1 / 763.0 / 1,317.5 |
+| 3 | 76.6 / 612.7 / 1,192.0 | 42.5 / 361.8 / 1,100.6 | 1,031.9 / 1,063.2 / 1,621.7 | 694.8 / 716.7 / 1,336.9 |
+| 4 | 83.1 / 603.6 / 1,182.7 | 42.2 / 358.8 / 1,099.6 | 1,042.5 / 1,071.6 / 1,646.8 | 831.4 / 858.0 / 1,412.0 |
+| 5 | 69.1 / 590.1 / 1,198.5 | 39.6 / 359.6 / 1,098.9 | 1,040.5 / 1,069.9 / 1,635.8 | 733.9 / 760.0 / 1,317.7 |
+
+**The runners differ, so the drop cannot be put down to the removed scan.**
+
+- First frame fell by 250.9 ms (41%) for Compass and 308.6 ms (29%) for Vicinae, on a different CPU.
+  Relative to Vicinae, Compass went from 0.57 to 0.47 of its time.
+- Launcher populated fell by only 97.9 ms (8%) for Compass, against 298.9 ms (18%) for Vicinae.
+  Relative to Vicinae, Compass went from 0.73 to 0.82. This run shows no improvement in populated
+  time that the faster runner does not account for.
+- The gap from engine ready to first frame is 216.8 ms lower. It is CPU time too, so part of that
+  is the runner.
+- The first Compass run of each job is much slower than the other four, and the later job's is slower
+  still (4,459.6 ms against 1,677.5 ms). The logs do not say why.
+- The commits in between also include `a0e555e` ([#672](https://github.com/tuna-os/compass/pull/672))
+  and `ff0eb75` ([#674](https://github.com/tuna-os/compass/pull/674)), besides #673.
+
+**Which path the launcher took.** None of the after run's Compass logs has a warning that the
+snapshot could not be fetched or decoded. Such a failure warns at the default log level, and the
+launcher's stderr goes to these logs. A successful fetch logs nothing, so this is inferred from the
+missing warning; the logs do not positively record that the scan was skipped.
+
 ## Still to measure
 
 - **Flatpak size**, for both. `flatpak` is not available in the measurement container, and
