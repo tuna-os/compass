@@ -24,7 +24,8 @@ codec. Not yet proved: that the engine runs without the Iced window.
 ## To carry over, in order
 
 1. **Identity and updates.** Name, app id `org.tunaos.compass`, icon. Turn off
-   Switchblade's updater and release service before anyone runs a build.
+   Switchblade's updater and release service before we package a build (local
+   builds already do not update themselves).
 2. **Engine link.** Start the engine from the app and answer one request.
 3. **GNOME.** Clipboard history while hidden and window switching, through the
    engine and the GNOME Shell extension.
