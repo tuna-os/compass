@@ -1,0 +1,677 @@
+name: Rust
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Deliberately no job-level `RUSTFLAGS: -D warnings`: RUSTFLAGS applies to
+  # dependencies too, so a new warning in any upstream crate would fail our
+  # build for something we cannot fix. The clippy step below carries
+  # `-D warnings`, which is scoped to our own code.
+
+# The default for every job in this file. Jobs that need more say so
+# themselves, and a job-level block REPLACES this one rather than adding to it —
+# so an elevated job must restate `contents: read` if it also checks out code.
+#
+# The point is what happens to the NEXT job somebody adds here: without this it
+# inherits the repository default, which may be write-all. With it, a new job
+# has to ask.
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Build, lint and test
+    runs-on: ubuntu-24.04
+    # A hung build or test fails here instead of holding a runner for the
+    # six-hour default (#329). Well above the §8.8 budget, so a cold cache
+    # still finishes.
+    timeout-minutes: 45
+
+    # §8.8 gives this job an 8 minute budget and names `cargo-nextest` and the
+    # `target` cache below as what keeps it honest. sccache's GHA backend is
+    # gone: it wrote one Actions cache entry per artifact (#558).
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5.1.0
+        with:
+          persist-credentials: false
+
+      # #330: Rust files over 1500 lines that are not in
+      # scripts/architecture/allowlist.txt get a warning annotation. Advisory
+      # until the god-object splits (#258, #292, #294) land, so warnings exit 0
+      # and the step cannot fail the job; the selftest runs first so a checker
+      # that stopped seeing oversized files is not mistaken for a clean tree.
+      - name: Module size report (advisory)
+        continue-on-error: true
+        run: |
+          python3 scripts/architecture/module-size.py --selftest
+          python3 scripts/architecture/module-size.py
+
+      # `iced_layershell` (the wlroots launcher surface) builds
+      # smithay-client-toolkit with xkbcommon, found through pkg-config.
+      - name: Install the xkbcommon headers
+        run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2.87.22
+        with:
+          tool: nextest
+
+      # rust-toolchain.toml pins the channel and components.
+      - name: Show toolchain
+        run: |
+          rustc --version
+          cargo --version
+          cargo fmt --version
+          cargo clippy --version
+
+      - name: Restore cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: rust-dev-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: rust-dev-${{ runner.os }}-
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      # Rigorous testing: the skill names the technique and requires a named
+      # test with a stated property; this check enforces its mechanical floor.
+      # See .claude/skills/compass-testing/SKILL.md.
+      - name: Testing coverage rule
+        run: python3 scripts/ci/check-testing-coverage.py
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      # The module docs carry a lot of the reasoning in this repo, and an
+      # intra-doc link that stops resolving is invisible to every other gate:
+      # `cargo build`, clippy and the tests all pass with a dead `[`Foo`]`.
+      # Five had already rotted in `compass::doctor` by the time anyone ran
+      # rustdoc over it, four of them from a type the module no longer names.
+      - name: Docs
+        run: cargo doc --workspace --no-deps
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+
+      # COMPASS_REQUIRE_DBUS turns compass-shell's "no dbus-daemon, skipping"
+      # path into a failure. Suite 3a is 21 tests against a private session
+      # bus, and on a runner image without `dbus-daemon` every one of them
+      # would skip and the job would still be green -- 21 tests not running
+      # looks identical to 21 tests passing. The image ships it today (checked
+      # in a run's log), and this is what keeps that from being load-bearing
+      # and unstated.
+      #
+      # `cargo nextest` rather than `cargo test`: it runs each test in its own
+      # process and schedules them across cores, which is where §8.8's budget
+      # is won back. It deliberately does NOT run doctests -- nextest cannot --
+      # which is why the separate Doctests step below is load-bearing rather
+      # than belt-and-braces.
+      - name: Test
+        run: cargo nextest run --workspace --all-targets
+        env:
+          COMPASS_REQUIRE_DBUS: "1"
+
+      # Coverage moved to its own job below. Instrumenting the whole workspace
+      # makes cargo-llvm-cov build a second, instrumented target tree; doing
+      # that after clippy, docs, nextest and the release benches filled the
+      # runner's disk and killed this job with a runner-level IOException.
+
+      # --all-targets skips doctests, so run them separately.
+      # The §8.5 SLAs are release properties, and `cargo test` above is a debug
+      # build. Without this step the fuzzy-search budget would take its debug
+      # branch — a 60 ms sanity ceiling — and the real 2 ms SLA would never run
+      # in CI at all.
+      #
+      # Which is exactly the defect this work was fixing. §8.5's benches claimed
+      # to be "enforced as CI failures" while no job ran `cargo bench`; adding a
+      # release-only assertion that CI also never runs would have reproduced it
+      # one layer down.
+      #
+      # Scoped to the two budget tests rather than the workspace: a cold release
+      # build of just these is about twelve seconds, against minutes for
+      # everything including the renderer.
+      - name: SLA budgets, in release
+        run: |
+          cargo test --release -p compass-search --test ranking_budget -- --nocapture
+          cargo test --release -p compass-ipc --test roundtrip_budget -- --nocapture
+
+      - name: Doctests
+        run: cargo test --workspace --doc
+
+      - name: Save cargo cache
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: rust-dev-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+
+  # Coverage is evidence, not a gate: the report goes up as an artifact so a
+  # coverage-gap finding can cite a reproducible run at this revision. No
+  # threshold, no third-party service or token.
+  #
+  # Its own runner, as #362 asked: cargo-llvm-cov builds a second instrumented
+  # target tree, and doing that at the end of `check` exhausted the runner's
+  # disk (the failure surfaced as a runner-level "No space left on device", not
+  # as a test failure). A fresh job keeps the two builds apart and keeps a
+  # coverage problem from failing the build-and-test verdict.
+  coverage:
+    name: Coverage (lcov)
+    runs-on: ubuntu-24.04
+    # An instrumented build of the whole workspace from a cold cache exceeded
+    # 45 minutes; share the target cache with the check job and
+    # keep a cold-build margin.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5.1.0
+        with:
+          persist-credentials: false
+
+      # smithay-client-toolkit builds xkbcommon through pkg-config, as in `check`.
+      - name: Install the xkbcommon headers
+        run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev
+
+      - name: Install cargo-llvm-cov and cargo-nextest
+        uses: taiki-e/install-action@v2.87.22
+        with:
+          tool: cargo-llvm-cov nextest
+
+      - name: Restore cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: coverage-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: coverage-${{ runner.os }}-
+
+      # cargo-llvm-cov builds into target/llvm-cov-target, but the sandboxed
+      # worker test looks for the helper at target/debug/compass-sandbox-exec.
+      # Build it into the ordinary target dir first.
+      - name: Build the sandbox helper for the worker test
+        run: cargo build -p compass-sandbox --bin compass-sandbox-exec
+
+      - name: Coverage (lcov)
+        run: cargo llvm-cov nextest --workspace --all-targets --lcov --output-path lcov.info
+        env:
+          COMPASS_REQUIRE_DBUS: "1"
+
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: lcov
+          path: lcov.info
+          if-no-files-found: error
+
+      - name: Save cargo cache
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: coverage-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+
+  # `rust-version` in Cargo.toml is a promise, and an unenforced promise rots.
+  #
+  # It is also not ours to choose freely: the Flatpak we ship builds inside
+  # org.freedesktop.Sdk.Extension.rust-stable, whose compiler is whatever that
+  # runtime ships. The first Flatpak build failed exactly here --
+  # "rustc 1.89.0 is not supported ... requires rustc 1.94" -- after a full crate
+  # vendor, because the declared MSRV had been set to the toolchain we happened to
+  # develop on rather than to a version we had tested.
+  #
+  # This job is the fast version of that discovery: two minutes here instead of
+  # forty in the Flatpak job. Scope is deliberately `-p compass` rather than the
+  # whole workspace, because it is the *shipped* code that has to build on the
+  # SDK's compiler -- tests may use newer features freely.
+  msrv:
+    name: Builds on the minimum supported Rust
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5.1.0
+        with:
+          persist-credentials: false
+
+      # `iced_layershell` (the wlroots launcher surface) builds
+      # smithay-client-toolkit with xkbcommon, found through pkg-config.
+      - name: Install the xkbcommon headers
+        run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev
+
+      - name: Read the MSRV out of Cargo.toml
+        id: msrv
+        run: |
+          version="$(grep -m1 '^rust-version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')"
+          test -n "$version" || { echo "::error::no rust-version in Cargo.toml"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "declared MSRV: $version"
+
+      # rust-toolchain.toml would otherwise override the toolchain we ask for.
+      - name: Install the MSRV toolchain
+        env:
+          MSRV: ${{ steps.msrv.outputs.version }}
+        run: |
+          rustup toolchain install "$MSRV" --profile minimal --no-self-update
+          rustup run "$MSRV" rustc --version
+
+      - name: Restore cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: msrv-${{ runner.os }}-${{ steps.msrv.outputs.version }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: msrv-${{ runner.os }}-${{ steps.msrv.outputs.version }}-
+
+      - name: Build the shipped binary on the MSRV
+        env:
+          MSRV: ${{ steps.msrv.outputs.version }}
+        run: |
+          rustup run "$MSRV" \
+            cargo build --release --locked -p compass
+
+      - name: Save cargo cache
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: msrv-${{ runner.os }}-${{ steps.msrv.outputs.version }}-${{ hashFiles('**/Cargo.lock') }}
+
+  # PHASE 4'S SEAM. The gate (PLAN §6) asks that compass-extension-api compile
+  # and pass its tests with compass-worker-host removed from the dependency
+  # graph: the cheap mechanical proof that the Rhai tier can bind to the same
+  # view tree without the Node host coming along. The script checks the real
+  # graph, then builds and tests the crate in a workspace where the host does
+  # not exist at all.
+  extension-api-seam:
+    name: "Phase 4 seam: compass-extension-api without compass-worker-host"
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Restore cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: seam-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: seam-${{ runner.os }}-
+
+      - name: Build and test the crate alone
+        run: ./scripts/ci/extension-api-seam.sh
+
+      - name: Save cargo cache
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: seam-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+
+  crypto-parity:
+    name: The two clipboard crypto implementations interoperate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Restore cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: rust-dev-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: rust-dev-${{ runner.os }}-
+
+      # Same trick as scorer-parity, for the same reason: vicinae::crypto is a
+      # standalone static library whose only Linux dependency is OpenSSL, so
+      # three translation units give us upstream Vicinae's REAL implementation
+      # to test against, with no CMake, no Qt and no server. PLAN.md §8.4a.
+      # scripts/bench/upstream holds them verbatim from the pinned release.
+      - name: Build the C++ crypto probe
+        run: |
+          set -o pipefail
+          up=scripts/bench/upstream/crypto
+          c++ -std=c++23 -O2 -I$up/include -I$up/src \
+            -o /tmp/vicinae-crypto-probe scripts/bench/probes/crypto-probe.cpp \
+            $up/src/aes-gcm.cpp $up/src/kdf.cpp $up/src/gcm-openssl.cpp -lcrypto
+          # Asserted, because a probe that built but could not answer would
+          # otherwise surface as "no divergences" -- the harness's own failure
+          # looking like success. This is a fixed HKDF-SHA256 vector, so it also
+          # catches an OpenSSL that links but computes something else.
+          expected=d6a1eec1713edd7472e1477cbe7beece6c36d9394d677f6a79447e63018544d4
+          got=$(printf 'derive 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f 636c6970626f617264\n' \
+            | /tmp/vicinae-crypto-probe)
+          test "$got" = "ok $expected" \
+            || { echo "::error::the probe answered '$got', expected 'ok $expected'"; exit 1; }
+
+      - name: Cross-decrypt the two implementations
+        run: |
+          cargo run --locked -p compass-testkit --bin crypto-parity -- \
+            --probe /tmp/vicinae-crypto-probe
+
+      - name: What this proves, and what it does not
+        if: always()
+        run: |
+          echo 'This is the CRYPTO, not the clipboard store. clipboard-db.hpp and'
+          echo 'clipboard-encrypter.cpp wrap it in a SQLite schema, key management'
+          echo 'and a mime model, none of which is exercised here. Format parity is'
+          echo 'necessary for the Phase 3 gate -- "readable and writable by both'
+          echo 'engines interchangeably" -- and is not the whole of it.'
+          echo
+          echo 'It is also not a byte-diff, deliberately: the IV is random, so two'
+          echo 'CORRECT implementations differ on every call. Each engine decrypts'
+          echo "what the other wrote instead, which is what interchangeable means."
+
+
+  scorer-parity:
+    name: The two scorers agree on the corpus
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Restore cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: rust-dev-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: rust-dev-${{ runner.os }}-
+
+      # No CMake, no Qt, no server, no display. vicinae::fuzzy is a header-only
+      # INTERFACE library, which is the entire reason this tier-1 job can diff
+      # against upstream Vicinae's real scorer (scripts/bench/upstream, verbatim
+      # from the pinned release) for the price of one translation unit.
+      # PLAN.md §8.1a.
+      - name: Build the C++ scorer probe
+        run: |
+          set -o pipefail
+          c++ -std=c++23 -O2 -Iscripts/bench/upstream/fuzzy/include \
+            -o /tmp/vicinae-fuzzy-probe scripts/bench/probes/fuzzy-probe.cpp
+          # Asserted, because a probe that cannot run would otherwise surface as
+          # "no divergences" — the harness's own failure looking like success.
+          printf 'a\tSystem Monitor\n' | /tmp/vicinae-fuzzy-probe Sy | grep -q '^a' \
+            || { echo "::error::the probe built but does not score"; exit 1; }
+
+      - name: Diff the C++ scorer against the Rust one
+        run: |
+          cargo run --locked -p compass-testkit --bin scorer-parity -- \
+            --probe /tmp/vicinae-fuzzy-probe
+
+      - name: What this proves, and what it does not
+        if: always()
+        run: |
+          echo 'This diffs the SCORER, not the engines. RootItemManager wraps it'
+          echo 'in provider bucketing, a provider-name score, favourite and'
+          echo 'enabled filtering, and per-item frecency, none of which is'
+          echo 'exercised here. Scorer parity is necessary for the ranking'
+          echo 'parity Phase 1 gates on, and is not the same thing — that needs'
+          echo 'a ranked-output path in the C++ engine (PLAN.md §8.1a rung 2).'
+
+
+  # The one job that runs the REAL extension runtime against the Rust host.
+  #
+  # Everything else in this file tests the host against itself or against a
+  # mock worker that speaks the same wire format — which is a claim about the
+  # format, not about the runtime an extension actually runs inside. This job
+  # builds `src/typescript/extension-manager`'s bundle (esbuild bundles the
+  # committed protocol bindings) and drives a real no-view command through it,
+  # so `Storage/set` and `Storage/get` cross a pipe between two independent
+  # implementations.
+  #
+  # COMPASS_REQUIRE_RUNTIME turns the test's "no bundle, skipping" path into a
+  # failure. Without it a broken build would look exactly like a passing test,
+  # which is the failure mode this job exists to rule out.
+  extension-runtime:
+    name: The real extension runtime drives the host
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5.1.0
+        with:
+          persist-credentials: false
+
+      # `iced_layershell` (the wlroots launcher surface) builds
+      # smithay-client-toolkit with xkbcommon, found through pkg-config.
+      - name: Install the xkbcommon headers
+        run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev
+
+      - name: Restore cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: rust-dev-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: rust-dev-${{ runner.os }}-
+
+      - name: Build the extension runtime
+        run: ./scripts/build-extension-runtime.sh
+
+      # The runtime's own unit tests (the macOS shim), on Node's test runner
+      # over esbuild bundles: nothing to install beyond what the build did.
+      - name: Test the runtime
+        working-directory: src/typescript/extension-manager
+        run: npm test
+
+      - name: Drive it from the host
+        env:
+          COMPASS_REQUIRE_RUNTIME: "1"
+        run: cargo test -p compass-worker-host --test real_runtime -- --nocapture
+
+      # The engine end to end: an installed extension's no-view command found
+      # by a query and run through the socket, behind compass-sandbox-exec,
+      # which the engine looks for beside its own binary. The command also
+      # tries a write outside its directories, and the test requires EACCES.
+      - name: The engine runs an installed extension, confined
+        env:
+          COMPASS_REQUIRE_RUNTIME: "1"
+        run: |
+          cargo build -p compass -p compass-sandbox --bins
+          cargo test -p compass --test engine_end_to_end an_installed_extension -- --nocapture
+
+      - name: Building it must not dirty the tree
+        run: |
+          # `npm ci` rather than `npm install`, and generated protos are
+          # gitignored: a lockfile rewritten by the build would otherwise land
+          # in somebody's next commit.
+          git diff --exit-code || {
+            echo "::error::building the runtime modified tracked files"
+            exit 1
+          }
+
+      # The in-tree browser-tab extension, built with the same vici CLI a
+      # third-party author uses and tested with the SDK's esbuild. After the
+      # clean-tree check: `npm ci` here installs dev tooling, and the vici build
+      # writes a generated declaration into the extension directory.
+      - name: Build and test Browser Tabs
+        run: |
+          (cd src/typescript/api && npm run build)
+          cd extensions/browser-tabs
+          npm ci --no-audit --no-fund
+          node ../../src/typescript/api/dist/bin.js build -o /tmp/browser-tabs-build
+          npm test
+
+
+  # Suite 4 (the SLA benches), the per-commit idle RSS and the regression gate
+  # that judges both live in perf.yaml, which also runs on a schedule so the
+  # gate's baseline fills without rerunning everything here.
+
+  paint-tier:
+    name: "Paint tier: the launcher rendered, on wgpu and on tiny-skia"
+    runs-on: ubuntu-24.04
+    # Measured: ~3 s to render and check per backend. The budget is the
+    # compile, not the test.
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v5.1.0
+        with:
+          persist-credentials: false
+
+      # `iced_layershell` (the wlroots launcher surface) builds
+      # smithay-client-toolkit with xkbcommon, found through pkg-config.
+      - name: Install the xkbcommon headers
+        run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev
+
+      - name: Restore cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: paint-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: paint-${{ runner.os }}-
+
+      # Lavapipe: Mesa's software Vulkan driver. It gives wgpu a real
+      # adapter on a runner with no GPU, so the GPU shader pipeline --
+      # the path a real desktop takes -- is exercised rather than skipped.
+      - name: Install a software Vulkan driver
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q mesa-vulkan-drivers
+          ls /usr/share/vulkan/icd.d/lvp_icd.json
+
+      # BOTH BACKENDS, EACH FORCED, EACH CHECKED.
+      #
+      # Iced tries wgpu first and falls back to tiny-skia without a word.
+      # Right for an application, wrong for a test: a job meant to prove
+      # wgpu could pass on tiny-skia and report nothing amiss.
+      #
+      #   ICED_TEST_BACKEND     forces the choice; wgpu with no adapter
+      #                         panics rather than falling back
+      #   PAINT_EXPECT_BACKEND  makes the suite confirm it got what it
+      #                         asked for, so a future change to Iced's
+      #                         fallback cannot reintroduce the swap
+      - name: Paint on wgpu (the GPU shader pipeline, via lavapipe)
+        env:
+          ICED_TEST_BACKEND: wgpu
+          PAINT_EXPECT_BACKEND: wgpu
+        run: cargo test --locked -p compass-ui --test paint -- --nocapture
+
+      - name: Paint on tiny-skia (the CPU rasteriser Iced falls back to)
+        env:
+          ICED_TEST_BACKEND: tiny-skia
+          PAINT_EXPECT_BACKEND: tiny-skia
+        run: cargo test --locked -p compass-ui --test paint -- --nocapture
+
+      - name: Save cargo cache
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: paint-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+
+  suite0-selftest:
+    name: "Suite 0: the parity harness runs at all"
+    runs-on: ubuntu-24.04
+    # Measured: ~90 s to build the engine from a warm cache, ~70 s for 1817
+    # queries against two engines. A cold `target` cache makes this job build
+    # every release dependency (~500 sccache misses on the failed run), which
+    # took past 20 minutes and killed the harness before it ran a query.
+    # Keep the same budget as the other cold-build jobs.
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v5.1.0
+        with:
+          persist-credentials: false
+
+      # `iced_layershell` (the wlroots launcher surface) builds
+      # smithay-client-toolkit with xkbcommon, found through pkg-config.
+      - name: Install the xkbcommon headers
+        run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev
+
+      - name: Restore cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: suite0-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: suite0-${{ runner.os }}-
+
+      - name: Build the engine the harness drives
+        run: cargo build --locked --release -p compass
+
+      # WHY A SELF-TEST AND NOT THE PARITY RUN ITSELF
+      #
+      # The real differential needed the in-tree C++ engine, removed with
+      # ADR-0021; unmodified upstream releases have no ranked-query endpoint to
+      # stand in for it (HEAD-TO-HEAD.md). So this runs the Rust engine on
+      # BOTH sides.
+      #
+      # It cannot show the two engines agree -- an engine agrees with itself.
+      # It shows the HARNESS works end to end: staging the corpus where an XDG
+      # engine looks, starting two servers on isolated sockets, polling each
+      # until it ranks rather than sleeping, querying, parsing and comparing.
+      # None of which had ever been exercised: the first run of this harness
+      # panicked on the first accented name in the corpus, before comparing a
+      # single query.
+      #
+      # `--selftest` refuses a run in which nothing ranked, which is the only
+      # way self-parity can pass while measuring nothing.
+      - name: The harness must complete a run, and must have ranked something
+        run: |
+          set -o pipefail
+          cargo run --locked --release -p compass-testkit --bin parity -- \
+            --selftest \
+            --cpp target/release/compass \
+            --rust target/release/compass | tee "$GITHUB_STEP_SUMMARY"
+
+      - name: Save cargo cache
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: suite0-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}

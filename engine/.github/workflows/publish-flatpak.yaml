@@ -1,0 +1,178 @@
+# Pushes the tested Flatpak to ghcr.io/tuna-os/compass.
+#
+# It does not build anything. flatpak.yaml is the one definition of how the
+# Flatpak is built, and it already builds, installs and smoke-tests it on every
+# push to main that touches the engine, once per architecture on a native
+# runner. This takes the single-file bundles that run uploaded (x86_64 and
+# aarch64), turns each into an OCI image and pushes them to
+# ghcr.io/tuna-os/compass.
+#
+# It no longer records them in the tuna-os Flatpak remote's index
+# (tunaos.org/flatpak, static/flatpak/index/static in tuna-os/docs): that
+# remote is retired, and Compass ships on FlatPark (org.tunaos.compass).
+#
+# Rebuilding here instead would mean a second copy of the build — the
+# extension runtime step, the runtime cache, the SDK versions — that drifts
+# from the first. Publishing what was tested is also the point.
+#
+# The app ID is org.tunaos.compass (ADR-0020); the registry path is
+# tuna-os/compass.
+name: Publish Flatpak
+
+on:
+  workflow_run:  # zizmor: ignore[dangerous-triggers] the publish job runs only for a green push or dispatch run of main from this repository, see its if
+    workflows: [Flatpak]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run-id:
+        description: A successful Flatpak run on main to publish (default the latest)
+        required: false
+
+concurrency:
+  group: publish-flatpak
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    # Only a green build of main, and only a push or a manual run of it from
+    # this repository: a pull request's bundle, a fork's, or the one the VM
+    # tier builds, is never published.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       contains(fromJSON('["push", "workflow_dispatch"]'), github.event.workflow_run.event))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    env:
+      APP_ID: org.tunaos.compass
+      IMAGE: ghcr.io/tuna-os/compass
+      ARCHS: x86_64 aarch64
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Which run
+        id: run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_RUN: ${{ github.event.workflow_run.id }}
+          EVENT_SHA: ${{ github.event.workflow_run.head_sha }}
+          INPUT_RUN: ${{ inputs.run-id }}
+        run: |
+          run="${EVENT_RUN:-$INPUT_RUN}"
+          if [ -z "$run" ]; then
+            run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/flatpak.yaml/runs?branch=main&status=success&per_page=50" \
+                     --jq '[.workflow_runs[] | select(.head_repository.full_name == env.GITHUB_REPOSITORY and (.event == "push" or .event == "workflow_dispatch"))][0].id // empty')"
+          fi
+          test -n "$run" || { echo "::error::no successful Flatpak run on main to publish"; exit 1; }
+          case "$run" in *[!0-9]*) echo "::error::run-id must be a number"; exit 1 ;; esac
+          # Whatever named the run -- the event, the input or the search above --
+          # it must be a green Flatpak build of main from this repository,
+          # started by a push or a manual run.
+          ok="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" \
+                  --jq '.path == ".github/workflows/flatpak.yaml" and .conclusion == "success" and .head_branch == "main" and .head_repository.full_name == env.GITHUB_REPOSITORY and (.event == "push" or .event == "workflow_dispatch")')"
+          test "$ok" = true || { echo "::error::run $run is not a successful push or manual Flatpak run of main in this repository; not publishing it"; exit 1; }
+          sha="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .head_sha)"
+          test -n "$sha" || { echo "::error::could not tell which commit run $run built"; exit 1; }
+          echo "id=$run" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "publishing the bundle from run $run, built from $sha"
+
+      # flatpak.yaml builds each architecture on its own native runner and
+      # uploads its bundle: flatpak-bundle for x86_64, flatpak-bundle-aarch64
+      # for aarch64. Both are required; a run from before aarch64 was built has
+      # no second bundle, and publishing half of a release would leave the
+      # remote's arches out of step.
+      - name: Download the x86_64 bundle
+        uses: actions/download-artifact@v4.3.0
+        with:
+          name: flatpak-bundle
+          path: bundle/x86_64
+          run-id: ${{ steps.run.outputs.id }}
+          github-token: ${{ github.token }}
+
+      - name: Download the aarch64 bundle
+        uses: actions/download-artifact@v4.3.0
+        with:
+          name: flatpak-bundle-aarch64
+          path: bundle/aarch64
+          run-id: ${{ steps.run.outputs.id }}
+          github-token: ${{ github.token }}
+
+      - name: Install flatpak and skopeo
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq flatpak ostree skopeo
+
+      # The bundle carries the commit flatpak-builder made, including the
+      # AppStream data and icons it composed from our metainfo. build-bundle
+      # --oci writes those into the image config as org.freedesktop.appstream.*
+      # labels, which is where a software centre reads the app's name, icon and
+      # licence from on an OCI remote.
+      #
+      # Importing a bundle and exporting it again only moves ostree objects, so
+      # the aarch64 one is handled on this x86_64 runner like the other: nothing
+      # here executes the app.
+      #
+      # Those labels are not enough for Bazaar. It reads a cached icon only from
+      # icons/flatpak/<size>/, which an ostree remote's appstream has and an OCI
+      # remote's does not, so it needs a remote icon URL as well.
+      # scripts/flatpak/appstream-icons.py explains why, adds one that points at
+      # the PNGs committed in the commit that was built, and checks that the URL
+      # serves the same PNG as the label.
+      - name: Export the OCI images
+        env:
+          ICON_URL_BASE: https://raw.githubusercontent.com/${{ github.repository }}/${{ steps.run.outputs.sha }}/packaging/flatpak/icons
+        run: |
+          ostree --repo=repo init --mode=archive-z2
+          for arch in $ARCHS; do
+            flatpak build-import-bundle repo "bundle/$arch/$APP_ID.flatpak"
+            flatpak build-bundle --oci --arch="$arch" repo "oci-$arch" "$APP_ID"
+            python3 scripts/flatpak/appstream-icons.py add-remote "oci-$arch" --url-base "$ICON_URL_BASE"
+            python3 scripts/flatpak/appstream-icons.py check-oci "oci-$arch" --url-base "$ICON_URL_BASE" --fetch
+            python3 - "oci-$arch" "$arch" <<'PY'
+          import json, pathlib, sys
+          oci, arch = pathlib.Path(sys.argv[1]), sys.argv[2]
+          blobs = oci / 'blobs' / 'sha256'
+          digest = json.loads((oci / 'index.json').read_text())['manifests'][0]['digest']
+          manifest = json.loads((blobs / digest.split(':')[1]).read_text())
+          config = json.loads((blobs / manifest['config']['digest'].split(':')[1]).read_text())
+          labels = sorted(config['config']['Labels'])
+          print(arch, digest, config.get('architecture'))
+          print('\n'.join('  ' + label for label in labels))
+          oci_arch = {'x86_64': 'amd64', 'aarch64': 'arm64'}[arch]
+          if config.get('architecture') != oci_arch:
+              raise SystemExit(f'{arch} image says architecture={config.get("architecture")!r}, expected {oci_arch}')
+          missing = [l for l in ('org.freedesktop.appstream.appdata', 'org.freedesktop.appstream.icon-128') if l not in labels]
+          if missing:
+              raise SystemExit(f'no AppStream labels on the {arch} image: {missing}; software centres would show a bare app id')
+          PY
+          done
+
+      # The org's tag convention (tuna-os/.github's reusable publish-flatpak):
+      # latest-<arch> for each architecture, and plain latest tracking x86_64
+      # for anything that pulls by tag without knowing about the suffix.
+      - name: Push to GHCR
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GITHUB_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for arch in $ARCHS; do
+            skopeo copy "oci:oci-$arch" "docker://$IMAGE:latest-$arch"
+          done
+          skopeo copy oci:oci-x86_64 "docker://$IMAGE:latest"
+
+      # No index update: the tuna-os Flatpak remote (tunaos.org/flatpak, its
+      # index in tuna-os/docs) is retired. Users install Compass from
+      # FlatPark (org.tunaos.compass), which repackages the release download.

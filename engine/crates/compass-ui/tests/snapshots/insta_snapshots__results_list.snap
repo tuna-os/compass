@@ -1,0 +1,22 @@
+---
+source: crates/compass-ui/tests/insta_snapshots.rs
+expression: layout(&app)
+---
+on screen, in layout order:
+  Application 00
+  Application 01
+  Application 02
+  Open
+not rendered:
+  Search…
+  No results
+  Copy name
+  COPY
+  Release notes
+  Now with paste.
+  Title
+  Crash on paste
+  Shown in the issue list
+  Urgent
+  Page someone
+  Enter: Create Issue    Esc: back

@@ -1,0 +1,95 @@
+Overlay: allow requesting the Wayland xdg_toplevel role directly
+
+OverlayCore::prepare on Wayland always tries start_layer and xwayland
+before falling back to an undecorated xdg_toplevel, so callers that want
+an xdg_toplevel (such as COMPASS_LAYER_SHELL=0 or Family::Gnome on a
+compositor advertising zwlr_layer_shell_v1) still receive a layer surface.
+
+Add WaylandSurface::Toplevel and skip start_layer and xwayland in
+OverlayCore::prepare when it is selected.
+
+diff --git a/crates/rune-host/src/overlay/lifetime.rs b/crates/rune-host/src/overlay/lifetime.rs
+index 8a693e12..a5070c12 100644
+--- a/crates/rune-host/src/overlay/lifetime.rs
++++ b/crates/rune-host/src/overlay/lifetime.rs
+@@ -64,6 +64,12 @@ mod park;
+     }
+ }
+ 
++/// Whether a Wayland overlay should try layer-shell (or session-lock) creation before falling back
++/// to XWayland or an `xdg_toplevel`.
++#[doc(hidden)] pub const fn should_try_layer_shell(surface: crate::WaylandSurface) -> bool {
++    !matches!(surface, crate::WaylandSurface::Toplevel)
++}
++
+ impl OverlayCore {
+     /// An overlay that fits its content (`OverlaySpec::fit_content_height`) about to
+     /// show: when its state, input or width changed since its last commit, or it has none,
+@@ -208,7 +214,7 @@ impl OverlayCore {
+         if !surface && !parks { return; }
+         self.fit_for_show_in(app, Some(event_loop));
+         self.resolve_size(event_loop);
+-        if wayland {
++        if wayland && should_try_layer_shell(self.wayland_surface) {
+             match self.start_layer(event_loop, showing, app.rt()) {
+                 super::layer_configure::StartLayer::Started => {
+                     // An earlier attempt's failure no longer holds while waiting for initial configure.
+@@ -225,7 +231,12 @@ impl OverlayCore {
+             }
+         }
+         let outcome = if wayland {
+-            match self.xwayland(app, event_loop).or_else(|| self.toplevel(app, event_loop)) {
++            let live = if self.wayland_surface == crate::WaylandSurface::Toplevel {
++                self.toplevel(app, event_loop)
++            } else {
++                self.xwayland(app, event_loop).or_else(|| self.toplevel(app, event_loop))
++            };
++            match live {
+                 Some(live) => PrepareOutcome::Live(live),
+                 None => PrepareOutcome::Failed,
+             }
+diff --git a/crates/rune-host/src/overlay/options.rs b/crates/rune-host/src/overlay/options.rs
+index 31f2e981..19a67ce0 100644
+--- a/crates/rune-host/src/overlay/options.rs
++++ b/crates/rune-host/src/overlay/options.rs
+@@ -269,6 +269,9 @@ pub enum WaylandSurface {
+     /// [`AppHandle::lock_session`](crate::AppHandle::lock_session) lock on the targeted output.
+     /// Never falls back to XWayland, a toplevel, or an ordinary window.
+     SessionLock,
++    /// Undecorated transparent `xdg_toplevel`, skipping `zwlr_layer_shell_v1` and XWayland even
++    /// when available.
++    Toplevel,
+ }
+ 
+ /// Description and configuration for a standalone transparent overlay surface.
+diff --git a/crates/rune/src/overlay/toplevel_tests.rs b/crates/rune/src/overlay/toplevel_tests.rs
+index 88245706..b02fe74d 100644
+--- a/crates/rune/src/overlay/toplevel_tests.rs
++++ b/crates/rune/src/overlay/toplevel_tests.rs
+@@ -119,3 +119,26 @@ fn wayland_toplevel_waits_for_initial_configure() {
+     overlay.dirty = false;
+     assert!(overlay.is_current_state_committed());
+ }
++
++#[test]
++fn wayland_toplevel_role_skips_layer_shell() {
++    use super::app::Overlay;
++    use super::lifetime::should_try_layer_shell;
++    use super::OverlaySpec;
++    use crate::{AppSpec, Cx, El, WaylandSurface, el};
++
++    assert!(should_try_layer_shell(WaylandSurface::Layer));
++    assert!(should_try_layer_shell(WaylandSurface::SessionLock));
++    assert!(!should_try_layer_shell(WaylandSurface::Toplevel));
++
++    fn view(_: &(), _: &mut Cx<()>) -> El {
++        el().size(40.0, 20.0)
++    }
++
++    let app = AppSpec::new("toplevel role", (40.0, 20.0), || (), view);
++    let spec = OverlaySpec::new("toplevel role", app.size, view)
++        .wayland(WaylandSurface::Toplevel);
++    let (overlay, _handle) = Overlay::new(spec, (), &app);
++    assert_eq!(overlay.wayland_surface, WaylandSurface::Toplevel);
++    assert!(!should_try_layer_shell(overlay.wayland_surface));
++}

@@ -1,0 +1,127 @@
+name: AppImage
+
+# The AppImage, built and smoke-tested (Suite 5). Called by packaging.yaml on
+# every packaging change and nightly, and by release.yml for a tag, which
+# attaches the `appimage` artifact this uploads, so the AppImage it tested is
+# the one on the release. FlatPark repackages that release asset.
+#
+# Read-only on purpose: a called workflow cannot ask for more than its caller
+# grants, and GitHub refuses the whole run at startup if any job does, even a
+# skipped one. The write that attaching needs lives in release.yml.
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: "What to build: release.yml passes the tag; empty for the commit the run is on"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Built once and handed to the AppImage. Arch and Nix build their own, the
+  # way their packages have to.
+  extension-runtime:
+    name: Extension runtime bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref }}
+      - name: Build
+        run: |
+          ./scripts/build-extension-runtime.sh
+          test -s src/typescript/extension-manager/dist/runtime.js
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: extension-runtime
+          path: src/typescript/extension-manager/dist/runtime.js
+          retention-days: 3
+          if-no-files-found: error
+
+  appimage:
+    name: AppImage
+    needs: extension-runtime
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: extension-runtime
+          path: src/typescript/extension-manager/dist
+
+      - name: Cache cargo
+        uses: actions/cache@v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-release-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: cargo-release-${{ runner.os }}-
+
+      # rust-toolchain.toml pins the channel; rustup on the runner honours it.
+      - name: Install build dependencies
+        # iced_layershell (the wlroots launcher surface) links xkbcommon.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libxkbcommon-dev
+      - name: Build the release binaries
+        # HEAD rather than github.sha: a release builds the tag in `ref`.
+        run: |
+          COMPASS_GIT_COMMIT="$(git rev-parse HEAD)"
+          export COMPASS_GIT_COMMIT
+          export COMPASS_PROVENANCE=appimage
+          cargo build --release --locked -p compass -p compass-client -p compass-sandbox -p compass-browser-host -p compass-input-server --bins
+
+      - name: Cache the AppImage tools
+        uses: actions/cache@v4.3.0
+        with:
+          path: .build/appimage-tools
+          key: appimage-tools-${{ hashFiles('packaging/appimage/build-appimage.sh') }}
+
+      - name: Build the AppImage
+        run: |
+          REQUIRE_RUNTIME=1 OUT="$PWD/Compass-x86_64.AppImage" packaging/appimage/build-appimage.sh
+          ls -lh Compass-x86_64.AppImage
+
+      # Twice, because they prove different things. Extracted, the layout can
+      # be checked file by file; mounted through FUSE, it runs the way a user
+      # runs it, AppRun and all.
+      - name: "Suite 5: extracted layout"
+        run: |
+          ./Compass-x86_64.AppImage --appimage-extract >/dev/null
+          test -x squashfs-root/AppRun
+          squashfs-root/usr/bin/node --version
+          REQUIRE_RUNTIME=1 EXPECT_PROVENANCE=appimage scripts/packaging/smoke.sh --prefix squashfs-root/usr -- squashfs-root/AppRun
+
+      - name: "Suite 5: the AppImage as a user runs it"
+        run: |
+          sudo apt-get install -y -qq libfuse2t64
+          # Said, not silently degraded: without FUSE this is the extracted
+          # run again, and the log should show which one happened.
+          if [ ! -e /dev/fuse ]; then
+            echo "::warning::no /dev/fuse on this runner; running the AppImage extract-and-run"
+            export APPIMAGE_EXTRACT_AND_RUN=1
+          fi
+          EXPECT_PROVENANCE=appimage scripts/packaging/smoke.sh -- ./Compass-x86_64.AppImage
+
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: appimage
+          path: Compass-x86_64.AppImage
+          retention-days: 14
+          if-no-files-found: error

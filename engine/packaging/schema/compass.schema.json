@@ -1,0 +1,591 @@
+{
+  "$defs": {
+    "AiConfig": {
+      "additionalProperties": false,
+      "description": "The `ai` section: the local model server AI features use (#531).\n\nEverything AI is off by default and Compass ships and downloads no model:\nthe person points it at a server they run (llama.cpp, Ollama, Lemonade, LM\nStudio), on this computer. `compass-ai` enforces the locality; this only\nstores the choices.",
+      "properties": {
+        "allow_remote": {
+          "default": false,
+          "description": "Allow an endpoint that is not on this computer. This sends your queries\noff this computer. Off by default.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "default_agent": {
+          "description": "The coding agent AI features hand work to, by its registry id\n(`agents`, `claude`, `codex`, `omp`, ...). None by default. On Tuna\nDesktop, GSettings `org.tuna.shell default-agent` is used instead.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "default_model": {
+          "description": "The model to use when a request names none, by the server's id\n(`qwen3:8b`). The server's first model when unset.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "enabled": {
+          "default": false,
+          "description": "Whether AI features are on: the `AI` extension API and the AI Models\ncommand. Off by default.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "endpoint": {
+          "description": "The OpenAI-compatible server to use: an `http://` URL on this computer\n(`http://127.0.0.1:8080`, `http://localhost:11434`) or a unix socket\n(`unix:/run/user/1000/llama.sock`). The API is under `/v1` unless the\nURL has a path of its own.",
+          "examples": [
+            "http://127.0.0.1:8080",
+            "http://localhost:11434",
+            "unix:/run/user/1000/llama.sock"
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "search_folders": {
+          "description": "The folders AI Search reads (#483), and the only ones: it never reads\nthe clipboard history or window titles. `~` is the home folder. None\nby default, which leaves AI Search with nothing to search.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "AppearanceConfig": {
+      "additionalProperties": false,
+      "description": "The `launcher.appearance` section: the color scheme, the theme and how results look.",
+      "properties": {
+        "color_scheme": {
+          "default": "system",
+          "description": "Light or dark: `system` follows the desktop, `light` and `dark` force one.",
+          "examples": [
+            "system",
+            "light",
+            "dark"
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "icons": {
+          "default": true,
+          "description": "Whether result rows show the application's icon. The preset supplies the default.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "preset": {
+          "default": "gnome",
+          "description": "The named layout preset supplying the defaults for this section.",
+          "examples": [
+            "gnome",
+            "raycast",
+            "flow",
+            "rofi"
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "theme": {
+          "default": "system",
+          "description": "The palette: `system` follows the desktop, anything else names a curated theme.",
+          "examples": [
+            "system",
+            "catppuccin",
+            "dracula",
+            "nord",
+            "gruvbox",
+            "tokyo-night",
+            "solarized"
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tint": {
+          "default": false,
+          "description": "Whether the launcher background is translucent. Translucency, not blur.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ClipboardConfig": {
+      "additionalProperties": false,
+      "description": "The `clipboard` section: which history Clipboard History shows.",
+      "properties": {
+        "backend": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClipboardHistorySource"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "automatic",
+          "description": "Where clipboard history comes from: `automatic`, `desktop` or `compass`."
+        }
+      },
+      "type": "object"
+    },
+    "ClipboardHistorySource": {
+      "description": "Which clipboard history Clipboard History shows.\n\n`compass-core` keeps the setting only; finding the desktop's history and\ndeciding is the engine's (Tuna Desktop's `org.tuna.Shell.ClipboardHistory1`\nis the one such desktop today).",
+      "oneOf": [
+        {
+          "const": "automatic",
+          "description": "The desktop's history where it offers one, is on and has let Compass\nread it; Compass's own otherwise.",
+          "type": "string"
+        },
+        {
+          "const": "desktop",
+          "description": "Prefer the desktop's history whenever it can be read.",
+          "type": "string"
+        },
+        {
+          "const": "compass",
+          "description": "Always Compass's own history, and never ask the desktop.",
+          "type": "string"
+        }
+      ]
+    },
+    "ClockConfig": {
+      "additionalProperties": false,
+      "description": "The `launcher.clock` section: the clock in the search's status bar.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Whether the clock is shown.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "format": {
+          "description": "How the time is written: `hh:mm` (the default), `hh:mm:ss`, or `h:mm ap` for a 12-hour\nclock.",
+          "examples": [
+            "hh:mm:ss",
+            "ddd hh:mm"
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "interval": {
+          "default": 60,
+          "description": "How often the clock is redrawn, in seconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "DenyRule": {
+      "additionalProperties": false,
+      "description": "One deny rule. All fields that are set must match (they are ANDed).\n\n`id`, `name` and `author` are case-insensitive globs, so `\"spammer-*\"`\ndenies a publisher's namespace and `\"store.raycast.news*\"` a prefix.\n`store` is one of `raycast`, `vicinae` or `local`.",
+      "properties": {
+        "author": {
+          "description": "Author or owner handle.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Installed id, store listing id, or `raycast:<owner>/<name>`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Extension name or the title of one of its commands.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "description": "Why this extension is blocked, shown in the refusal message.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "store": {
+          "description": "Source store: `raycast`, `vicinae`, or `local` for sideloaded.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ExtensionsConfig": {
+      "additionalProperties": false,
+      "description": "The `extensions` section.",
+      "properties": {
+        "admin_deny": {
+          "description": "Admin-only: set in /etc/xdg/compass/compass.json, not in the user's file",
+          "items": {
+            "$ref": "#/$defs/DenyRule"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "auto_update": {
+          "default": true,
+          "description": "Whether installed extensions update themselves.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "deny": {
+          "description": "Extensions the user never wants offered or run. A list of rules; see\n[`crate::extension_deny`] for what a rule matches.",
+          "items": {
+            "$ref": "#/$defs/DenyRule"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "installed": {
+          "description": "Store extensions to install when they are missing: `raycast:<owner>/<name>`,\n`vicinae:<owner>/<name>`, or the id one installs under. Compass installs them when it\nstarts and whenever this file changes, and never uninstalls one that is left out.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "GlobalShortcutsConfig": {
+      "additionalProperties": false,
+      "description": "The `global_shortcuts` section. The launcher's own key is `launcher.hotkey`.",
+      "properties": {
+        "inhibit_apps": {
+          "default": [],
+          "description": "While one of these applications is focused, every global shortcut is\nreleased so its keys reach the application: a virtual machine or a\nremote desktop. Desktop file ids, e.g. `org.gnome.Boxes.desktop`.",
+          "examples": [
+            [
+              "org.gnome.Boxes.desktop"
+            ]
+          ],
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "InputServerConfig": {
+      "additionalProperties": false,
+      "description": "The `input_server` section: the keyboard helper behind snippet keyword\nexpansion (`compass-input-server`).",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Whether the helper runs. Off, snippet keywords do not expand; on, it\nis started and restarted after a crash (five times, backing off).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "LauncherConfig": {
+      "additionalProperties": false,
+      "description": "The `launcher` section.",
+      "properties": {
+        "appearance": {
+          "$ref": "#/$defs/AppearanceConfig",
+          "description": "The color scheme, the theme and how results look."
+        },
+        "check_for_updates": {
+          "default": true,
+          "description": "Whether Compass checks its GitHub releases for a newer version.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "clock": {
+          "$ref": "#/$defs/ClockConfig",
+          "description": "The clock the root search shows in its status bar."
+        },
+        "close_on_focus_loss": {
+          "default": false,
+          "description": "Whether the launcher hides when it loses keyboard focus.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "hotkey": {
+          "default": "super+space",
+          "description": "The global chord that toggles the launcher, as `modifier+key`.",
+          "examples": [
+            "super+space",
+            "alt+space"
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "keybinding": {
+          "default": "default",
+          "description": "The navigation chord scheme: `default` (the platform's, vim on Linux), `vim` or `emacs`.",
+          "examples": [
+            "default",
+            "vim",
+            "emacs"
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max_results": {
+          "default": 50,
+          "description": "How many results the launcher shows. `0` shows none.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "pop_to_root_on_close": {
+          "default": false,
+          "description": "Whether hiding the launcher clears the search, so it always opens empty.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "quick_launch": {
+          "default": true,
+          "description": "Whether Ctrl+1..9 launches the first through ninth result.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "wrap_navigation": {
+          "default": false,
+          "description": "Whether moving past the last result selects the first, and the reverse.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "RootEntrypointSettings": {
+      "additionalProperties": false,
+      "description": "Per-entrypoint root search settings, keyed by entrypoint id under its provider.",
+      "properties": {
+        "alias": {
+          "description": "An extra search term the entrypoint answers to.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "enabled": {
+          "description": "Whether the entrypoint appears in root search.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "preferences": {
+          "additionalProperties": true,
+          "description": "The command's own preferences, by name.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "shortcut": {
+          "description": "A hotkey that runs the entrypoint directly, e.g. `ctrl+shift+c`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "RootProviderSettings": {
+      "additionalProperties": false,
+      "description": "Per-provider root search settings, keyed by provider id (e.g. `applications`).",
+      "properties": {
+        "enabled": {
+          "description": "Whether the provider contributes to root search at all.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "entrypoints": {
+          "additionalProperties": {
+            "$ref": "#/$defs/RootEntrypointSettings"
+          },
+          "description": "Settings for individual entrypoints of this provider.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "preferences": {
+          "additionalProperties": true,
+          "description": "The provider's preferences, by name.",
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "TrayConfig": {
+      "additionalProperties": false,
+      "description": "The `tray` section: Compass's own icon in the desktop's tray\n(`config::Tray`).",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Whether Compass shows its icon, with its menu (toggle the launcher,\nsettings, quit), in the tray. Applied at once when changed.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$id": "https://raw.githubusercontent.com/tuna-os/compass/main/packaging/schema/compass.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A parsed `compass.json`.\n\n[`Config::default`] is the fully-defaulted configuration and is what an empty file produces.",
+  "properties": {
+    "$schema": {
+      "description": "The JSON Schema this file follows, for editors. Ignored by the launcher.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "ai": {
+      "$ref": "#/$defs/AiConfig",
+      "description": "The local model server AI features use; off by default."
+    },
+    "clipboard": {
+      "$ref": "#/$defs/ClipboardConfig",
+      "description": "Which clipboard history Clipboard History shows."
+    },
+    "extensions": {
+      "$ref": "#/$defs/ExtensionsConfig",
+      "description": "Extension management."
+    },
+    "fallbacks": {
+      "description": "Root items offered when a search has no match, as `provider:entrypoint` ids.",
+      "items": {
+        "type": "string"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "favicon_service": {
+      "description": "Where website icons are fetched from: `twenty`, `google` or `none`.",
+      "examples": [
+        "twenty",
+        "google",
+        "none"
+      ]
+    },
+    "favorites": {
+      "description": "Root items pinned to the top of the empty search, as `provider:entrypoint` ids.",
+      "items": {
+        "type": "string"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "font": {
+      "description": "The interface font: `font.normal.family` names a family, and `auto` or `system` follow\nthe desktop.",
+      "examples": [
+        {
+          "normal": {
+            "family": "Inter"
+          }
+        }
+      ]
+    },
+    "global_shortcuts": {
+      "$ref": "#/$defs/GlobalShortcutsConfig",
+      "description": "The global shortcuts, beyond the launcher hotkey."
+    },
+    "input_server": {
+      "$ref": "#/$defs/InputServerConfig",
+      "description": "The snippet keyword expander's keyboard helper."
+    },
+    "launcher": {
+      "$ref": "#/$defs/LauncherConfig",
+      "description": "Launcher window behaviour and appearance."
+    },
+    "providers": {
+      "additionalProperties": {
+        "$ref": "#/$defs/RootProviderSettings"
+      },
+      "description": "Root search settings per provider, keyed by provider id.",
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "tray": {
+      "$ref": "#/$defs/TrayConfig",
+      "description": "Compass's own tray icon."
+    }
+  },
+  "title": "compass.json",
+  "type": "object"
+}

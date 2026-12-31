@@ -1,0 +1,471 @@
+# Tier 2: headless GNOME in a container.
+#
+# PLAN.md §8.8 names four tiers. THIS ONE WAS NEVER BUILT — until this file,
+# grepping the repository for `gnome-shell --headless` returned exactly one
+# hit, the paragraph describing it. So what shipped was Tier 1 (seconds, no
+# display) and Tier 3 (QEMU, twenty-plus minutes) with nothing in between.
+#
+# That gap widened deliberately when the VM tier moved off launcher PRs, so a
+# launcher integration regression is currently caught by the nightly run rather
+# than by the PR that introduced it. Tier 2 is what §8.8 designed to fill it, at
+# a fraction of the cost.
+#
+# It also carries SUITE 3b: the launcher exercised on GNOME 50 and 51, which
+# §8.8 asks for and #4's exit gate requires.
+#
+# IT WAS BUILT AS A SEQUENCE OF SPIKES, AND EACH ONE FOUND SOMETHING.
+#
+# The premise was never verified, so it was asked one question at a time rather
+# than written whole and hoped over. Four answers, all of which would have been
+# baffling failures inside a finished tier:
+#
+#   1. `dbus-launch` is in `dbus-x11`, not `dbus-daemon` or `dbus-tools`.
+#   2. GNOME SHELL DOES NOT RUN HERE. It needs systemd-logind and dies in its
+#      JS UI layer building the background. Mutter is fine — surfaceless
+#      renderer, virtual monitor, wayland-0 — so this tier runs the compositor
+#      and NOT the Shell. Anything Shell-resident, our GNOME Shell extension
+#      above all, still needs the VM tier.
+#   3. Flatpak needs `--privileged`. `SYS_ADMIN` plus unconfined seccomp is not
+#      enough for `mount --make-rslave`, which bubblewrap requires.
+#   4. Killing `flatpak run` does not kill the engine inside the sandbox, so a
+#      stale engine answered the next run from an index built before it. The
+#      smoke's own control caught that, before merge.
+#
+# That last one is why `prove-smoke.sh` exists and is not optional. A tier that
+# has only ever been green is indistinguishable from one that tests nothing —
+# a defect this repository has found four times (`launcher-rss` on `0 kB`, the
+# unwired `parity` binary, the absent `--bench slas` target, the `spike.rs`
+# path filter naming a directory). So the smoke is run twice on every
+# invocation: with its fixture, which must pass, and without, which must fail.
+#
+# WHAT IT COVERS, AND WHAT IT CANNOT
+#
+# Covers: a real Mutter compositor advertising the globals that matter
+# (`xdg_activation_v1` among them), the shipped Flatpak installed from its own
+# bundle, and a desktop entry found through exactly the permissions
+# `org.tunaos.compass.yaml` grants — which is the sandbox seam Tier 1 cannot
+# reach by construction.
+#
+# Cannot: the Shell, per (2). The VM tier stays the only tier that boots what
+# users actually install.
+name: Tier 2 (headless compositor)
+
+on:
+  workflow_dispatch:
+  # PRs — the tier's own plumbing AND the code it exercises.
+  #
+  # The VM tier gave these paths up: twenty-plus minutes on three VMs,
+  # cancelled by the next push more often than not. This tier does comparable
+  # integration work in **92 seconds**, measured rather than estimated:
+  #
+  #     compositor, Fedora 44 / 45          54s / 45s
+  #     Flatpak install + smoke + control   92s
+  #
+  # §8.8 budgets it under ten minutes. It uses a sixth of that, so the per-PR
+  # coverage the VM tier could not afford is affordable here.
+  pull_request:
+    paths:
+      # The tier itself.
+      - .github/workflows/tier2.yaml
+      - scripts/tier2/**
+      # What it packages and runs.
+      - .github/workflows/flatpak.yaml
+      - packaging/flatpak/**
+      # The code it exercises. This was five crates, on the reasoning that a
+      # clipboard change does not need a compositor to answer for it — but
+      # the launcher this tier boots links the whole workspace, so a crate
+      # left off the list is a crate whose regression reaches a user without
+      # anything having started a compositor. `compass-shell`,
+      # `compass-platform-linux`, `compass-wayland`, `compass-portals` and
+      # `compass-sandbox` are all in the path between a keypress and a window.
+      #
+      # At 92 seconds measured — against the ten minutes §8.8 budgets — the
+      # tier can afford the whole of `crates/**`, and the narrow list was
+      # buying a saving it did not need.
+      - crates/**
+      # The Rune launcher the Orca gate also runs on (ADR-0025, #608).
+      - rune/**
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  spike:
+    name: "Tier 2 spike: does a compositor come up headless in a container?"
+    runs-on: ubuntu-24.04
+    # §8.8 budgets the real Tier 2 job at under 10 minutes. The spike installs
+    # a desktop's worth of packages, so it is allowed more than the tier will
+    # be — but not unbounded, because "how long does this take" is part of what
+    # the spike is measuring.
+    timeout-minutes: 30
+
+    strategy:
+      # Both, because Suite 3b needs GNOME 50 AND 51 and the whole point of
+      # spiking is to find out now if one of them does not work. fail-fast off
+      # so a failure on one still reports the other: "44 works, 45 does not" is
+      # a far more useful finding than "something failed".
+      fail-fast: false
+      matrix:
+        fedora: ["44", "45"]
+
+    container:
+      image: quay.io/fedora/fedora:${{ matrix.fedora }}
+      # The shell needs a writable runtime dir and its own tmpfs; without
+      # --privileged this is the smaller hammer that usually suffices.
+      options: --shm-size=2g
+
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+
+      # Listed explicitly rather than pulling a desktop group: a group would
+      # drag in a display manager and a browser, and the question is what the
+      # MINIMUM is for the real tier to stay inside its ten-minute budget.
+      #
+      # dbus-x11 is here for `dbus-launch`, which is NOT in dbus-daemon or
+      # dbus-tools despite the names — the spike's first run found that out by
+      # failing on it, which is what a spike is for.
+      #
+      # wayland-utils provides `wayland-info`, the real client this spike
+      # connects with. A socket file proves a bind(); a client reading the
+      # global registry proves a compositor.
+      #
+      # gnome-shell stays installed although it is no longer started: the
+      # second run established it cannot run without systemd-logind, and
+      # leaving it here makes that finding visible (`gnome-shell --version`
+      # succeeds, the session still does not use it) rather than looking like
+      # an oversight.
+      - name: Install a headless GNOME
+        run: |
+          dnf -y install --setopt=install_weak_deps=False \
+            gnome-shell \
+            mutter \
+            wayland-utils \
+            xdg-desktop-portal \
+            xdg-desktop-portal-gnome \
+            dbus-daemon \
+            dbus-tools \
+            dbus-x11 \
+            glib2 \
+            procps-ng
+
+      - name: Does a compositor come up, and serve a client?
+        run: scripts/tier2/headless-gnome-spike.sh
+
+      # The log is the finding when this fails, and a failed spike is a result
+      # rather than an accident — so it is kept either way.
+      - name: Keep the compositor's log
+        if: always()
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: compositor-log-f${{ matrix.fedora }}
+          path: |
+            /tmp/gnome-shell.log
+            /tmp/wayland-info.txt
+            /tmp/tier2-engine.log
+            /tmp/tier2-query.err
+          if-no-files-found: warn
+          retention-days: 7
+
+  # The next question, and deliberately a separate job from the one above.
+  #
+  # The compositor spike answers "can a session exist here". This answers "can
+  # the thing we ship run inside it" — and it is a genuinely different
+  # unknown, because Flatpak needs bubblewrap and bubblewrap needs user
+  # namespaces, which a container may or may not grant.
+  #
+  # Asked smallest-first, as the compositor spike was: this runs the Flatpak's
+  # `--version`, not the launcher. If `flatpak run` cannot execute at all, a
+  # failure to paint a window would be a confusing way to find that out.
+  flatpak:
+    name: Flatpak
+    uses: $/.github/workflows/flatpak.yaml
+
+  run-flatpak:
+    name: "Suite 3b: the launcher on GNOME ${{ matrix.gnome }}"
+    needs: [spike, flatpak]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    # SUITE 3b. §8.8 asks for "a scripted session against both GNOME 50 and
+    # 51", and #4's exit gate requires the launcher to run "under GNOME 50 AND
+    # 51" — a matrix that existed nowhere, so "runs under 50" was true by
+    # accident and "runs under 51" was untested.
+    #
+    # It started as one image deliberately: a matrix is for a question already
+    # known to have two answers worth having, and "can a Flatpak run in a
+    # container at all" had no answer yet. It does now — proven on 44 — so the
+    # second leg is the cheap part, and the job is named for what it tests
+    # rather than for the version of Fedora that happens to carry it.
+    #
+    # fail-fast off for the same reason the compositor matrix has it: "50 works,
+    # 51 does not" is a finding, and losing it to a cancelled sibling would
+    # waste the run that found it.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - fedora: "44"
+            gnome: "50"
+          - fedora: "45"
+            gnome: "51"
+
+    container:
+      image: quay.io/fedora/fedora:${{ matrix.fedora }}
+      # --privileged, and the smaller hammer was tried first.
+      #
+      # `--security-opt seccomp=unconfined --cap-add SYS_ADMIN` was not enough:
+      #
+      #     bwrap: Failed to make / slave: Permission denied
+      #
+      # That is `mount --make-rslave` on the container's root, which needs more
+      # than SYS_ADMIN grants inside a Docker container — the mount namespace
+      # itself is restricted. Flatpak cannot sandbox without it, so this is
+      # privilege or nothing.
+      #
+      # Acceptable here in a way it would not be elsewhere: an ephemeral
+      # GitHub-hosted runner, executing this repository's own code, to test the
+      # artifact we ship. If it is still not enough, the finding is that
+      # Tier 2 stops at the protocol layer and the Flatpak needs the VM tier —
+      # which is a real answer and #119 records it either way.
+      options: --privileged --shm-size=2g
+
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+
+      # orca, at-spi2-core and python3-gobject are the Orca gate's: the
+      # screen reader itself, the accessibility bus and registry it reads
+      # through, and the Atspi bindings the gate's probe reads them with.
+      - name: Install a compositor, Flatpak and a screen reader
+        run: |
+          dnf -y install --setopt=install_weak_deps=False \
+            mutter \
+            wayland-utils \
+            dbus-daemon \
+            dbus-tools \
+            dbus-x11 \
+            glib2 \
+            procps-ng \
+            util-linux \
+            flatpak \
+            bubblewrap \
+            orca \
+            at-spi2-core \
+            python3-gobject \
+            xdg-desktop-portal \
+            xdg-desktop-portal-gnome
+
+      - name: Fetch the Flatpak bundle
+        uses: actions/download-artifact@v4.3.0
+        with:
+          name: flatpak-bundle
+          path: /tmp/bundle
+
+      - name: What did we get?
+        run: ls -la /tmp/bundle
+
+      # Against the compositor, because a Flatpak that runs but cannot reach a
+      # Wayland display has not answered the question this tier is about.
+      - name: Can it install and run?
+        run: |
+          scripts/tier2/headless-gnome-spike.sh \
+            scripts/tier2/run-flatpak-probe.sh
+
+      # The smoke, and the proof that it can fail, in one step.
+      #
+      # `prove-smoke.sh` runs the smoke twice against the same sandbox and
+      # compositor: with its fixture installed (must pass) and with it deleted
+      # (must fail). The second run is the control, and it is not optional —
+      # a tier that has only ever been green is indistinguishable from one that
+      # tests nothing, which is a defect this repository has found four times
+      # (`launcher-rss` on `0 kB`, the unwired `parity` binary, the absent
+      # `--bench slas` target, the `spike.rs` path filter matching a directory
+      # that is not a file).
+      #
+      # Both runs share one compositor: bringing it up twice would make the
+      # two outcomes differ by more than the fixture, and then the control
+      # would prove nothing.
+      - name: Does the smoke work, and can it fail?
+        run: |
+          scripts/tier2/headless-gnome-spike.sh \
+            scripts/tier2/prove-smoke.sh
+
+      - name: Can the packaged session open and reuse a resident window?
+        run: |
+          scripts/tier2/headless-gnome-spike.sh \
+            scripts/tier2/session.sh
+
+      # THE ORCA GATE (#305): Orca, running, reads and operates the launcher
+      # this pull request built. Summon, type, arrow, the action panel, an
+      # action pressed through AT-SPI, a form's text field and checkbox --
+      # each checked on the AT-SPI tree and in what Orca said, from its debug
+      # log. Its control runs the same bundle without `org.a11y.Bus`, which is
+      # how it shipped until this gate's first run, and must fail.
+      #
+      # REPORT-ONLY FOR NOW (continue-on-error), with a reason: its first
+      # local rounds were not stable. On Fedora 44 the final result count was
+      # lost to Orca's own spam filter (it drops an announcement within 0.1 s
+      # of the last), since fixed in the launcher (RESULTS_SETTLE); Fedora 45
+      # (Orca 51) lacks org.a11y.Status.ScreenReaderEnabled and logs speech
+      # in another shape, both since handled. Each passed once locally after
+      # its fix; make this gating once a week of runs here is green.
+      - name: Can Orca read and operate the launcher?
+        continue-on-error: true
+        run: |
+          scripts/tier2/headless-gnome-spike.sh \
+            scripts/tier2/orca.sh
+      # #314: the whole install journey, through the real xdg-desktop-portal
+      # this time -- fresh install, first run from the exported entry,
+      # repeated activation, login start through the Background portal (and
+      # its refusal, the control), logout and login from the autostart entry
+      # the portal wrote, upgrade while running, uninstall, reinstall and
+      # `compass data remove`, with exactly one session after every step.
+      # Last, because it uninstalls the app. docs/getting-started.md
+      # ("Supported desktops and packages") lists what it stands in for and
+      # what stays manual.
+      - name: Does the install journey hold?
+        run: |
+          scripts/tier2/headless-gnome-spike.sh \
+            scripts/tier2/install-journey.sh
+
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: flatpak-probe-logs-gnome${{ matrix.gnome }}
+          path: |
+            /tmp/gnome-shell.log
+            /tmp/wayland-info.txt
+            /tmp/tier2-session.log
+            /tmp/orca-debug.log
+            /tmp/orca-transcript.md
+            /tmp/tier2-orca-launcher.log
+            /tmp/tier2-journey/*.log
+            /tmp/tier2-journey/*.json
+            /tmp/tier2-journey/*.txt
+          if-no-files-found: warn
+          retention-days: 7
+
+  # THE ORCA GATE ON THE RUNE LAUNCHER (ADR-0025, #608, step 3): the same
+  # script, compositor and Orca as the Iced step in `run-flatpak`, with a
+  # binary built here (`COMPASS_BIN`) in place of the Flatpak bundle. ADR-0025
+  # makes this gate pass on Rune a condition of step 4, Rune as the default.
+  #
+  # It builds `compass-rune` in rune/ on that workspace's own toolchain
+  # (rune/rust-toolchain.toml), as rune.yaml does, so it does not wait for the
+  # Flatpak and needs no privilege.
+  #
+  # Because Mutter advertises no wlr-layer-shell, `compass-rune` falls back to
+  # Rune's overlay `xdg_toplevel` and reaches the AT-SPI checks. `orca.sh`
+  # starts the window directly (`launcher-child`, not the `start` supervisor
+  # that would keep answering `ping` if the window failed). Report-only
+  # (`continue-on-error`) until it has a week of green runs.
+  rune-orca:
+    name: "Orca gate on the Rune launcher (Fedora ${{ matrix.fedora }})"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+
+    strategy:
+      fail-fast: false
+      matrix:
+        fedora: ["44", "45"]
+
+    container:
+      image: quay.io/fedora/fedora:${{ matrix.fedora }}
+      options: --shm-size=2g
+
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+
+      # The packages of the Orca step above, plus what builds the Rune
+      # workspace and what draws on it: a C toolchain and OpenSSL headers for
+      # the bundled SQLCipher, libxkbcommon and Wayland headers, and Mesa's
+      # Vulkan driver, which Rune needs to draw a surface (ADR-0025).
+      # `rustup` is Fedora's own package, so no script is piped into a shell.
+      - name: Install a compositor, a screen reader and the build dependencies
+        run: |
+          dnf -y install --setopt=install_weak_deps=False \
+            mutter \
+            wayland-utils \
+            dbus-daemon \
+            dbus-tools \
+            dbus-x11 \
+            glib2 \
+            procps-ng \
+            util-linux \
+            orca \
+            at-spi2-core \
+            python3-gobject \
+            xdg-desktop-portal \
+            xdg-desktop-portal-gnome \
+            git \
+            gcc \
+            gcc-c++ \
+            make \
+            pkgconf-pkg-config \
+            openssl-devel \
+            libxkbcommon-devel \
+            wayland-devel \
+            vulkan-loader \
+            mesa-vulkan-drivers \
+            rustup
+
+      - name: Install rustup
+        run: |
+          rustup-init -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      # Run in rune/, so rustup installs the toolchain pinned there.
+      - name: Install the Rune toolchain
+        working-directory: rune
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install --profile minimal
+          rustc --version
+
+      - name: Prepare patched Rune checkout
+        working-directory: rune
+        run: ./setup
+
+      - name: Build the Rune launcher
+        working-directory: rune
+        run: cargo build --locked -p compass-rune
+
+      # REPORT-ONLY (continue-on-error), as the Iced step is: the gate has
+      # not had a week of green runs here, and on Rune it has not run at all.
+      # Make it gating when it has, on both.
+      - name: Can Orca read and operate the Rune launcher?
+        continue-on-error: true
+        env:
+          COMPASS_BIN: ${{ github.workspace }}/rune/target/debug/compass-rune
+        run: |
+          scripts/tier2/headless-gnome-spike.sh \
+            scripts/tier2/orca.sh
+
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: orca-rune-logs-fedora${{ matrix.fedora }}
+          path: |
+            /tmp/gnome-shell.log
+            /tmp/wayland-info.txt
+            /tmp/orca-debug.log
+            /tmp/orca-transcript.md
+            /tmp/tier2-orca-launcher.log
+          if-no-files-found: warn
+          retention-days: 7

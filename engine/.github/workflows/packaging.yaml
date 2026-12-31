@@ -1,0 +1,177 @@
+# Suite 5 (docs/rust-engine/PLAN.md section 8.6): build every non-Flatpak
+# output of the Rust engine and smoke-test what it installed.
+#
+# The Flatpak has its own workflow (flatpak.yaml), which runs the same
+# scripts/packaging/smoke.sh against the installed Flatpak. This one covers the
+# rest: the AppImage, the Arch package and the Nix package, each built with its
+# own standard tooling (linuxdeploy/appimagetool, makepkg, nix build) and each
+# checked by the one script, so "green across all outputs" is one definition.
+#
+# The smoke is deliberately desktop-free: layout, `--version`, `config schema`,
+# `doctor` detecting the missing session, and a started engine answering
+# `ping`. What a real desktop adds is the VM tier's job (section 8.9).
+#
+# Tier 4 by PLAN section 8.8: nightly, plus any change to packaging itself.
+# A crates/ change reaches these outputs through the nightly run and main.
+name: Packaging (Suite 5)
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - packaging/**
+      - scripts/packaging/**
+      - scripts/build-extension-runtime.sh
+      - flake.nix
+      - flake.lock
+      - packaging/nix/compass.nix
+      - crates/**
+      - Cargo.toml
+      - Cargo.lock
+      - .github/workflows/packaging.yaml
+      - .github/workflows/appimage.yaml
+  pull_request:
+    paths:
+      - packaging/appimage/**
+      - packaging/arch/**
+      - packaging/nix/**
+      - packaging/schema/**
+      - scripts/packaging/**
+      - scripts/build-extension-runtime.sh
+      - flake.nix
+      - flake.lock
+      - crates/compass-core/src/config.rs
+      - crates/compass-core/src/config_migration.rs
+      - .github/workflows/packaging.yaml
+      - .github/workflows/appimage.yaml
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: packaging-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# The default for every job in this file. Jobs that need more say so
+# themselves, and a job-level block REPLACES this one rather than adding to it —
+# so an elevated job must restate `contents: read` if it also checks out code.
+#
+# The point is what happens to the NEXT job somebody adds here: without this it
+# inherits the repository default, which may be write-all. With it, a new job
+# has to ask.
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # The published compass.json schema, checked by a third-party validator. The
+  # config_schema test (in the Rust workflow) holds it to the types; this holds
+  # it to what an editor would do with it.
+  schema:
+    name: Config schema
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - name: Validate with jsonschema
+        run: |
+          python3 -m pip install --quiet jsonschema==4.26.0
+          python3 scripts/packaging/check-config-schema.py
+
+  # The AppImage build lives in appimage.yaml, which the tagged release also
+  # calls to attach the same, smoke-tested AppImage to the GitHub release.
+  appimage:
+    name: AppImage
+    uses: $/.github/workflows/appimage.yaml
+
+  arch:
+    name: Arch package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    container:
+      image: archlinux:base-devel
+      # The install hooks find each user's engine through /proc/<pid>/exe,
+      # which root reads for another user's process only with
+      # CAP_SYS_PTRACE. A real system's root has it; Docker's default
+      # capabilities do not, and without it the journey below refuses to run.
+      options: --cap-add=SYS_PTRACE
+    steps:
+      # git before checkout, so the checkout is a real repository makepkg can
+      # clone from rather than a tarball.
+      - name: Prepare the container
+        run: |
+          pacman -Syu --noconfirm --needed git python namcap desktop-file-utils sudo
+          useradd -m builder
+          echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
+          git config --system --add safe.directory '*'
+
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Lint the PKGBUILD
+        run: |
+          namcap packaging/arch/PKGBUILD || true
+          cp -r packaging/arch /tmp/pkg
+          chown -R builder /tmp/pkg
+          cd /tmp/pkg && sudo -u builder makepkg --printsrcinfo > .SRCINFO && cat .SRCINFO
+
+      # The PKGBUILD's own source is the published repository; point it at
+      # this checkout, at exactly the commit under test.
+      - name: makepkg
+        run: |
+          cd /tmp/pkg
+          sudo -u builder env \
+            COMPASS_GIT_URL="file://$GITHUB_WORKSPACE" \
+            COMPASS_GIT_REF="commit=$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" \
+            makepkg --syncdeps --noconfirm
+          ls -lh ./*.pkg.tar.zst
+
+      - name: Install it
+        run: |
+          pacman -U --noconfirm /tmp/pkg/compass-git-*.pkg.tar.zst
+          pacman -Ql compass-git | grep -v builtin-icons/
+          namcap /tmp/pkg/compass-git-*.pkg.tar.zst || true
+
+      - name: "Suite 5: installed layout, version, doctor, ping"
+        run: |
+          REQUIRE_RUNTIME=1 scripts/packaging/smoke.sh \
+            --prefix /usr --libexecdir /usr/lib -- /usr/bin/compass
+
+      # #314: install, upgrade and removal through real pacman transactions,
+      # with a user's engine running: post_upgrade names them and leaves it
+      # running, pre_remove stops it through its own socket, their data
+      # survives both, and `compass data remove --yes` deletes it.
+      - name: "The install journey through pacman"
+        run: scripts/packaging/arch-journey.sh /tmp/pkg/compass-git-*.pkg.tar.zst
+
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: arch-package
+          path: /tmp/pkg/*.pkg.tar.zst
+          retention-days: 14
+          if-no-files-found: error
+
+  nix:
+    name: Nix package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v31.11.1
+        with:
+          extra_nix_config: |
+            accept-flake-config = true
+
+      - name: nix build
+        run: nix build -L .#compass
+
+      - name: "Suite 5: installed layout, version, doctor, ping"
+        run: REQUIRE_RUNTIME=1 scripts/packaging/smoke.sh --prefix result -- result/bin/compass

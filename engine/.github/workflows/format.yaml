@@ -1,0 +1,41 @@
+name: Format
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  # The tagged release opens Homebrew checksum PRs with the workflow token,
+  # which does not start pull_request workflows. It dispatches this one on the
+  # PR branch instead; workflow_dispatch is the GITHUB_TOKEN exception.
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# The default for every job in this file. Jobs that need more say so
+# themselves, and a job-level block REPLACES this one rather than adding to it —
+# so an elevated job must restate `contents: read` if it also checks out code.
+#
+# The point is what happens to the NEXT job somebody adds here: without this it
+# inherits the repository default, which may be write-all. With it, a new job
+# has to ask.
+permissions:
+  contents: read
+
+jobs:
+  format:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Check TypeScript formatting
+        working-directory: src/typescript
+        run: npx @biomejs/biome@2.6.8 format

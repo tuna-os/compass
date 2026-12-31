@@ -1,0 +1,900 @@
+//! The window's view on Rune's runtime, with no display.
+
+mod support;
+
+use compass_ui::backend::{DmenuList, ScriptOutputState};
+use compass_ui::design::{Appearance, GEOMETRY, SHADOW_PADDING};
+use compass_ui::semantics::FieldKind;
+use compass_ui::{
+    AppFlags, AppearanceLink, ClockSettings, Message, PanelModel, RootBody, UiCommand, UiOutcome,
+    ViewBody, ViewModel,
+};
+use compass_ui_rune::window::{
+    Backing, CARD, PANEL, PANEL_FIELD, PANEL_SELECTED, QUESTION, SEARCH_FIELD, SELECTED,
+};
+use rune::PointerButton;
+use rune::{Key, KeyEvent, Mods};
+use support::{OUTPUT, World};
+
+fn press(world: &mut World, key: Key) {
+    world.runtime.key(KeyEvent {
+        key,
+        mods: Mods::default(),
+    });
+    world.runtime.frame(0.1);
+    world.deliver();
+}
+
+fn shown() -> World {
+    let mut world = World::alone(AppFlags::default());
+    world.compositor.catch_up(&mut world.runtime.state);
+    world.runtime.frame(0.1);
+    world
+}
+
+fn titles(world: &World) -> Vec<String> {
+    match world.runtime.state.app().root_body() {
+        Some(RootBody::Rows(rows)) => rows.into_iter().map(|row| row.title).collect(),
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+fn typing_reaches_the_launcher_without_a_click_and_brings_up_its_rows() {
+    let mut world = shown();
+    press(&mut world, Key::Text("reload".into()));
+    assert_eq!(world.runtime.state.app().query(), "reload");
+    world.until("a command matching the query", |world| {
+        titles(world)
+            .iter()
+            .any(|title| title.to_lowercase().contains("reload"))
+    });
+    assert!(world.runtime.find(SELECTED).is_some());
+}
+
+#[test]
+fn down_moves_the_selection() {
+    let mut world = shown();
+    press(&mut world, Key::Text("s".into()));
+    world.until("two rows", |world| titles(world).len() > 1);
+    let selected = |world: &World| match world.runtime.state.app().root_body() {
+        Some(RootBody::Rows(rows)) => rows.iter().position(|row| row.selected),
+        _ => None,
+    };
+    let before = selected(&world);
+    press(&mut world, Key::Down);
+    assert_eq!(selected(&world), before.map(|at| at + 1));
+}
+
+#[test]
+fn the_card_is_in_the_middle_of_the_output() {
+    let world = shown();
+    let (x, y) = world.runtime.find(CARD).expect("the card is drawn");
+    assert!((x - OUTPUT.0 / 2.0).abs() <= 1.0, "x is {x}");
+    assert!((y - OUTPUT.1 / 2.0).abs() <= 1.0, "y is {y}");
+    assert!(world.runtime.find(SEARCH_FIELD).is_some());
+}
+
+#[test]
+fn escape_hides_the_launcher_and_the_next_summon_starts_empty() {
+    let mut world = World::driven(
+        AppFlags {
+            pop_to_root_on_close: true,
+            ..AppFlags::default()
+        },
+        true,
+    );
+    world.runtime.state.command(UiCommand::Show);
+    world.until("shown", |world| world.runtime.state.app().is_visible());
+    assert_eq!(world.outcomes.try_recv(), Ok(UiOutcome::Shown));
+
+    world.runtime.frame(0.1);
+    press(&mut world, Key::Text("fire".into()));
+    // As in the Iced launcher: the first Escape empties the field, the
+    // second dismisses.
+    press(&mut world, Key::Escape);
+    assert_eq!(world.runtime.state.app().query(), "");
+    assert!(world.runtime.state.app().is_visible());
+    press(&mut world, Key::Escape);
+    world.until("hidden", |world| !world.runtime.state.app().is_visible());
+    assert!(!world.compositor.overlay().on_screen);
+    assert_eq!(world.runtime.state.app().query(), "");
+    assert!(
+        world.outcomes.try_recv().is_err(),
+        "the engine asked for nothing"
+    );
+}
+
+/// The field is read after it is edited by a post to the event thread. Were
+/// the view to count as an edit, every frame would post the next one.
+#[test]
+fn an_idle_launcher_posts_nothing() {
+    let mut world = shown();
+    press(&mut world, Key::Text("s".into()));
+    world.until("rows", |world| !titles(world).is_empty());
+    for _ in 0..50 {
+        world.deliver();
+    }
+    for _ in 0..5 {
+        world.runtime.frame(0.5);
+        assert_eq!(world.deliver(), 0);
+    }
+}
+
+#[test]
+fn the_clock_is_read_while_it_is_on_screen_and_not_after() {
+    let mut world = World::driven(
+        AppFlags {
+            clock: Some(ClockSettings {
+                format: "HH:mm".to_owned(),
+                interval: 60,
+            }),
+            ..AppFlags::default()
+        },
+        false,
+    );
+    world.until("the clock's text", |world| {
+        world
+            .runtime
+            .state
+            .app()
+            .root_footer()
+            .is_some_and(|footer| footer.title.is_some())
+    });
+    world.escape();
+    world.until("the window to go", |world| {
+        !world.runtime.state.is_on_screen()
+    });
+    // Longer than a tick: a ticker left running would post in it.
+    world.deliver();
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert_eq!(world.deliver(), 0);
+}
+
+#[test]
+fn a_change_of_appearance_reaches_the_card() {
+    let (link, changes) = AppearanceLink::new();
+    let mut world = World::alone(AppFlags {
+        appearance: Appearance::Light,
+        appearance_link: Some(link),
+        ..AppFlags::default()
+    });
+    let light = world.runtime.state.app().card_palette();
+    changes.send(Appearance::Dark).expect("followed");
+    world.until("the dark card", |world| {
+        world.runtime.state.app().card_palette() != light
+    });
+}
+
+fn actions(world: &World) -> Option<String> {
+    match world.runtime.state.app().panel_model() {
+        Some(PanelModel::Actions { filter, .. }) => Some(filter),
+        _ => None,
+    }
+}
+
+#[test]
+fn the_action_panel_takes_the_typing_and_escape_gives_it_back() {
+    let mut world = shown();
+    press(&mut world, Key::Text("reload".into()));
+    world.until("a selected row", |world| !titles(world).is_empty());
+    world.runtime.key(KeyEvent {
+        key: Key::Command('b'),
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    });
+    world.deliver();
+    world.redraw();
+    assert!(actions(&world).is_some(), "Ctrl+B opens the panel");
+    assert!(world.runtime.find(PANEL_FIELD).is_some());
+    assert!(world.runtime.find(PANEL_SELECTED).is_some());
+
+    press(&mut world, Key::Text("z".into()));
+    world.until("the filter to hear it", |world| {
+        actions(world).is_some_and(|filter| filter == "z")
+    });
+    assert_eq!(world.runtime.state.app().query(), "reload");
+
+    press(&mut world, Key::Escape);
+    world.redraw();
+    assert!(actions(&world).is_none());
+    assert!(world.runtime.find(PANEL_FIELD).is_none());
+    assert!(world.runtime.state.is_on_screen());
+    press(&mut world, Key::Text("x".into()));
+    assert_eq!(world.runtime.state.app().query(), "reloadx");
+}
+
+#[test]
+fn a_power_command_asks_on_the_card_before_anything_runs() {
+    let mut world = shown();
+    press(&mut world, Key::Text("reboot".into()));
+    world.until("the power command", |world| {
+        titles(world)
+            .first()
+            .is_some_and(|title| title.to_lowercase().contains("reboot"))
+    });
+    press(&mut world, Key::Enter);
+    world.redraw();
+    assert!(
+        world.runtime.state.app().question().is_some(),
+        "Enter asks first"
+    );
+    assert!(world.runtime.find(QUESTION).is_some());
+
+    press(&mut world, Key::Escape);
+    world.redraw();
+    assert!(world.runtime.state.app().question().is_none());
+    assert!(world.runtime.find(QUESTION).is_none());
+    assert!(world.runtime.state.is_on_screen());
+}
+
+#[test]
+fn a_view_is_drawn_with_its_own_field_and_rows_and_escape_leaves_it() {
+    let mut world = shown();
+    press(&mut world, Key::Text("set theme".into()));
+    world.until("the theme command", |world| {
+        titles(world)
+            .first()
+            .is_some_and(|title| title.contains("Theme"))
+    });
+    press(&mut world, Key::Enter);
+    let rows = |world: &World| match world.runtime.state.app().view_model() {
+        Some(ViewModel {
+            body: ViewBody::Rows {
+                items, selected, ..
+            },
+            ..
+        }) => Some((items.len(), selected)),
+        _ => None,
+    };
+    world.until("the themes", |world| rows(world).is_some());
+    world.redraw();
+    let (all, first) = rows(&world).expect("rows");
+    assert_eq!(world.runtime.state.app().field().1, "", "its own field");
+    assert!(world.runtime.find(SELECTED).is_some());
+
+    press(&mut world, Key::Down);
+    assert_eq!(rows(&world).expect("rows").1, first.map(|at| at + 1));
+
+    press(&mut world, Key::Text("nord".into()));
+    world.until("fewer rows", |world| {
+        rows(world).is_some_and(|(left, _)| left < all)
+    });
+    assert_eq!(world.runtime.state.app().field().1, "nord");
+
+    press(&mut world, Key::Escape);
+    press(&mut world, Key::Escape);
+    world.until("the root again", |world| {
+        world.runtime.state.app().root_body().is_some()
+    });
+}
+
+#[test]
+fn a_form_takes_typing_in_its_own_fields_and_tab_moves_between_them() {
+    let mut world = shown();
+    press(&mut world, Key::Text("create extension".into()));
+    world.until("the create command", |world| {
+        titles(world)
+            .first()
+            .is_some_and(|title| title == "Create Extension")
+    });
+    press(&mut world, Key::Enter);
+    world.redraw();
+    let form = |world: &World| match world.runtime.state.app().view_model() {
+        Some(ViewModel {
+            body: ViewBody::Form(form),
+            ..
+        }) => form,
+        other => panic!("no form: {other:?}"),
+    };
+    let texts = |world: &World| {
+        form(world)
+            .fields
+            .into_iter()
+            .filter_map(|field| match field.kind {
+                FieldKind::Text { value, .. } => Some(value),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = form(&world).focused.expect("a field has the keyboard");
+    assert!(world.runtime.find(SELECTED).is_some());
+
+    press(&mut world, Key::Text("octo".into()));
+    world.runtime.state.read_field();
+    world.redraw();
+    assert!(
+        texts(&world).iter().any(|text| text.ends_with("octo")),
+        "typed into the form: {:?}",
+        texts(&world)
+    );
+
+    press(&mut world, Key::Tab);
+    world.redraw();
+    assert_ne!(form(&world).focused, Some(first), "Tab moves on");
+
+    press(&mut world, Key::Escape);
+    world.until("the root again", |world| {
+        world.runtime.state.app().root_body().is_some()
+    });
+}
+
+#[test]
+fn the_engines_dmenu_request_opens_its_view() {
+    let mut world = World::driven(AppFlags::default(), true);
+    world.runtime.state.command(UiCommand::Dmenu(5));
+    world.until("the window", |world| world.runtime.state.is_on_screen());
+    world.redraw();
+    // With no engine behind it the view says what is missing.
+    let status = world
+        .runtime
+        .state
+        .app()
+        .view_model()
+        .and_then(|model| model.status);
+    assert!(
+        status
+            .as_deref()
+            .is_some_and(|status| status.contains("dmenu")),
+        "{status:?}"
+    );
+}
+
+#[test]
+fn the_first_run_flow_is_what_a_new_launcher_shows() {
+    // Nothing is written until the flow is finished, which this does not do.
+    let record = std::env::temp_dir().join("compass-rune-first-run-never-written.json");
+    let world = World::alone(AppFlags {
+        onboarding: Some(record),
+        ..AppFlags::default()
+    });
+    let body = world
+        .runtime
+        .state
+        .app()
+        .view_model()
+        .map(|model| model.body);
+    assert!(matches!(body, Some(ViewBody::Form(_))), "{body:?}");
+}
+
+#[test]
+fn copying_an_answer_puts_the_hud_up_until_its_time_is_out() {
+    // Only a launcher that stays resident has anything to show one from.
+    let mut world = World::driven(AppFlags::default(), true);
+    world.runtime.state.command(UiCommand::Show);
+    world.until("shown", |world| world.runtime.state.app().is_visible());
+    world.runtime.frame(0.1);
+    press(&mut world, Key::Text("6*7".into()));
+    world.until("the answer", |world| !titles(world).is_empty());
+    press(&mut world, Key::Enter);
+    world.until("the HUD", |world| world.compositor.overlay().hud.is_some());
+    assert_eq!(
+        world.compositor.overlay().hud.as_deref(),
+        Some("Answer copied to clipboard")
+    );
+    assert!(!world.runtime.state.app().is_visible());
+    world.until("the HUD to go", |world| {
+        world.compositor.overlay().hud.is_none()
+    });
+}
+
+#[test]
+fn the_copied_hud_carries_its_builtin_icon() {
+    let icons = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../extra/builtin-icons")
+        .canonicalize()
+        .expect("the builtin icon set is in the repository");
+    let mut world = World::driven(
+        AppFlags {
+            builtin_icons: Some(icons.clone()),
+            // The icon theme of the machine that runs the test stays out of it.
+            icon_lookup: compass_ui::app::IconLookup::new(|_| None),
+            ..AppFlags::default()
+        },
+        true,
+    );
+    world.runtime.state.command(UiCommand::Show);
+    world.until("shown", |world| world.runtime.state.app().is_visible());
+    world.runtime.frame(0.1);
+    press(&mut world, Key::Text("6*7".into()));
+    world.until("the answer", |world| !titles(world).is_empty());
+    press(&mut world, Key::Enter);
+    world.until("the HUD", |world| world.compositor.overlay().hud.is_some());
+    let (emoji, file) = world.compositor.overlay().hud_icon.clone();
+    assert_eq!(emoji, None, "a builtin icon is not text");
+    assert_eq!(file, Some(icons.join("copy-clipboard.svg")));
+}
+
+fn shown_closing_on_focus_loss_on(close_on_focus_loss: bool, backing: Backing) -> World {
+    let mut world = World::driven_on(
+        AppFlags {
+            close_on_focus_loss,
+            ..AppFlags::default()
+        },
+        true,
+        backing,
+    );
+    world.runtime.state.command(UiCommand::Show);
+    world.until("shown", |world| world.runtime.state.app().is_visible());
+    world.runtime.frame(0.1);
+    world
+}
+
+fn shown_closing_on_focus_loss(close_on_focus_loss: bool) -> World {
+    shown_closing_on_focus_loss_on(close_on_focus_loss, Backing::Layer)
+}
+
+fn click(world: &mut World, x: f32, y: f32, button: PointerButton) {
+    world.runtime.pointer_move(x, y);
+    world.runtime.frame(0.1);
+    world.runtime.button_down(x, y, button);
+    world.runtime.frame(0.1);
+    world.runtime.button_up(x, y, button);
+    // A secondary or middle press runs on a frame after its release.
+    world.runtime.frame(0.1);
+    world.runtime.frame(0.1);
+    world.compositor.catch_up(&mut world.runtime.state);
+    world.deliver();
+}
+
+/// The laid-out rectangle of the live element keyed `key`: x, y, width, height.
+fn rect(world: &World, key: &str) -> [f32; 4] {
+    world
+        .runtime
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some(key) && !element.exiting)
+        .unwrap_or_else(|| panic!("no {key}"))
+        .rect
+}
+
+/// A point on the element's own padding, a few points inside its left edge,
+/// where none of its children are.
+fn on_the_padding(world: &World, key: &str) -> (f32, f32) {
+    let [x, y, _, height] = rect(world, key);
+    (x + 3.0, y + height / 2.0)
+}
+
+/// A point in the action panel's top-left corner. The panel floats above the
+/// card's top edge, so the card is not under the click: what keeps the click
+/// from the backdrop is the panel alone.
+fn on_the_panel_above_the_card(world: &World) -> (f32, f32) {
+    let [x, y, ..] = rect(world, PANEL);
+    let card = rect(world, CARD);
+    assert!(
+        y + 3.0 < card[1],
+        "the panel starts above the card: {y} {card:?}"
+    );
+    (x + 3.0, y + 3.0)
+}
+
+fn open_the_action_panel(world: &mut World) {
+    press(world, Key::Text("reload".into()));
+    world.until("a selected row", |world| !titles(world).is_empty());
+    world.runtime.key(KeyEvent {
+        key: Key::Command('b'),
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    });
+    world.deliver();
+    world.redraw();
+    assert!(actions(world).is_some(), "Ctrl+B opens the panel");
+}
+
+#[test]
+fn a_click_beside_the_card_closes_the_launcher_and_one_on_it_does_not() {
+    let mut world = shown_closing_on_focus_loss(true);
+    let (width, height) = support::OUTPUT;
+    click(
+        &mut world,
+        width / 2.0,
+        height / 2.0,
+        PointerButton::Primary,
+    );
+    assert!(world.runtime.state.app().is_visible(), "on the card");
+    click(&mut world, 200.0, height / 2.0, PointerButton::Primary);
+    world.until("hidden", |world| !world.runtime.state.app().is_visible());
+}
+
+#[test]
+fn a_click_on_the_cards_own_padding_leaves_the_launcher_up() {
+    let mut world = shown_closing_on_focus_loss(true);
+    let (x, y) = on_the_padding(&world, CARD);
+    click(&mut world, x, y, PointerButton::Primary);
+    assert!(world.runtime.state.app().is_visible());
+}
+
+#[test]
+fn a_click_on_the_action_panel_leaves_the_launcher_up_and_one_beside_the_card_closes_it() {
+    let mut world = shown_closing_on_focus_loss(true);
+    open_the_action_panel(&mut world);
+    let (x, y) = on_the_panel_above_the_card(&world);
+    click(&mut world, x, y, PointerButton::Primary);
+    assert!(world.runtime.state.app().is_visible(), "on the panel");
+    let (_, height) = support::OUTPUT;
+    click(&mut world, 200.0, height / 2.0, PointerButton::Primary);
+    world.until("hidden", |world| !world.runtime.state.app().is_visible());
+}
+
+#[test]
+fn a_right_or_middle_click_decides_like_a_left_one() {
+    let (_, height) = support::OUTPUT;
+    for button in [PointerButton::Secondary, PointerButton::Middle] {
+        let mut world = shown_closing_on_focus_loss(true);
+        let (x, y) = on_the_padding(&world, CARD);
+        click(&mut world, x, y, button);
+        assert!(
+            world.runtime.state.app().is_visible(),
+            "{button:?} on the card"
+        );
+        click(&mut world, 200.0, height / 2.0, button);
+        world.until(&format!("hidden by {button:?}"), |world| {
+            !world.runtime.state.app().is_visible()
+        });
+
+        let mut world = shown_closing_on_focus_loss(true);
+        open_the_action_panel(&mut world);
+        let (x, y) = on_the_panel_above_the_card(&world);
+        click(&mut world, x, y, button);
+        assert!(
+            world.runtime.state.app().is_visible(),
+            "{button:?} on the panel"
+        );
+    }
+}
+
+#[test]
+fn a_click_beside_the_card_leaves_the_launcher_up_when_focus_loss_does_not_close_it() {
+    let mut world = shown_closing_on_focus_loss(false);
+    let (_, height) = support::OUTPUT;
+    for button in [
+        PointerButton::Primary,
+        PointerButton::Secondary,
+        PointerButton::Middle,
+    ] {
+        click(&mut world, 200.0, height / 2.0, button);
+        world.runtime.frame(0.1);
+        world.deliver();
+        assert!(world.runtime.state.app().is_visible(), "{button:?}");
+    }
+}
+
+#[test]
+fn the_press_handlers_do_not_make_the_card_or_the_backdrop_buttons() {
+    let mut world = shown_closing_on_focus_loss(true);
+    open_the_action_panel(&mut world);
+    for key in [CARD, "around", PANEL] {
+        let element = world
+            .runtime
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(key) && !element.exiting)
+            .unwrap_or_else(|| panic!("no {key}"));
+        assert_ne!(element.role, "button", "{key}");
+        assert!(!element.focusable, "{key} takes no keyboard focus");
+    }
+}
+
+#[test]
+fn losing_window_focus_closes_only_the_toplevel_launcher() {
+    let mut toplevel = shown_closing_on_focus_loss_on(true, Backing::Toplevel);
+    toplevel.runtime.window_focus(true);
+    toplevel.runtime.frame(0.1);
+    toplevel.runtime.window_focus(false);
+    toplevel.runtime.frame(0.1);
+    toplevel.until("hidden on focus loss", |world| {
+        !world.runtime.state.app().is_visible()
+    });
+
+    let mut layer = shown_closing_on_focus_loss_on(true, Backing::Layer);
+    layer.runtime.window_focus(true);
+    layer.runtime.frame(0.1);
+    layer.runtime.window_focus(false);
+    layer.runtime.frame(0.1);
+    layer.deliver();
+    assert!(
+        layer.runtime.state.app().is_visible(),
+        "layer surface ignores window focus loss"
+    );
+}
+
+#[test]
+fn toggling_a_refocused_toplevel_launcher_hides_it() {
+    let mut world = shown_closing_on_focus_loss_on(false, Backing::Toplevel);
+    world.until("opened", |world| {
+        world.compositor.overlay().on_screen && !world.runtime.state.app().is_awaiting()
+    });
+    assert_eq!(world.outcomes.try_recv(), Ok(UiOutcome::Shown));
+
+    world.runtime.window_focus(true);
+    world.runtime.frame(0.1);
+    world.runtime.window_focus(false);
+    world.runtime.frame(0.1);
+    world.runtime.window_focus(true);
+    world.runtime.frame(0.1);
+    world.deliver();
+
+    world.runtime.state.command(UiCommand::Toggle);
+    world.until("toggle answered", |world| {
+        !world.runtime.state.app().is_awaiting()
+    });
+    assert!(!world.compositor.overlay().on_screen);
+    assert_eq!(world.outcomes.try_recv(), Ok(UiOutcome::Hidden));
+}
+
+#[test]
+fn a_copy_on_the_toplevel_backing_shows_no_hud() {
+    let mut world = shown_closing_on_focus_loss_on(false, Backing::Toplevel);
+    press(&mut world, Key::Text("6*7".into()));
+    world.until("the answer", |world| !titles(world).is_empty());
+    press(&mut world, Key::Enter);
+    world.until("hidden after the copy", |world| {
+        !world.runtime.state.app().is_visible()
+    });
+    assert_eq!(world.compositor.overlay().hud, None);
+}
+
+#[test]
+fn the_engines_hud_is_refused_on_the_toplevel_backing() {
+    // A refusal is what makes the engine send a notification instead.
+    let mut world = World::driven_on(AppFlags::default(), true, Backing::Toplevel);
+    world.runtime.state.command(UiCommand::Hud {
+        text: "Saved".into(),
+        icon: None,
+    });
+    world.deliver();
+    assert!(matches!(
+        world.outcomes.try_recv(),
+        Ok(UiOutcome::Failed(_))
+    ));
+    assert_eq!(world.compositor.overlay().hud, None);
+}
+
+/// Lets a change of the card's size finish moving.
+fn settle(world: &mut World) {
+    for _ in 0..30 {
+        world.redraw();
+    }
+}
+
+/// The window a card of `width` by `height` needs, shadow and all.
+fn window_for(width: u16, height: u16) -> (f32, f32) {
+    let padding = 2 * SHADOW_PADDING;
+    (f32::from(width + padding), f32::from(height + padding))
+}
+
+fn default_window() -> (f32, f32) {
+    window_for(GEOMETRY.card_width, GEOMETRY.card_max_height)
+}
+
+fn ask_dmenu(world: &mut World, width: Option<u32>, height: Option<u32>) {
+    world.runtime.state.command(UiCommand::Dmenu(5));
+    world.until("the window", |world| world.runtime.state.app().is_visible());
+    world.runtime.state.send(Message::DmenuLoaded {
+        token: 5,
+        result: Ok(DmenuList {
+            content: "one\ntwo".into(),
+            width,
+            height,
+            ..DmenuList::default()
+        }),
+    });
+    settle(world);
+}
+
+#[test]
+fn the_toplevel_window_follows_the_size_a_dmenu_list_asks_for() {
+    let mut world = World::driven_on(AppFlags::default(), true, Backing::Toplevel);
+    ask_dmenu(&mut world, Some(1000), Some(700));
+    assert_eq!(world.compositor.overlay().size, Some(window_for(1000, 700)));
+    assert_eq!(rect(&world, CARD)[2], 1000.0);
+
+    ask_dmenu(&mut world, None, None);
+    assert_eq!(world.compositor.overlay().size, Some(default_window()));
+
+    ask_dmenu(&mut world, Some(400), None);
+    press(&mut world, Key::Escape);
+    world.until("hidden", |world| !world.runtime.state.app().is_visible());
+    world.runtime.state.command(UiCommand::Show);
+    world.until("shown", |world| world.runtime.state.app().is_visible());
+    assert_eq!(world.compositor.overlay().size, Some(default_window()));
+}
+
+#[test]
+fn the_toplevel_window_and_its_card_fit_a_small_monitor() {
+    let mut world = World::driven_on(AppFlags::default(), true, Backing::Toplevel);
+    world.compositor.overlay().monitor = Some((640.0, 400.0));
+    world.runtime.state.command(UiCommand::Show);
+    world.until("shown", |world| world.runtime.state.app().is_visible());
+    settle(&mut world);
+    let (width, height) = (624.0, 384.0);
+    assert_eq!(world.compositor.overlay().size, Some((width, height)));
+    let [_, _, card_width, card_height] = rect(&world, CARD);
+    let padding = f32::from(2 * SHADOW_PADDING);
+    assert_eq!(card_width, width - padding);
+    assert!(card_height <= height - padding, "{card_height}");
+}
+
+#[test]
+fn the_layer_overlay_is_never_resized() {
+    let mut world = World::driven(AppFlags::default(), true);
+    world.compositor.overlay().monitor = Some((640.0, 400.0));
+    ask_dmenu(&mut world, Some(1000), Some(700));
+    assert_eq!(world.compositor.overlay().size, None);
+    assert_eq!(rect(&world, CARD)[2], 1000.0);
+}
+
+#[test]
+fn the_action_panel_stays_inside_a_small_toplevel_window() {
+    let mut world = World::driven_on(AppFlags::default(), true, Backing::Toplevel);
+    world.compositor.overlay().monitor = Some((640.0, 256.0));
+    world.runtime.state.command(UiCommand::Show);
+    world.until("shown", |world| world.runtime.state.app().is_visible());
+    let size = world.compositor.overlay().size.expect("a sized window");
+    world.runtime.set_viewport(size, 1.0);
+    open_the_action_panel(&mut world);
+    settle(&mut world);
+    let [_, y, _, height] = rect(&world, PANEL);
+    assert!(y >= 0.0 && y + height <= size.1, "{y} {height} in {size:?}");
+}
+
+/// Takes the window away as the window manager's close request does, once a
+/// frame of it is on screen.
+fn close_the_window(world: &mut World) {
+    world.compositor.catch_up(&mut world.runtime.state);
+    world.compositor.overlay().gone();
+    world.compositor.catch_up(&mut world.runtime.state);
+}
+
+#[test]
+fn a_closed_toplevel_is_hidden_and_one_toggle_brings_it_back() {
+    let mut world = World::driven_on(AppFlags::default(), true, Backing::Toplevel);
+    world.runtime.state.command(UiCommand::Show);
+    world.until("shown", |world| world.runtime.state.app().is_visible());
+    close_the_window(&mut world);
+    assert!(!world.runtime.state.app().is_visible());
+    world.runtime.state.command(UiCommand::Toggle);
+    world.until("shown", |world| world.runtime.state.app().is_visible());
+}
+
+#[test]
+fn closing_a_toplevel_launcher_with_no_engine_ends_it_without_an_error() {
+    let mut world = World::alone_on(AppFlags::default(), Backing::Toplevel);
+    close_the_window(&mut world);
+    assert!(world.compositor.overlay().quit);
+    assert_eq!(world.runtime.state.failure(), None);
+}
+
+#[test]
+fn a_layer_surface_that_goes_from_a_launcher_with_no_engine_is_an_error() {
+    let mut world = World::alone(AppFlags::default());
+    close_the_window(&mut world);
+    assert!(world.compositor.overlay().quit);
+    assert!(world.runtime.state.failure().is_some());
+}
+
+/// Where the card's scrollable is, after the frames a request takes.
+fn offset(world: &mut World) -> f64 {
+    settle(world);
+    world
+        .runtime
+        .scroll_offset_f64("results")
+        .expect("the card scrolls")
+        .1
+}
+
+fn pressed_to(world: &mut World, key: Key) -> f64 {
+    press(world, key);
+    offset(world)
+}
+
+/// The full output of a script, far longer than the card.
+fn reading_a_long_output() -> World {
+    let mut world = shown();
+    world.runtime.state.send(Message::ScriptStarted {
+        id: "long".into(),
+        arguments: Vec::new(),
+        result: Ok(Some(1)),
+    });
+    world.runtime.state.send(Message::ScriptPolled {
+        session: 1,
+        result: Ok(ScriptOutputState {
+            output: (0..300).map(|line| format!("line {line}\n")).collect(),
+            finished: true,
+            exit_code: Some(0),
+            elapsed_ms: 1,
+        }),
+    });
+    world.redraw();
+    world
+}
+
+#[test]
+fn the_reading_keys_scroll_a_text_view_and_stop_at_both_ends() {
+    let mut world = reading_a_long_output();
+    let query = world.runtime.state.app().field().1.to_owned();
+    assert_eq!(offset(&mut world), 0.0);
+    assert_eq!(pressed_to(&mut world, Key::Up), 0.0, "stops at the top");
+    assert_eq!(pressed_to(&mut world, Key::PageUp), 0.0, "stops at the top");
+
+    let line = pressed_to(&mut world, Key::Down);
+    assert!(line > 0.0, "Down moves down");
+    assert_eq!(pressed_to(&mut world, Key::Up), 0.0, "Up moves back");
+    let page = pressed_to(&mut world, Key::PageDown);
+    assert!(page > line, "a page is more than a line: {page} {line}");
+    assert_eq!(pressed_to(&mut world, Key::PageUp), 0.0);
+
+    let end = pressed_to(&mut world, Key::End);
+    assert!(end > page, "End goes past a page: {end}");
+    assert_eq!(pressed_to(&mut world, Key::Down), end, "stops at the end");
+    assert_eq!(
+        pressed_to(&mut world, Key::PageDown),
+        end,
+        "stops at the end"
+    );
+    assert_eq!(pressed_to(&mut world, Key::Home), 0.0);
+    assert_eq!(world.runtime.state.app().field().1, query);
+}
+
+fn in_the_settings() -> World {
+    let mut world = shown();
+    press(&mut world, Key::Text("settings".into()));
+    world.until("the settings command", |world| {
+        titles(world)
+            .first()
+            .is_some_and(|title| title.contains("Settings"))
+    });
+    press(&mut world, Key::Enter);
+    world.until("the settings", |world| {
+        matches!(
+            world.runtime.state.app().view_model(),
+            Some(ViewModel {
+                body: ViewBody::Settings { .. },
+                ..
+            })
+        )
+    });
+    // Short enough that the page is longer than the card.
+    world.compositor.overlay().monitor = Some((800.0, 320.0));
+    world
+}
+
+#[test]
+fn the_reading_keys_scroll_a_settings_page_and_stop_at_both_ends() {
+    let mut world = in_the_settings();
+    assert_eq!(offset(&mut world), 0.0);
+    assert_eq!(pressed_to(&mut world, Key::PageUp), 0.0, "stops at the top");
+    let page = pressed_to(&mut world, Key::PageDown);
+    assert!(page > 0.0, "PageDown moves down");
+    assert_eq!(pressed_to(&mut world, Key::PageUp), 0.0);
+
+    let end = pressed_to(&mut world, Key::End);
+    assert!(end > 0.0, "End moves down");
+    assert_eq!(
+        pressed_to(&mut world, Key::PageDown),
+        end,
+        "stops at the end"
+    );
+    assert_eq!(pressed_to(&mut world, Key::Home), 0.0);
+    assert_eq!(world.runtime.state.app().field().1, "");
+}
+
+#[test]
+fn home_and_end_stay_the_fields_while_it_is_being_edited() {
+    for mut world in [shown(), in_the_settings()] {
+        press(&mut world, Key::Text("ab".into()));
+        world.redraw();
+        press(&mut world, Key::Home);
+        press(&mut world, Key::Text("x".into()));
+        world.runtime.state.read_field();
+        assert_eq!(world.runtime.state.app().field().1, "xab");
+        press(&mut world, Key::End);
+        press(&mut world, Key::Text("y".into()));
+        world.runtime.state.read_field();
+        assert_eq!(world.runtime.state.app().field().1, "xaby");
+    }
+}

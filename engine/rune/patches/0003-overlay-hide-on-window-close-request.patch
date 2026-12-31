@@ -1,0 +1,104 @@
+Overlay: hide a toplevel overlay when the window manager closes it
+
+The overlay host has no WindowEvent::CloseRequested arm, so a window-backed
+overlay ignores the compositor's close request (a close shortcut, or the
+overview's close button on GNOME) and stays on screen.
+
+Hide the overlay on a close request. The app hears of it through
+after_hidden, as for any other hide.
+
+diff --git a/crates/rune-host/src/overlay/any_host.rs b/crates/rune-host/src/overlay/any_host.rs
+index 5dbedfea..bfd34ec8 100644
+--- a/crates/rune-host/src/overlay/any_host.rs
++++ b/crates/rune-host/src/overlay/any_host.rs
+@@ -464,6 +464,7 @@ impl AnyHost for OverlayHost {
+             _ => {}
+         }
+         if !core.presence.shown() { return; }
++        if core.native_close_event(app, &event) { return; }
+         #[cfg(all(
+             unix,
+             not(target_os = "macos"),
+diff --git a/crates/rune-host/src/overlay/toplevel.rs b/crates/rune-host/src/overlay/toplevel.rs
+index 741b386d..e15fb792 100644
+--- a/crates/rune-host/src/overlay/toplevel.rs
++++ b/crates/rune-host/src/overlay/toplevel.rs
+@@ -60,6 +60,21 @@ impl OverlayCore {
+ }
+ 
+ impl OverlayCore {
++    /// Hides the overlay when `event` is the window manager asking its window to close (a
++    /// keyboard shortcut or a close button), and says whether it was one. The app hears of it
++    /// through `after_hidden`, as for any other hide.
++    #[doc(hidden)] pub fn native_close_event(
++        &mut self,
++        app: &mut dyn super::app::OverlayApp,
++        event: &winit::event::WindowEvent,
++    ) -> bool {
++        let close = matches!(event, winit::event::WindowEvent::CloseRequested);
++        if close {
++            self.hide(app);
++        }
++        close
++    }
++
+     /// True when the overlay's live `Window` backing is a Wayland `xdg_toplevel` waiting for its
+     /// initial `xdg_surface.configure` event before committing a buffer is protocol-valid.
+     #[doc(hidden)] pub fn awaiting_toplevel_configure(&self) -> bool {
+diff --git a/crates/rune/src/overlay/app/harness_tests.rs b/crates/rune/src/overlay/app/harness_tests.rs
+index 386397c9..a2dd2e36 100644
+--- a/crates/rune/src/overlay/app/harness_tests.rs
++++ b/crates/rune/src/overlay/app/harness_tests.rs
+@@ -174,6 +174,7 @@ impl<T: 'static> Overlay<T> {
+         fn advance_at(now: Instant);
+         fn wake_due(now: Instant);
+         fn hide();
++        fn native_close_event(event: &winit::event::WindowEvent) -> bool;
+         fn hide_for_suspend();
+         fn file_dialog_due() -> bool;
+         fn open_popup();
+diff --git a/crates/rune/src/overlay/toplevel_tests.rs b/crates/rune/src/overlay/toplevel_tests.rs
+index b02fe74d..90900378 100644
+--- a/crates/rune/src/overlay/toplevel_tests.rs
++++ b/crates/rune/src/overlay/toplevel_tests.rs
+@@ -142,3 +142,40 @@ fn wayland_toplevel_role_skips_layer_shell() {
+     assert_eq!(overlay.wayland_surface, WaylandSurface::Toplevel);
+     assert!(!should_try_layer_shell(overlay.wayland_surface));
+ }
++
++#[test]
++fn a_window_manager_close_request_hides_a_toplevel_overlay() {
++    use super::OverlaySpec;
++    use super::app::Overlay;
++    use crate::{AppSpec, Cx, El, el};
++    use std::rc::Rc;
++    use std::sync::Arc;
++    use std::sync::atomic::{AtomicBool, Ordering};
++    use winit::event::WindowEvent;
++
++    fn view(_: &(), _: &mut Cx<()>) -> El {
++        el().size(40.0, 20.0)
++    }
++
++    let app = AppSpec::new("toplevel close", (40.0, 20.0), || (), view);
++    let spec = OverlaySpec::new("toplevel close", app.size, view);
++    let (mut overlay, handle) = Overlay::new(spec, (), &app);
++    let noop = Arc::new(|| {});
++    overlay.connect(noop.clone(), noop.clone(), noop, Rc::default());
++    overlay.mark_shown_for_test();
++    overlay.test_window_backing = true;
++
++    let hidden = Arc::new(AtomicBool::new(false));
++    let ran = Arc::clone(&hidden);
++    handle.after_hidden(move |_, _| ran.store(true, Ordering::Release));
++    overlay.sync_after_hidden();
++
++    assert!(!overlay.native_close_event(&WindowEvent::Focused(true)));
++    assert!(overlay.presence.shown(), "only a close request closes");
++
++    assert!(overlay.native_close_event(&WindowEvent::CloseRequested));
++    assert!(!overlay.presence.shown(), "the closed window must leave the screen");
++    overlay.after_hidden_new_turn();
++    overlay.poll_after_hidden();
++    assert!(hidden.load(Ordering::Acquire), "the app must hear the overlay went");
++}

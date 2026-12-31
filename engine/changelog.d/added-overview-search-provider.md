@@ -1,0 +1,1 @@
+Compass now answers GNOME Shell and Tuna Desktop overview searches over `org.gnome.Shell.SearchProvider2`, with commands, extensions and quicklinks by name. It ships switched off (`DefaultDisabled=true`): turn it on through `org.gnome.desktop.search-providers enabled`. It never serves clipboard history, window titles or AI results.

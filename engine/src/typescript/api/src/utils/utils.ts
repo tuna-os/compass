@@ -1,0 +1,27 @@
+import * as os from "node:os";
+import * as path from "node:path";
+
+export const dataDir = () => {
+	if (process.platform === "win32") {
+		const local =
+			process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local");
+		return path.join(local, "vicinae", "data");
+	}
+	if (process.platform === "darwin")
+		return path.join(os.homedir(), ".local", "share", "vicinae");
+
+	// Compass reads extensions from $XDG_DATA_HOME/compass/extensions. Vicinae's
+	// directory only reached it through the symlink Compass's migration leaves
+	// for someone who used Vicinae first.
+	return path.join(
+		process.env.XDG_DATA_HOME ?? path.join(os.homedir(), ".local", "share"),
+		"compass",
+	);
+};
+
+export const extensionDataDir = () => path.join(dataDir(), "extensions");
+
+export const supportDir = path.join(dataDir(), "support");
+
+export const extensionInternalSupportDir = (id: string) =>
+	path.join(supportDir, id, ".vicinae");

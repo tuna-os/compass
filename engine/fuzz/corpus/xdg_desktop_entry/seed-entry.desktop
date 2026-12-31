@@ -1,0 +1,20 @@
+[Desktop Entry]
+Type=Application
+Name=Example
+Name[en_US]=Localized Example
+Comment=An escaped\sspace and a newline\nhere
+Exec=compass %i %k %F
+Icon=utilities-terminal
+URIs=https://one.example/;https://two.example/;
+Categories=Utility;Development;
+Keywords=desktop\;entry;parser;
+Actions=Open;Edit;
+
+[Desktop Action Open]
+Name=Open
+Name[en_US]=Open Localized
+Exec=compass-open %c %u
+
+[Desktop Action Edit]
+Name=Edit
+Exec=compass-edit %f

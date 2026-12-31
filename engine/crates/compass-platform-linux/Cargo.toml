@@ -1,0 +1,30 @@
+[package]
+name = "compass-platform-linux"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ashpd = { workspace = true, features = ["flatpak"] }
+compass-core.workspace = true
+compass-platform.workspace = true
+compass-portals.workspace = true
+compass-xdg.workspace = true
+futures-util.workspace = true
+niri-ipc.workspace = true
+notify.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true }
+tracing.workspace = true
+zbus.workspace = true
+
+[dev-dependencies]
+compass-testkit.workspace = true

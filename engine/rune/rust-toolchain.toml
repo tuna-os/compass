@@ -1,0 +1,4 @@
+# Rune's own pin. Older toolchains cannot read its manifest (ADR-0025).
+[toolchain]
+channel = "1.99.1"
+components = ["rustfmt", "clippy"]

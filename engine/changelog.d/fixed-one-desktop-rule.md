@@ -1,0 +1,1 @@
+When a session sets only `XDG_SESSION_DESKTOP` or `DESKTOP_SESSION`, as can happen inside the Flatpak, every part of Compass now recognises the desktop. Before, the app list treated such a session as GNOME while the tray, default applications, icon theme, wallpaper and log out did not.

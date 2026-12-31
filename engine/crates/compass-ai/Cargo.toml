@@ -1,0 +1,33 @@
+[package]
+name = "compass-ai"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Compass's local-AI foundation: a user-configured, local-only OpenAI-compatible endpoint."
+
+[lints]
+workspace = true
+
+[dependencies]
+# The engine's HTTP client (CRATE-AUDIT.md). Its `unversioned` resolver and
+# transport traits carry the locality guard and the unix-socket connector.
+ureq.workspace = true
+url.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+# Server-sent events: the streamed chat completion (CRATE-AUDIT.md, "Local AI").
+eventsource-stream = "0.2.3"
+futures-util.workspace = true
+futures-executor = "0.3"
+# AI Search (#483): the passage index is SQLite FTS5 in the SQLite the engine
+# already links, and the folders are walked the way the file index walks them.
+compass-sqlcipher-sys.workspace = true
+ignore.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tiny_http.workspace = true
+tempfile.workspace = true

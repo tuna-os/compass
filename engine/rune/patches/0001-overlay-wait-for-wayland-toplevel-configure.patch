@@ -1,0 +1,277 @@
+Overlay: wait for initial xdg_surface.configure before presenting Wayland xdg_toplevel
+
+Unlike winit 0.30, Rune's rune-window crate returns from create_window on
+Wayland with initial_configure_done == false and last_configure == None, waiting
+for the compositor to send xdg_surface.configure. OverlayHost draws in
+about_to_wait as soon as ready() sets dirty = true, so on the first turn
+submit_and_present commits a buffer before xdg_surface.configure + ack_configure
+and triggers Wayland protocol error 3 ("xdg_surface has never been configured").
+
+Gate overlay drawing, prewarm presentation, committed readiness, and
+wp_presentation_feedback retry on Wayland toplevel initial configure until
+WindowExtWayland::wayland_wm_state_info().is_some().
+
+diff --git a/crates/rune-host/src/overlay.rs b/crates/rune-host/src/overlay.rs
+index 964907c..84161ec 100644
+--- a/crates/rune-host/src/overlay.rs
++++ b/crates/rune-host/src/overlay.rs
+@@ -666,6 +666,8 @@ impl Backing {
+     #[cfg(any(test, feature = "test-hooks"))]
+     #[doc(hidden)] pub test_layer_can_present: Option<bool>,
+     #[cfg(any(test, feature = "test-hooks"))]
++    #[doc(hidden)] pub test_toplevel_can_present: Option<bool>,
++    #[cfg(any(test, feature = "test-hooks"))]
+     #[doc(hidden)] pub test_layer_staged: bool,
+     #[cfg(any(test, feature = "test-hooks"))]
+     #[doc(hidden)] pub test_layer_staged_scale_only: bool,
+diff --git a/crates/rune-host/src/overlay/after_presented.rs b/crates/rune-host/src/overlay/after_presented.rs
+index d85c761..b38ed54 100644
+--- a/crates/rune-host/src/overlay/after_presented.rs
++++ b/crates/rune-host/src/overlay/after_presented.rs
+@@ -278,7 +278,10 @@ impl OverlayCore {
+                 Backing::Layer(layer) => layer.can_present(),
+                 Backing::Window(window) => {
+                     let inner = window.inner_size();
+-                    !window.is_minimized().unwrap_or(false) && inner.width > 0 && inner.height > 0
++                    !super::toplevel::awaiting_configure(window)
++                        && !window.is_minimized().unwrap_or(false)
++                        && inner.width > 0
++                        && inner.height > 0
+                 }
+                 #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android")), feature = "x11"))]
+                 Backing::Xwayland(_) => false,
+diff --git a/crates/rune-host/src/overlay/committed.rs b/crates/rune-host/src/overlay/committed.rs
+index e335200..03e025d 100644
+--- a/crates/rune-host/src/overlay/committed.rs
++++ b/crates/rune-host/src/overlay/committed.rs
+@@ -412,7 +412,9 @@ impl OverlayCore {
+             ))]
+             let can_present = match &live.backing {
+                 Backing::Layer(layer) => layer.can_present(),
+-                _ => true,
++                Backing::Window(window) => !super::toplevel::awaiting_configure(window),
++                #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android")), feature = "x11"))]
++                Backing::Xwayland(_) => true,
+             };
+             #[cfg(not(all(
+                 unix,
+@@ -427,7 +429,8 @@ impl OverlayCore {
+             {
+                 (
+                     self.test_presented_once,
+-                    self.test_layer_can_present.unwrap_or(true),
++                    self.test_layer_can_present.unwrap_or(true)
++                        && self.test_toplevel_can_present.unwrap_or(true),
+                 )
+             }
+             #[cfg(not(any(test, feature = "test-hooks")))]
+diff --git a/crates/rune-host/src/overlay/draw/present.rs b/crates/rune-host/src/overlay/draw/present.rs
+index 3805aa0..f652f56 100644
+--- a/crates/rune-host/src/overlay/draw/present.rs
++++ b/crates/rune-host/src/overlay/draw/present.rs
+@@ -293,6 +293,9 @@ fn gate(overlay: &mut OverlayFrame<'_>) -> Gate {
+     if overlay.core.surface.live().is_none() || overlay.core.renderer.is_none() || overlay.core.gpu.is_none() {
+         return Gate::Skip;
+     }
++    if overlay.prewarm && overlay.core.awaiting_toplevel_configure() {
++        return Gate::Skip;
++    }
+     // `sync_occlusion` below reads, once a turn, the panel hosting the surface: the window
+     // the acquire would check again.
+     #[cfg(target_os = "macos")]
+@@ -328,7 +331,7 @@ fn gate(overlay: &mut OverlayFrame<'_>) -> Gate {
+             match covered_commit_gate(
+                 overlay.prewarm,
+                 true,
+-                overlay.core.has_pending_layer(),
++                overlay.core.has_pending_layer() || overlay.core.awaiting_toplevel_configure(),
+                 overlay.core.wayland_resize.is_pending(),
+                 overlay.core.awaiting_layer_frame(),
+                 overlay.core.can_commit_past_layer_frame(),
+diff --git a/crates/rune-host/src/overlay/init.rs b/crates/rune-host/src/overlay/init.rs
+index 2d5d6ed..d696f97 100644
+--- a/crates/rune-host/src/overlay/init.rs
++++ b/crates/rune-host/src/overlay/init.rs
+@@ -189,6 +189,8 @@ impl OverlayCore {
+             #[cfg(any(test, feature = "test-hooks"))]
+             test_layer_can_present: None,
+             #[cfg(any(test, feature = "test-hooks"))]
++            test_toplevel_can_present: None,
++            #[cfg(any(test, feature = "test-hooks"))]
+             test_layer_staged: false,
+             #[cfg(any(test, feature = "test-hooks"))]
+             test_layer_staged_scale_only: false,
+diff --git a/crates/rune-host/src/overlay/input/wake.rs b/crates/rune-host/src/overlay/input/wake.rs
+index e139e86..ee17150 100644
+--- a/crates/rune-host/src/overlay/input/wake.rs
++++ b/crates/rune-host/src/overlay/input/wake.rs
+@@ -213,9 +213,9 @@ impl OverlayCore {
+         }
+     }
+ 
+-    /// Wayland layer-shell: true while a presented frame's `wl_surface.frame` callback is
+-    /// outstanding and the GPU device is still live, so the overlay must not acquire or present
+-    /// again until the compositor answers.
++    /// Wayland layer-shell or `xdg_toplevel`: true while the surface cannot accept a buffer commit
++    /// yet (a pending layer surface, an unconfigured `xdg_toplevel`, or an outstanding
++    /// `wl_surface.frame` callback on a live GPU device).
+     #[doc(hidden)] pub fn awaiting_layer_frame(&self) -> bool {
+         if self.has_pending_layer() {
+             return true;
+@@ -223,12 +223,15 @@ impl OverlayCore {
+         #[cfg(all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))]
+         let surface_ready = match self.surface.live().map(|l| &l.backing) {
+             Some(Backing::Layer(layer)) => layer.frame_ready(),
++            Some(Backing::Window(window)) => !super::super::toplevel::awaiting_configure(window),
+             _ => true,
+         };
+         #[cfg(not(all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android"))))]
+         let surface_ready = true;
+         #[cfg(any(test, feature = "test-hooks"))]
+-        let surface_ready = surface_ready && !self.layer_frame_pending;
++        let surface_ready = surface_ready
++            && !self.layer_frame_pending
++            && self.test_toplevel_can_present.unwrap_or(true);
+         let lost = self.gpu.as_ref().is_some_and(|gpu| gpu.is_lost());
+         frame::is_awaiting_frame(surface_ready, lost)
+     }
+diff --git a/crates/rune-host/src/overlay/toplevel.rs b/crates/rune-host/src/overlay/toplevel.rs
+index 974e2b4..741b386 100644
+--- a/crates/rune-host/src/overlay/toplevel.rs
++++ b/crates/rune-host/src/overlay/toplevel.rs
+@@ -45,6 +45,38 @@ impl OverlayCore {
+     window.is_wayland()
+ }
+ 
++/// Whether a window-backed overlay is a Wayland surface still waiting for its first
++/// `xdg_surface.configure` before attaching and committing a buffer.
++#[doc(hidden)] pub const fn window_needs_initial_configure(is_wayland: bool, configured: bool) -> bool {
++    is_wayland && !configured
++}
++
++/// Whether `window` is a Wayland toplevel that has not yet received and acknowledged its initial
++/// `xdg_surface.configure`.
++#[cfg(all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))]
++#[doc(hidden)] pub fn awaiting_configure(window: &Window) -> bool {
++    use winit::platform::wayland::WindowExtWayland;
++    window_needs_initial_configure(window.is_wayland(), window.wayland_wm_state_info().is_some())
++}
++
++impl OverlayCore {
++    /// True when the overlay's live `Window` backing is a Wayland `xdg_toplevel` waiting for its
++    /// initial `xdg_surface.configure` event before committing a buffer is protocol-valid.
++    #[doc(hidden)] pub fn awaiting_toplevel_configure(&self) -> bool {
++        #[cfg(all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))]
++        if let Some(live) = self.surface.live()
++            && let Backing::Window(window) = &live.backing
++        {
++            return awaiting_configure(window);
++        }
++        #[cfg(any(test, feature = "test-hooks"))]
++        if let Some(ready) = self.test_toplevel_can_present {
++            return !ready;
++        }
++        false
++    }
++}
++
+ /// What a toplevel fallback with `input` can do: no capture exclusion, global pointer,
+ /// placement or stacking, keys only as the compositor focuses it, and clicks passed through only
+ /// when it takes none (`set_cursor_hittest` empties or clears the whole input region).
+diff --git a/crates/rune/src/overlay/toplevel_tests.rs b/crates/rune/src/overlay/toplevel_tests.rs
+index bdaa950..8824570 100644
+--- a/crates/rune/src/overlay/toplevel_tests.rs
++++ b/crates/rune/src/overlay/toplevel_tests.rs
+@@ -30,3 +30,92 @@ fn placed_backends_report_full_windowing() {
+     assert_eq!(caps.shortcuts_inhibit, OverlaySupport::Unsupported);
+     assert_eq!(caps.outside, OverlaySupport::Unsupported);
+ }
++
++#[test]
++fn wayland_toplevel_waits_for_initial_configure() {
++    use super::app::Overlay;
++    use super::draw::{CoveredCommitGate, covered_commit_gate};
++    use super::frame::{self, Gate, Turn};
++    use super::{OverlaySpec, window_needs_initial_configure};
++    use crate::{AppSpec, Cx, El, el};
++
++    // Only unconfigured Wayland toplevels wait; configured Wayland and non-Wayland windows do not.
++    assert!(window_needs_initial_configure(true, false));
++    assert!(!window_needs_initial_configure(true, true));
++    assert!(!window_needs_initial_configure(false, false));
++    assert!(!window_needs_initial_configure(false, true));
++
++    fn view(_: &(), _: &mut Cx<()>) -> El {
++        el().size(40.0, 20.0)
++    }
++
++    let app = AppSpec::new("toplevel configure", (40.0, 20.0), || (), view);
++    let spec = OverlaySpec::new("toplevel configure", app.size, view);
++    let (mut overlay, _handle) = Overlay::new(spec, (), &app);
++    overlay.mark_shown_for_test();
++    overlay.rt.frame(0.0);
++    overlay.test_window_backing = true;
++    overlay.test_presented_once = true;
++    overlay.dirty = true;
++    overlay.idle = true;
++    overlay.runtime_idle = true;
++
++    // Before the compositor sends xdg_surface.configure: must gate drawing and committed readiness.
++    overlay.test_toplevel_can_present = Some(false);
++    assert!(
++        overlay.awaiting_layer_frame(),
++        "unconfigured Wayland toplevel must wait before presenting"
++    );
++    assert!(!frame::wants_more(false, overlay.awaiting_layer_frame()));
++    assert_eq!(
++        covered_commit_gate(
++            false,
++            true,
++            overlay.has_pending_layer() || overlay.awaiting_toplevel_configure(),
++            false,
++            overlay.awaiting_layer_frame(),
++            overlay.can_commit_past_layer_frame(),
++        ),
++        CoveredCommitGate::Normal
++    );
++    let turn = frame::turn(
++        Gate {
++            prewarm: false,
++            occluded: false,
++            awaiting_frame: overlay.awaiting_layer_frame(),
++            dirty: overlay.dirty,
++            idle: overlay.idle,
++            retry: None,
++            missed_this_turn: false,
++            held: false,
++        },
++        crate::time::now,
++    );
++    assert_eq!(turn, Turn::AwaitingFrame);
++    overlay.dirty = false;
++    assert!(
++        !overlay.is_current_state_committed(),
++        "unconfigured Wayland toplevel cannot count as committed before presenting"
++    );
++
++    // After initial xdg_surface.configure + ack_configure: ready to draw and commit.
++    overlay.dirty = true;
++    overlay.test_toplevel_can_present = Some(true);
++    assert!(!overlay.awaiting_layer_frame());
++    let turn = frame::turn(
++        Gate {
++            prewarm: false,
++            occluded: false,
++            awaiting_frame: overlay.awaiting_layer_frame(),
++            dirty: overlay.dirty,
++            idle: overlay.idle,
++            retry: None,
++            missed_this_turn: false,
++            held: false,
++        },
++        crate::time::now,
++    );
++    assert_eq!(turn, Turn::Draw);
++    overlay.dirty = false;
++    assert!(overlay.is_current_state_committed());
++}

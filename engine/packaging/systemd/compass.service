@@ -1,0 +1,16 @@
+[Unit]
+Description=Compass launcher
+Documentation=https://github.com/tuna-os/compass
+After=graphical-session.target
+Requires=dbus.socket
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+# scripts/packaging/install-rust-engine.sh writes the installed binary's absolute path here.
+ExecStart=compass start --hidden
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

@@ -1,0 +1,410 @@
+// extension (client) -> vicinae (server)
+// this is the definition of the typescript extension API
+
+struct Application {
+  id: string;
+  name: string;
+  icon?: string;
+  path: string;
+};
+
+struct RunInTerminalPayload {
+  cmdline: string[];
+  hold: bool;
+  appId?: string;
+  workingDirectory?: string;
+  title?: string;
+};
+
+service Application {
+  fn list(target?: string) => Application[];
+  fn open(target: string, appId?: string) => void;
+  fn getDefault(target: string) => Application;
+  fn showInFileBrowser(target: string, select: bool) => void;
+  fn runInTerminal(opts: RunInTerminalPayload) => bool;
+};
+
+struct ThemedImageSource {
+  light?: string;
+  dark?: string;
+};
+
+struct ImageSource {
+  raw?: string;
+  themed?: ThemedImageSource;
+}
+
+struct DynamicColor {
+  light: string;
+  dark: string;
+  adjustContrast?: bool; // not used for now
+};
+
+enum ImageMask {
+  None,
+  Circle,
+  RoundedRectangle
+};
+
+struct ColorLike {
+  raw?: string;
+  dynamic?: DynamicColor;
+};
+
+struct Image {
+  source?: ImageSource;
+  fallback?: ImageSource;
+  mask?: ImageMask;
+  tintColor?: ColorLike;
+  fileIcon?: string;
+};
+
+// UI Service
+
+enum ToastStyle {
+  Success,
+  Info,
+  Warning,
+  Error,
+  Dynamic
+};
+
+enum PopToRootType {
+  Default,
+  Immediate,
+  Suspended
+};
+
+enum ConfirmAlertActionStyle {
+  Default,
+  Destructive,
+  Cancel
+};
+
+struct ConfirmAlertAction {
+  title: string;
+  style: ConfirmAlertActionStyle;
+};
+
+struct ConfirmAlertPayload {
+  title: string;
+  description: string;
+  primaryAction: ConfirmAlertAction;
+  dismissAction: ConfirmAlertAction;
+  rememberUserChoice: bool;
+  icon?: Image;
+};
+
+enum NotificationUrgency {
+  Low,
+  Normal,
+  High
+};
+
+struct DesktopNotificationPayload {
+  title: string;
+  body: string;
+  icon?: Image;
+  urgency: NotificationUrgency;
+};
+
+service UI {
+  fn render(json: string) => void;
+  fn showToast(id: string, title: string, message: string, style: ToastStyle) => void;
+  fn updateToast(id: string, title: string) => void;
+  fn hideToast(id: string) => void;
+  fn showHud(text: string, clear_root: bool, popToRoot: PopToRootType) => void;
+  fn closeMainWindow(clearRoot: bool, popToRoot: PopToRootType) => void;
+  fn popToRoot(clearSearchBar: bool) => void;
+
+  fn confirmAlert(payload: ConfirmAlertPayload) => bool;
+  
+  fn pushView() => void;
+  fn popView() => void;
+
+  fn setSearchText(text: string) => void;
+  fn getSelectedText() => string;
+
+  fn sendDesktopNotification(data: DesktopNotificationPayload) => void;
+
+  event viewPoped();
+  event viewPushed();
+};
+
+// WindowManagement
+
+struct Rect {
+  x: int;
+  y: int;
+  width: int;
+  height: int;
+};
+
+struct Size {
+  width: int;
+  height: int;
+};
+
+struct Window {
+  id: string;
+  title: string;
+  workspaceId: string;
+  active: bool;
+  fullscreen: bool;
+  bounds: Rect;
+  app?: Application;
+};
+
+struct Screen {
+  name: string;
+  model: string;
+  make: string;
+  serial?: string;
+  bounds: Rect;
+  physicalResolution: Size;
+  active: bool;
+};
+
+struct Workspace {
+  id: string;
+  name: string;
+  active: bool;
+  fullscreen: bool;
+  monitor?: string;
+};
+
+service WindowManagement {
+  fn focusWindow(winId: string) => bool;
+  fn getActiveWindow() => Window;
+  fn getActiveWorkspace() => Workspace;
+  fn getWindows(workspaceId?: string) => Window[];
+  fn getScreens() => Screen[];
+  fn getWorkspaces() => Workspace[];
+  fn setWindowBounds(winId: string, bounds: Rect) => void;
+};
+
+// Clipboard
+
+struct ClipboardContent {
+  text?: string;
+  html?: string;
+  urls?: string[];
+};
+
+struct ClipboardOptions {
+  concealed: bool;
+};
+
+service Clipboard {
+  fn copy(content: ClipboardContent, options: ClipboardOptions) => void;
+  fn paste(content: ClipboardContent) => void;
+  fn clear() => void;
+  fn readContent() => ClipboardContent;
+}
+
+// Storage
+
+service Storage {
+  fn get(key: string) => any;
+  fn set(key: string, value: any) => void;
+  fn remove(key: string) => void;
+  fn clear() => void;
+  fn list() => any;
+};
+
+// FileSearch
+
+enum FileSearchCategory {
+  Other,
+  Directory,
+  Image,
+  Video,
+  Audio,
+  Document,
+  Archive,
+  Application
+};
+
+struct FileInfo {
+  path: string;
+  category: FileSearchCategory;
+  mimeType?: string;
+};
+
+struct FileSearchFilters {
+  category?: FileSearchCategory;
+};
+
+struct FileSearchOptions {
+  filters: FileSearchFilters;
+  limit: uint;
+};
+
+service FileSearch {
+  fn search(q: string, opts: FileSearchOptions) => FileInfo[];
+};
+
+// Command
+
+struct UpdateCommandMetadataPayload {
+  subtitle?: string;
+};
+
+enum LaunchType {
+  User,
+  Background,
+  CommandLine
+};
+
+struct LaunchCommandOptions {
+  extensionName: string;
+  name: string;
+  ownerOrAuthorName: string;
+  type: LaunchType;
+  arguments?: any;
+  context?: any;
+  fallbackText?: string;
+};
+
+service Command {
+  fn launchCommand(options: LaunchCommandOptions) => void;
+  fn updateCommandMetadata(payload: UpdateCommandMetadataPayload) => void;
+  fn openExtensionPreferences() => void;
+  fn openCommandPreferences() => void;
+};
+
+// OAuth
+
+struct PKCEClientOptions {
+  name: string;
+  id?: string;
+  description: string;
+  icon?: Image;
+};
+
+struct AuthorizeRequest {
+  client: PKCEClientOptions;
+  url: string;
+};
+
+struct AuthorizeResponse {
+  code: string;
+};
+
+struct TokenSet {
+  accessToken: string;
+  refreshToken?: string;
+  idToken?: string;
+  expiresIn?: uint;
+  scope?: string;
+  updatedAt: uint;
+};
+
+struct SetTokensRequest {
+  providerId?: string;
+  accessToken: string;
+  refreshToken?: string;
+  idToken?: string;
+  expiresIn?: uint;
+  scope?: string;
+};
+
+struct TokenSetResponse {
+  set?: TokenSet;
+};
+
+service OAuth {
+  fn authorize(payload: AuthorizeRequest) => AuthorizeResponse;
+  fn getTokens(id?: string) => TokenSetResponse;
+  fn setTokens(payload: SetTokensRequest) => void;
+  fn removeTokens(id?: string) => void;
+}
+
+enum WallpaperFit {
+  Cover,
+  Contain, 
+  Stretch,
+  Center,
+  Tile
+};
+
+struct SetWallpaperOptions {
+  fit?: WallpaperFit;
+  screen?: string;
+};
+
+service Wallpaper {
+  fn set(path: string, options: SetWallpaperOptions) => void;
+};
+
+struct BrowserTab {
+  id: int;
+  title?: string;
+  url: string;
+  active: boolean;
+  browserId: string;
+};
+
+service BrowserExtension {
+  fn getTabs() => BrowserTab[];
+  fn focusTab(browserId: string, tabId: int) => void;
+};
+
+// AI - a model server the person runs on this computer (#531): Raycast's
+// `AI.ask` and `AI.getModels`. Off unless they turned it on; the engine refuses
+// a call while it is off, and `crates/compass-ai` keeps the queries local.
+// `ask` streams: each piece of the answer arrives as an `askData` event for its
+// `requestId` before the call resolves with the whole answer.
+
+struct AIAskRequest {
+  requestId: string;
+  prompt: string;
+  model?: string;
+  creativity?: any;
+};
+
+struct AIModel {
+  id: string;
+  name: string;
+};
+
+service AI {
+  fn ask(request: AIAskRequest) => string;
+  fn cancel(requestId: string) => void;
+  fn getModels() => AIModel[];
+  event askData(requestId: string, chunk: string);
+};
+
+// EventCore - used for loosely typed callbacks, required for component event handlers
+
+service EventCore {
+  event handlerActivated(id: string, args: any[]);
+};
+
+// HostCommand - a program the engine runs on the host for an extension,
+// outside the extension's sandbox, once the person has allowed it. Only the
+// programs the engine brokers (Homebrew's `brew`, and what
+// extensions/raycast-linux-overrides.json names per extension) are taken; the
+// engine resolves the program itself, so `program` is a bare name, not a path.
+
+struct HostCommandEnv {
+  name: string;
+  value: string;
+};
+
+struct HostCommandRequest {
+  program: string;
+  args: string[];
+  input?: string;
+  env: HostCommandEnv[];
+};
+
+struct HostCommandResult {
+  exitCode: int;
+  stdout: string;
+  stderr: string;
+};
+
+service HostCommand {
+  fn run(request: HostCommandRequest) => HostCommandResult;
+};

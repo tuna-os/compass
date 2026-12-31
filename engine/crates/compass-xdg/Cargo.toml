@@ -1,0 +1,25 @@
+[package]
+name = "compass-xdg"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+percent-encoding.workspace = true
+roxmltree.workspace = true
+# Writing `recently-used.xbel` back (already in the tree through resvg).
+xmlwriter = "0.1"
+mime_guess.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+dirs = { workspace = true }
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile = { workspace = true }

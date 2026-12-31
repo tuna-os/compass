@@ -1,0 +1,440 @@
+name: Performance
+
+# Suite 4 and the idle-RSS figures, and the gate that judges them (#306, #307);
+# then Compass against upstream Vicinae, and the gate that judges that (#310).
+# docs/rust-engine/PERF-GATES.md has the analysis behind every constant here.
+#
+# A WORKFLOW OF ITS OWN, ON A SCHEDULE AS WELL AS ON PUSHES
+#
+# The gate's tolerance is taken from a series of runs measured in one
+# environment (runner label, image, CPU model, profile), and it does not judge
+# until that environment has 30 points. Pushes alone would take months to get
+# there: `main` saw 26 pushes in October 2026, spread over at least two CPU
+# models. The schedule measures `main` again every six hours, on whatever
+# machine the pool hands out. That is the runner-to-runner spread on unchanged
+# code, which is exactly what the tolerance is meant to come from. ADR-0022 §5:
+# "the tolerance is derived from repeated runs (#306), not bought with quieter
+# hardware". Keeping these jobs out of `rust.yaml` means the schedule does not
+# rerun the whole of CI.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "41 */6 * * *"
+  workflow_dispatch:
+
+# The event is part of the group, so a scheduled run never cancels the run of a
+# push to `main`. Pull requests cancel, and so do scheduled runs: a scheduled
+# run that never starts would otherwise hold the group and starve every later
+# one (#479). Every push to `main` is still judged.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'schedule' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: read
+
+jobs:
+  # SUITE 4. §8.8's matrix has had a "Suite 4 benches — every PR informational;
+  # blocking on `main`, < 10 min" row since it was written, and nothing ran it.
+  #
+  # The target itself was the same shape of gap one rung down: §8.7's pre-flight
+  # command invoked `cargo bench --bench slas` against a target that did not
+  # exist, so anyone following the documented sequence got "no bench target
+  # named `slas`". #113 built the target. This runs it.
+  #
+  # `cargo bench` prints a number and exits zero whatever the number says —
+  # which is how a 24x miss sat unnoticed in `compass-ipc`'s bench. The absolute
+  # SLAs are enforced by tests `rust.yaml` runs on every PR:
+  #
+  #     fuzzy rank  crates/compass-search/tests/ranking_budget.rs  (p50 and p99)
+  #     IPC         crates/compass-ipc's round-trip assertions
+  #
+  # What this job adds is a *number over time*, and the `perf-gate` job below
+  # turns that number into the `main`-blocking half of §8.8's row.
+  #
+  # WHAT IS ASSERTED HERE
+  #
+  # That the rows were measured. `criterion-report.py` exits non-zero when an
+  # expected row has no estimates, so a run where the bench silently measured
+  # nothing fails here instead of passing as an empty table. Its `--selftest`
+  # proves the refusal, and runs first so a broken reporter is not mistaken for
+  # a broken bench.
+  #
+  # The idle-RSS figure is measured in the same job, so all four figures of a
+  # run share one machine and one set of environment fields.
+  suite4-benches:
+    name: "Suite 4: the SLA benches and idle RSS (informational)"
+    runs-on: ubuntu-24.04
+    # §8.8 budgets this at 10 minutes. Measured before the RSS step joined it:
+    # ~50 s to compile and ~30 s to run the bench. The margin is for a cold
+    # cache and the debug build of the engine.
+    timeout-minutes: 20
+
+    env:
+      # The commit that was measured. On a pull_request event `github.sha` is
+      # the merge commit GitHub synthesises, which exists in no history and
+      # changes whenever the base moves; the first run of this job uploaded
+      # head 9e8e8b4's estimates as `slas-criterion-3ad85c0c...`.
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+
+    steps:
+      - uses: actions/checkout@v5.1.0
+        with:
+          persist-credentials: false
+
+      # `iced_layershell` (the wlroots launcher surface) builds
+      # smithay-client-toolkit with xkbcommon, found through pkg-config, and the
+      # idle-RSS test builds the `compass` binary that links it.
+      - name: Install the xkbcommon headers
+        run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev
+
+      - name: Restore cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: suite4-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: suite4-${{ runner.os }}-
+
+      # Before the bench, so a reporter that cannot refuse an empty run is
+      # found as a broken reporter rather than as a passing benchmark.
+      - name: The reporter must be able to refuse
+        run: python3 scripts/ci/criterion-report.py --selftest
+
+      # `--save-baseline pr` is what §8.7's documented pre-flight sequence
+      # passes, so the target is exercised the way the docs tell a contributor
+      # to exercise it.
+      - name: Run the SLA benches
+        run: cargo bench --locked -p compass-testkit --bench slas -- --save-baseline pr
+
+      - name: The numbers, against the SLAs §8.5 names
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/perf"
+          python3 scripts/ci/criterion-report.py --points "$RUNNER_TEMP/perf/slas.jsonl" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Per-commit idle RSS (#13, #307), with `--nocapture` because the number
+      # IS the output: nextest suppresses stdout for passing tests, and a
+      # measurement nobody can read is the same defect as `launcher-rss`
+      # passing on `0 kB`. A debug build, as it always has been; the figure is
+      # keyed on that profile.
+      - name: Idle RSS, per commit
+        env:
+          COMPASS_PERF_POINTS: ${{ runner.temp }}/perf/engine-rss.jsonl
+        run: cargo test --locked -p compass --test idle_memory -- --nocapture
+
+      # Stamped here, on the machine that measured: the image and CPU model
+      # are part of the baseline key, and the gate job runs somewhere else.
+      # --runner must match this job's `runs-on`.
+      - name: Stamp the figures with where they were measured
+        run: |
+          python3 scripts/ci/perf-gate.py stamp \
+            "$RUNNER_TEMP/perf/slas.jsonl" "$RUNNER_TEMP/perf/engine-rss.jsonl" \
+            --runner ubuntu-24.04 --sha "$HEAD_SHA" --out perf-points/points.jsonl
+
+      - name: Keep the perf points
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: perf-points-${{ env.HEAD_SHA }}
+          path: perf-points/points.jsonl
+          if-no-files-found: error
+          retention-days: 90
+
+      # The raw estimates as well, for anything the median alone cannot answer.
+      - name: Keep the estimates
+        if: always()
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: slas-criterion-${{ env.HEAD_SHA }}
+          path: target/criterion/slas/*/new/estimates.json
+          # warn, not error: the report step above already fails when a row has
+          # no estimates, and `always()` would otherwise turn one failed bench
+          # into two red steps saying the same thing.
+          if-no-files-found: warn
+          retention-days: 90
+
+      - name: Save cargo cache
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: suite4-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+
+  # THE REGRESSION GATE. §8.8: "every PR informational; blocking on `main`".
+  #
+  # It judges this run's figures against the same metrics from up to 150
+  # earlier runs of this workflow on `main` (pushes and the schedule), fetched
+  # as `perf-points-*` artifacts. Artifacts rather than the actions cache: the
+  # cache is evicted after seven idle days, which would silently restart every
+  # series, while an artifact is kept for its stated 90 days and belongs to the
+  # run and commit that produced it.
+  #
+  # Only points from the same runner label, image, CPU model, core count,
+  # architecture, build profile and renderer are compared. Until an environment
+  # has 30 such points the gate reports and does not judge.
+  #
+  # A regression fails this job on a push to `main`. On a pull request, a
+  # scheduled run or a manual run it is a warning. A run that produced no figure
+  # for an expected metric fails on any event: a gate that measured nothing
+  # must not pass. To accept a deliberate regression, add an entry to
+  # scripts/ci/perf-resets.json in the same PR.
+  perf-gate:
+    name: "Performance gate (blocking on main, informational on PRs)"
+    needs: suite4-benches
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # `actions: read` lets `gh run download` fetch artifacts from earlier runs.
+    # A job-level block replaces the workflow default, so `contents: read` is
+    # restated for the checkout.
+    permissions:
+      contents: read
+      actions: read
+
+    steps:
+      - uses: actions/checkout@v5.1.0
+        with:
+          persist-credentials: false
+
+      # Before judging anything, so a comparator that cannot tell compatible,
+      # incompatible and regressed samples apart is found as a broken gate
+      # rather than as a passing one.
+      - name: The comparator must tell a regression from an incompatible baseline
+        run: python3 scripts/ci/perf-gate.py --selftest
+
+      - name: This run's points
+        uses: actions/download-artifact@v4.3.0
+        with:
+          name: perf-points-${{ github.event.pull_request.head.sha || github.sha }}
+          path: perf-current
+
+      - name: The series from earlier runs on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/ci/perf-gate.py fetch \
+            --repo "${{ github.repository }}" \
+            --exclude-run "${{ github.run_id }}" \
+            --dest perf-baseline
+
+      - name: Judge this run against the series
+        env:
+          BLOCKING: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: |
+          set -o pipefail
+          mode=()
+          if [ "$BLOCKING" = true ]; then mode=(--blocking); fi
+          python3 scripts/ci/perf-gate.py compare "${mode[@]}" \
+            --current perf-current \
+            --baseline perf-baseline \
+            --resets scripts/ci/perf-resets.json \
+            --expect slas.fuzzy_rank_top20_of_10k \
+            --expect slas.ipc_roundtrip_ping \
+            --expect engine.idle_rss_kb \
+            --expect engine.idle_hwm_kb \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # AGAINST UPSTREAM VICINAE (#310). `just bench-compare` (scripts/bench/compare.sh)
+  # on a hosted runner: the pinned, checksum-verified v0.29.0 AppImage and this
+  # commit's release build, cold-started in alternating order on one headless
+  # Sway, then pinged warm by one client. Both engines share the machine, the
+  # session, the corpus, the build profile and each action's definition, which
+  # is what lets their medians be compared directly. compare.py's GATED and
+  # EXCLUDED say which actions are judged and which are left out, and why.
+  upstream-compare:
+    name: "Against upstream Vicinae: measure (informational)"
+    runs-on: ubuntu-24.04
+    # A cold release build is most of this. The measurement itself is about two
+    # minutes for five runs of each engine.
+    timeout-minutes: 60
+
+    env:
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 2G
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      COMPASS_BENCH_CACHE: ${{ github.workspace }}/bench-cache
+
+    steps:
+      - uses: actions/checkout@v5.1.0
+        with:
+          persist-credentials: false
+
+      # compare.sh's own list: a headless compositor, a screenshot tool, a virtual
+      # keyboard and a private bus. The xkbcommon headers are for the build. The
+      # AppImage bundles Qt but expects the host's GL dispatch, font and X client
+      # libraries; the hosted image lacks libOpenGL.so.0, and without it
+      # vicinae-server exits 127 before it starts. Mesa is the software renderer
+      # both engines draw with.
+      - name: Install the session tools, the xkbcommon headers and upstream's host libraries
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            sway grim wtype dbus-daemon libxkbcommon-dev \
+            libopengl0 libglx0 libegl1 libegl-mesa0 libgl1-mesa-dri \
+            libfontconfig1 libfreetype6 libx11-xcb1
+
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      # Not `target`: a release tree is several GB, and the actions cache is
+      # shared with every other workflow. sccache carries the compiled crates,
+      # on local disk and saved as one entry (the GHA backend wrote one per artifact).
+      - name: Restore sccache
+        id: sccache-cache
+        uses: actions/cache/restore@v5.1.0
+        with:
+          path: .sccache
+          key: sccache-upstream-compare-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: sccache-upstream-compare-${{ runner.os }}-
+
+      - name: Restore cargo
+        id: cargo-cache
+        uses: actions/cache/restore@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: upstream-compare-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: upstream-compare-${{ runner.os }}-
+
+      # compare.sh verifies the checksum whether the file came from here or not.
+      - name: Restore the upstream AppImage
+        id: appimage-cache
+        uses: actions/cache/restore@v5.1.0
+        with:
+          path: bench-cache
+          key: upstream-appimage-${{ hashFiles('scripts/bench/baseline.json') }}
+
+      - name: The orchestration must hold
+        run: python3 -m unittest discover -s scripts/bench -p 'test_*.py'
+
+      - name: Compass and upstream Vicinae, in one session
+        run: scripts/bench/compare.sh "$RUNNER_TEMP/compare" 5
+
+      # Stamped here for the same reason as Suite 4's points: the CPU model and
+      # image are part of the series key, and the gate job runs elsewhere. The
+      # report travels with the points; it names both sides and the exclusions.
+      - name: Stamp the figures with where they were measured
+        run: |
+          python3 scripts/ci/perf-gate.py stamp "$RUNNER_TEMP/compare/points.jsonl" \
+            --runner ubuntu-24.04 --sha "$HEAD_SHA" --out upstream-points/points.jsonl
+          cp "$RUNNER_TEMP/compare/report.json" upstream-points/report.json
+
+      - name: Keep the upstream points
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: upstream-points-${{ env.HEAD_SHA }}
+          path: upstream-points/
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Keep the logs, screenshots and ping reports
+        if: always()
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: upstream-compare-${{ env.HEAD_SHA }}
+          path: |
+            ${{ runner.temp }}/compare/*.json
+            ${{ runner.temp }}/compare/versions.txt
+            ${{ runner.temp }}/compare/logs/
+            ${{ runner.temp }}/compare/ping/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Save sccache
+        if: github.ref == 'refs/heads/main' && success() && steps.sccache-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5.1.0
+        with:
+          path: .sccache
+          key: sccache-upstream-compare-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Save cargo
+        if: github.ref == 'refs/heads/main' && success() && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: upstream-compare-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Save the upstream AppImage
+        if: github.ref == 'refs/heads/main' && success() && steps.appimage-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5.1.0
+        with:
+          path: bench-cache
+          key: upstream-appimage-${{ hashFiles('scripts/bench/baseline.json') }}
+
+  # THE UPSTREAM GATE. The policy is the regression gate's: blocking on a push to
+  # `main`, a warning elsewhere, and no verdict until 30 compatible runs from
+  # `main` exist. A missing action fails on any event.
+  #
+  # An action fails when Compass's median is above upstream's median from the same
+  # run times (1 + tolerance). The tolerance is 4 x the relative scaled MAD of the
+  # Compass/upstream ratio over the last 30 compatible runs on `main`, at least 1%:
+  # the measured run-to-run spread of the comparison itself. A series is keyed on
+  # the environment, the network, the corpus and the upstream artifact.
+  upstream-gate:
+    name: "Against upstream Vicinae: gate (blocking on main, informational on PRs)"
+    needs: upstream-compare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+
+    steps:
+      - uses: actions/checkout@v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: The comparator must tell behind from incompatible
+        run: python3 scripts/ci/perf-gate.py --selftest
+
+      - name: This run's points
+        uses: actions/download-artifact@v4.3.0
+        with:
+          name: upstream-points-${{ github.event.pull_request.head.sha || github.sha }}
+          path: upstream-current
+
+      - name: The series from earlier runs on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/ci/perf-gate.py fetch \
+            --repo "${{ github.repository }}" \
+            --pattern 'upstream-points-*' \
+            --exclude-run "${{ github.run_id }}" \
+            --dest upstream-baseline
+
+      - name: Judge Compass against upstream Vicinae
+        env:
+          BLOCKING: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: |
+          set -o pipefail
+          mode=()
+          if [ "$BLOCKING" = true ]; then mode=(--blocking); fi
+          python3 scripts/ci/perf-gate.py versus "${mode[@]}" \
+            --current upstream-current \
+            --report upstream-current/report.json \
+            --baseline upstream-baseline \
+            --resets scripts/ci/perf-resets.json \
+            --expect versus.ping \
+            --expect versus.query_keystroke \
+            --expect versus.launch_first_frame \
+            --expect versus.launch_populated \
+            --expect versus.idle_rss \
+            | tee -a "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,1 @@
+Compass no longer takes the StatusNotifierWatcher name ahead of GNOME's AppIndicator extension at login, so the extension shows other apps' tray icons again. The tray view still works once the extension owns the name. If the extension is enabled but never loads, Compass starts the tray after a minute.
