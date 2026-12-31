@@ -62,6 +62,9 @@ pub const SEARCH_FIELD: &str = "search-field";
 /// Key of the list.
 pub const SIDEBAR: &str = "settings-sidebar";
 const LIST: &str = "results";
+/// The names the state scrolls by. Iced gives them to the root list or a
+/// page's text, and to the settings' form; here both are [`LIST`].
+const SCROLLED_AS_LIST: [&str; 2] = ["root-results", "settings-body"];
 /// Key of the selected row.
 pub const SELECTED: &str = "selected-row";
 
@@ -95,6 +98,15 @@ const FOOTER_HEIGHT: f32 = 30.0;
 pub type OnPresented = Box<dyn FnOnce(&mut Launcher, bool) + Send>;
 /// What a surface calls once it has gone.
 pub type OnHidden = Box<dyn FnOnce(&mut Launcher) + Send>;
+
+/// How the next frame moves [`LIST`].
+#[derive(Debug, Clone, Copy)]
+enum Scroll {
+    /// Down by this many points, up when negative.
+    By(f32),
+    ToStart,
+    ToEnd,
+}
 
 /// What the HUD's pill says, and in what colours.
 #[derive(Debug, Clone, PartialEq)]
@@ -313,6 +325,7 @@ pub struct Launcher {
     inhibiting: bool,
     /// What the next frame's [`Tx`] has to do.
     reveal: bool,
+    scrolls: Vec<Scroll>,
     clipboard: Option<String>,
     /// Why the surface went, if that ends the process. [`run`] reads it once
     /// the event loop, which owns the launcher, has returned.
@@ -389,6 +402,7 @@ impl Launcher {
             hud_ticker: None,
             inhibiting: false,
             reveal: false,
+            scrolls: Vec::new(),
             clipboard: None,
             fatal: Arc::default(),
             backing: Backing::Layer,
@@ -735,7 +749,17 @@ impl Launcher {
                 }
             }
             Effect::CloseWindow(id) => self.close(id),
-            Effect::Reveal { .. } | Effect::ScrollToStart(_) => self.reveal = true,
+            Effect::Reveal { .. } => self.reveal = true,
+            Effect::ScrollBy { id, y } if SCROLLED_AS_LIST.contains(&&*id) => {
+                self.scrolls.push(Scroll::By(y));
+            }
+            Effect::ScrollToStart(id) if SCROLLED_AS_LIST.contains(&&*id) => {
+                self.scrolls.push(Scroll::ToStart);
+                self.reveal = true;
+            }
+            Effect::ScrollToEnd(id) if SCROLLED_AS_LIST.contains(&&*id) => {
+                self.scrolls.push(Scroll::ToEnd);
+            }
             Effect::WriteClipboard(contents) => self.clipboard = Some(contents),
             Effect::Exit => {
                 if let Some(surface) = &self.surface {
@@ -954,12 +978,18 @@ impl Launcher {
         {
             self.send(message);
         }
+        // Reading what was typed can scroll too; only this key's count.
+        let asked_before = self.scrolls.len();
         self.send(Message::Keyboard(LauncherKey::KeyPressed {
             key,
             modifiers,
             repeat: false,
         }));
+        // Home and End move the field's cursor, unless the state scrolled the
+        // page with them.
         keys::is_the_launchers(event)
+            || (matches!(event.key, rune::Key::Home | rune::Key::End)
+                && self.scrolls.len() > asked_before)
     }
 
     /// Notes that the field is being edited, and reads it once the edit is
@@ -1031,6 +1061,14 @@ impl Launcher {
 
     /// Does what needs a frame's [`Tx`].
     fn finish(&mut self, tx: &mut Tx) {
+        // Rune clamps each to the content's ends.
+        for scroll in self.scrolls.drain(..) {
+            match scroll {
+                Scroll::By(y) => tx.scroll_by_f64(LIST, None, Some(f64::from(y))),
+                Scroll::ToStart => tx.scroll_to_y(LIST, 0.0),
+                Scroll::ToEnd => tx.scroll_to_bottom_instant(LIST),
+            }
+        }
         if std::mem::take(&mut self.reveal) {
             tx.scroll_into_view(SELECTED);
             tx.scroll_into_view(PANEL_SELECTED);
