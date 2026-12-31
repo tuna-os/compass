@@ -1178,6 +1178,11 @@ by name ("the content was copied instead"), which the launcher already answers b
 C++ copies first and then says the platform cannot paste. A newer paste cancels one still waiting.
 `compass doctor` names `virtual-keyboard` and `shortcuts-inhibit` in `wlroots.capabilities`.
 
+**Shortcut inhibit in the Rune launcher** (ADR-0025). Its layer surface asks Rune to inhibit
+(`OverlayHandle::set_inhibit_shortcuts`) while a recorder records on a launcher that is on screen,
+and its toplevel never does. `rune/crates/compass-ui-rune/tests/shortcuts.rs` proves what is asked,
+against a fake compositor; no real compositor has been checked.
+
 **Shortcut inhibit** (`WaylandShortcutInhibitManager`, `ShortcutInhibitorAttached`).
 `compass_wayland::keyboard_inhibit::ShortcutInhibit` is the protocol client, replacing the stub. The
 launcher's surface belongs to `iced_layershell`, which hands it out only as a raw pointer this

@@ -34,6 +34,8 @@ pub struct Overlay {
     pub size: Option<(f32, f32)>,
     /// The monitor the window is on, when the toolkit knows it.
     pub monitor: Option<(f32, f32)>,
+    /// Each request about the compositor's shortcuts, oldest first.
+    pub inhibits: Vec<bool>,
 }
 
 impl Overlay {
@@ -114,6 +116,10 @@ impl Surface for Compositor {
         let mut overlay = self.overlay();
         overlay.hud = None;
         overlay.hud_icon = (None, None);
+    }
+
+    fn inhibit_shortcuts(&self, inhibit: bool) {
+        self.overlay().inhibits.push(inhibit);
     }
 }
 
