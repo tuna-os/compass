@@ -762,6 +762,10 @@ impl LauncherApp {
                 self.field_rule = resolved.field_rule;
                 self.tint = resolved.tint;
                 self.subtitles = resolved.subtitles;
+                if resolved.icons && !self.icons {
+                    // Script icons are asked for after a list.
+                    self.listed.scripts = None;
+                }
                 self.icons = resolved.icons;
             }
             "launcher.appearance.color_scheme" => match launcher.appearance().color_scheme() {

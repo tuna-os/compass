@@ -48,25 +48,40 @@ impl LauncherApp {
             //
             // Recorded, not gated: ADR-0010. A threshold comes from the
             // numbers, once there are some.
-            Message::FrameDrawn => {
+            Message::FrameDrawn(id) => {
                 // SUMMON, RECORDED ON THE SAME TERMS AS COLD START BELOW: from
                 // the engine's `Show` reaching this process to the new window's
-                // first `RedrawRequested`. Only once that window has opened --
-                // a frame from a window still closing is not the summoned one.
-                // Logged as `summon_draw_ms`, a floor for the same reason
-                // `first_draw_ms` is: painting what was requested is not in it.
-                if self.window.is_some()
-                    && self.pending_window.is_none()
-                    && !self.closing
-                    && let Some(summoned) = self.summoned_at.take()
-                {
-                    let drawn = summoned.elapsed();
-                    self.last_summon_draw = Some(drawn);
-                    tracing::info!(
-                        target: "compass_ui::startup",
-                        summon_draw_ms = drawn.as_millis() as u64,
-                        "summoned window's first frame requested (a floor on summon latency)"
-                    );
+                // first `RedrawRequested`, logged as `summon_draw_ms`. Only a
+                // frame of that window counts, once it has opened: not one from
+                // a window still closing, the backdrop or a HUD.
+                //
+                // `summon_painted_ms` runs to the frame after that one. Both
+                // Iced runtimes redraw again after handling this message, and
+                // handle it only once the redraw that raised it has called
+                // present, so the first paint is inside the second frame's
+                // figure (and, in practice, inside `summon_draw_ms` too).
+                // Still a floor: it is not compositor presentation or photons,
+                // and on layer-shell the first paint may be the measuring one.
+                if self.window == Some(id) && self.pending_window.is_none() && !self.closing {
+                    if let Some(summoned) = self.unpainted_summon.take() {
+                        let painted = summoned.elapsed();
+                        self.last_summon_painted = Some(painted);
+                        tracing::info!(
+                            target: "compass_ui::startup",
+                            summon_painted_ms = painted.as_millis() as u64,
+                            "summoned window's first frame painted (a floor on summon latency)"
+                        );
+                    }
+                    if let Some(summoned) = self.summoned_at.take() {
+                        let drawn = summoned.elapsed();
+                        self.last_summon_draw = Some(drawn);
+                        self.unpainted_summon = Some(summoned);
+                        tracing::info!(
+                            target: "compass_ui::startup",
+                            summon_draw_ms = drawn.as_millis() as u64,
+                            "summoned window's first frame requested (a floor on summon latency)"
+                        );
+                    }
                 }
                 if self.first_frame_at.is_none() {
                     let now = std::time::Instant::now();
@@ -131,12 +146,10 @@ impl LauncherApp {
                 Task::batch([
                     focus_search(),
                     search,
-                    self.refresh_shortcuts_task(),
-                    self.refresh_scripts_task(),
-                    self.refresh_rhai_scripts_task(),
                     self.refresh_subtitles_task(),
                     self.refresh_update_task(),
                     self.refresh_agent_task(),
+                    // Lists shortcuts and scripts again only if they moved.
                     self.catalog_task(),
                     self.window_capabilities_task(),
                     self.apply_dmenu_size(),
@@ -146,6 +159,7 @@ impl LauncherApp {
                 if self.pending_window == Some(id) {
                     self.pending_window = None;
                     self.pending_hide = false;
+                    self.summoned_at = None;
                     self.answer(UiOutcome::Failed(reason));
                     return self.close_backdrop();
                 }
@@ -163,11 +177,13 @@ impl LauncherApp {
                     self.material_asked = None;
                     self.card_measured_size = None;
                     self.closing = false;
+                    self.unpainted_summon = None;
                     self.measuring = None;
                     self.window_size = None;
                     if std::mem::take(&mut self.reopen_after_close) {
                         return self.open_window();
                     }
+                    self.summoned_at = None;
                     // The honest moment to say "hidden": the window is gone.
                     // Answers only a command that asked -- a window the user
                     // closed answers nothing. See `awaiting`.
@@ -241,6 +257,8 @@ impl LauncherApp {
             _ => Task::none(),
         };
         self.cancel_search();
+        self.summoned_at = None;
+        self.unpainted_summon = None;
         self.panel = None;
         // Leaving Set Theme without choosing puts the theme back, as
         // `beforePop` does.
@@ -353,8 +371,17 @@ impl LauncherApp {
         // Only while the first frame is still owed. Once it has been reported
         // this stream is dropped, so the per-frame message stops entirely
         // rather than being produced and discarded at the refresh rate.
-        if self.first_frame_at.is_none() || self.summoned_at.is_some() {
-            streams.push(iced::window::frames().map(|_| Message::FrameDrawn));
+        if self.first_frame_at.is_none()
+            || self.summoned_at.is_some()
+            || self.unpainted_summon.is_some()
+        {
+            // `window::frames()` does not say which window drew.
+            streams.push(iced::event::listen_raw(|event, _status, id| match event {
+                iced::Event::Window(iced::window::Event::RedrawRequested(_)) => {
+                    Some(Message::FrameDrawn(id.into()))
+                }
+                _ => None,
+            }));
         }
         if let Some(link) = &self.link {
             streams.push(
@@ -470,7 +497,6 @@ impl LauncherApp {
         };
 
         if !show {
-            self.summoned_at = None;
             return self.conceal();
         }
 
@@ -485,7 +511,7 @@ impl LauncherApp {
         // without an activation token (Sway kept the keys with the other
         // window), while a new window is focused like every summon.
         if let (true, Some(id)) = (self.behind_another_window(), self.window) {
-            self.summoned_at.get_or_insert_with(std::time::Instant::now);
+            self.start_summon();
             self.closing = true;
             self.reopen_after_close = true;
             return crate::task::close_window(id);
@@ -495,7 +521,7 @@ impl LauncherApp {
             // A summon that has to put a window on screen: the case the
             // resident window (ADR-0015) exists to make fast. A second Show
             // while the first is still opening keeps the earlier start.
-            self.summoned_at.get_or_insert_with(std::time::Instant::now);
+            self.start_summon();
         }
 
         if self.pending_window.is_some() {
@@ -516,6 +542,13 @@ impl LauncherApp {
         }
 
         self.open_window()
+    }
+
+    /// Starts timing a summon, keeping the start of one already under way and
+    /// dropping the last one's unfinished painted figure.
+    fn start_summon(&mut self) {
+        self.unpainted_summon = None;
+        self.summoned_at.get_or_insert_with(std::time::Instant::now);
     }
 
     pub(super) fn open_window(&mut self) -> Task<Message> {
@@ -985,11 +1018,11 @@ mod cold_start_tests {
 
         assert!(app.first_frame_at.is_none(), "nothing drawn yet");
 
-        let _ = app.update(Message::FrameDrawn);
+        let _ = app.update(frame(&app));
         let first = app.first_frame_at.expect("the first frame was recorded");
 
         for _ in 0..5 {
-            let _ = app.update(Message::FrameDrawn);
+            let _ = app.update(frame(&app));
         }
         assert_eq!(
             app.first_frame_at,
@@ -1013,6 +1046,12 @@ mod cold_start_tests {
     // The cost of the miss is wasted work rather than wrong behaviour: the
     // latch below keeps a late frame from overwriting the figure either way.
 
+    /// A frame of the launcher's window, open or still opening.
+    fn frame(app: &LauncherApp) -> Message {
+        let id = app.window.or(app.pending_window);
+        Message::FrameDrawn(id.unwrap_or_else(window::Id::unique))
+    }
+
     fn hidden_app() -> (tempfile::TempDir, LauncherApp) {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut app = LauncherApp::with_index(AppIndex::builder().dir(dir.path()).build());
@@ -1029,23 +1068,73 @@ mod cold_start_tests {
         let pending = app.pending_window.expect("Show opened a window");
 
         // Nothing drawn yet: the window has not opened.
-        let _ = app.update(Message::FrameDrawn);
+        let _ = app.update(frame(&app));
         assert!(
             app.last_summon_draw.is_none(),
             "a frame before Opened is not the summoned one"
         );
 
         let _ = app.update(Message::Opened(pending));
-        let _ = app.update(Message::FrameDrawn);
+        let _ = app.update(frame(&app));
         let first = app.last_summon_draw.expect("the summon was timed");
         assert!(app.summoned_at.is_none(), "the latch closed");
 
-        let _ = app.update(Message::FrameDrawn);
+        let _ = app.update(frame(&app));
         assert_eq!(
             app.last_summon_draw,
             Some(first),
             "a later frame does not re-time it"
         );
+    }
+
+    /// Properties: the painted figure is logged once per summon, only from a
+    /// frame of the launcher's window after the one that gave the draw figure,
+    /// and a hide, close or new summon drops it.
+    #[test]
+    fn summon_painted_is_logged_once_after_the_draw_figure_and_dropped_on_hide() {
+        let (_dir, mut app) = hidden_app();
+        let summon = |app: &mut LauncherApp| {
+            let _ = app.update(Message::Command(UiCommand::Show));
+            let id = app.pending_window.expect("Show opened a window");
+            let _ = app.update(Message::Opened(id));
+            id
+        };
+        let id = summon(&mut app);
+        let _ = app.update(frame(&app));
+        assert!(app.last_summon_draw.is_some());
+        assert!(app.last_summon_painted.is_none(), "not on the same frame");
+        let _ = app.update(Message::FrameDrawn(window::Id::unique()));
+        assert!(app.last_summon_painted.is_none(), "another window's frame");
+
+        let _ = app.update(frame(&app));
+        let painted = app.last_summon_painted.expect("the next frame");
+        assert!(Some(painted) >= app.last_summon_draw);
+        let _ = app.update(frame(&app));
+        assert_eq!(app.last_summon_painted, Some(painted), "once per summon");
+
+        // Dismissed between the two frames, whether by the engine or by the user.
+        for dismiss in [Message::Command(UiCommand::Hide), Message::Dismiss] {
+            let _ = app.update(Message::Closed(app.window.unwrap_or(id)));
+            app.last_summon_painted = None;
+            let id = summon(&mut app);
+            let _ = app.update(frame(&app));
+            assert!(app.unpainted_summon.is_some(), "pending");
+            let _ = app.update(dismiss);
+            assert!(app.unpainted_summon.is_none(), "hide drops it");
+            let _ = app.update(frame(&app));
+            let _ = app.update(Message::Closed(id));
+            assert!(app.last_summon_painted.is_none());
+        }
+
+        // The compositor closes the window between the two frames.
+        let id = summon(&mut app);
+        let _ = app.update(frame(&app));
+        let _ = app.update(Message::Closed(id));
+        assert!(app.unpainted_summon.is_none(), "close drops it");
+        // The next summon starts over: its first frame only gives the draw figure.
+        summon(&mut app);
+        let _ = app.update(frame(&app));
+        assert!(app.last_summon_painted.is_none());
     }
 
     #[test]
@@ -1054,7 +1143,7 @@ mod cold_start_tests {
         let _ = app.update(Message::Command(UiCommand::Show));
         let pending = app.pending_window.expect("opened");
         let _ = app.update(Message::Opened(pending));
-        let _ = app.update(Message::FrameDrawn);
+        let _ = app.update(frame(&app));
         let first = app.last_summon_draw.expect("timed");
 
         // Already on screen: raising it is not a summon.
@@ -1083,10 +1172,83 @@ mod cold_start_tests {
         let mut app = LauncherApp::with_index(AppIndex::builder().dir(dir.path()).build());
         assert!(app.started_at.is_none(), "precondition");
 
-        let _ = app.update(Message::FrameDrawn);
+        let _ = app.update(frame(&app));
         assert!(
             app.first_frame_at.is_some(),
             "the latch still closes, or the subscription would never stop"
         );
+    }
+
+    #[test]
+    fn a_summon_with_nothing_moved_lists_nothing_again() {
+        use crate::app::test_support::{TestBackend, index, settle};
+        let dir = tempfile::tempdir().unwrap();
+        let backend = std::sync::Arc::new(TestBackend {
+            generation: std::sync::Mutex::new(Some(Default::default())),
+            rhai_scripts: Some(vec![]),
+            ..TestBackend::default()
+        });
+        let mut app = LauncherApp::with_index(index(dir.path()));
+        app.backend = Some(backend.clone());
+        let mut summon = || {
+            let id = window::Id::unique();
+            let task = app.update(Message::Opened(id));
+            settle(&mut app, task);
+            let _ = app.update(Message::Closed(id));
+            let mut calls = std::mem::take(&mut *backend.list_calls.lock().unwrap());
+            calls.sort_unstable();
+            calls
+        };
+        assert_eq!(summon(), ["rhai", "scripts", "shortcuts"], "first open");
+        assert!(summon().is_empty(), "nothing moved");
+
+        let moved = |scripts, rhai, shortcuts| {
+            *backend.generation.lock().unwrap() = Some(crate::backend::Generations {
+                catalog: 0,
+                shortcuts,
+                scripts,
+                rhai,
+            });
+        };
+        moved(1, 0, 0);
+        assert_eq!(summon(), ["scripts"]);
+        moved(1, 1, 0);
+        assert_eq!(summon(), ["rhai"]);
+        moved(1, 1, 1);
+        assert_eq!(summon(), ["shortcuts"]);
+
+        *backend.generation.lock().unwrap() = None;
+        assert_eq!(summon(), ["rhai", "scripts", "shortcuts"], "no probe");
+    }
+
+    #[test]
+    fn a_failed_list_or_icon_request_is_asked_again_at_the_next_summon() {
+        use crate::app::test_support::{TestBackend, index, settle};
+        let dir = tempfile::tempdir().unwrap();
+        let backend = std::sync::Arc::new(TestBackend {
+            generation: std::sync::Mutex::new(Some(Default::default())),
+            rhai_scripts: Some(vec![]),
+            ..TestBackend::default()
+        });
+        let mut app = LauncherApp::with_index(index(dir.path()));
+        app.backend = Some(backend.clone());
+        let summon = |app: &mut LauncherApp| {
+            let id = window::Id::unique();
+            let task = app.update(Message::Opened(id));
+            settle(app, task);
+            let _ = app.update(Message::Closed(id));
+            std::mem::take(&mut *backend.list_calls.lock().unwrap())
+        };
+        summon(&mut app);
+        for (failure, list) in [
+            (Message::ShortcutsLoaded(Err("gone".into())), "shortcuts"),
+            (Message::ScriptsLoaded(Err("gone".into())), "scripts"),
+            (Message::ScriptIconsLoaded(Err("gone".into())), "scripts"),
+            (Message::RhaiScriptsLoaded(Err("gone".into())), "rhai"),
+        ] {
+            let what = format!("{failure:?}");
+            let _ = app.update(failure);
+            assert_eq!(summon(&mut app), [list], "after {what}");
+        }
     }
 }

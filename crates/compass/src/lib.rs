@@ -28,6 +28,7 @@ pub mod developer;
 pub mod dmenu;
 pub mod doctor;
 pub mod engine;
+pub mod engine_applications;
 pub mod exchange_rates;
 pub mod extension_ai;
 pub mod extension_apps;
@@ -51,6 +52,7 @@ pub mod indexer_watch;
 pub mod input_server;
 pub(crate) mod interface;
 pub mod ipc;
+pub mod list_stamp;
 pub mod login_start_cmd;
 pub mod logs;
 pub mod notification_icon;
@@ -214,10 +216,18 @@ fn run_on(cli: Cli, front_end: Option<FrontEnd>) -> Result<ExitCode> {
             );
         }
         // Before the lease and the engine link, which a restart would drop.
-        // `start` draws nothing: its child asks for itself. The check is about
-        // Iced's renderers, so another front end does its own.
+        // `start` draws nothing, so it never switches itself: it asks for its
+        // children below, and a child told the answer (`--renderer-probed`)
+        // does not ask again. The check is about Iced's renderers, so another
+        // front end does its own.
         if front_end.is_none() && !matches!(cli.command, Command::Start { .. }) {
-            renderer::ensure_usable()?;
+            renderer::ensure_usable(matches!(
+                cli.command,
+                Command::LauncherChild {
+                    renderer_probed: true,
+                    ..
+                }
+            ))?;
         }
         // A child of `start` runs under its parent's lease and engine.
         let child = matches!(cli.command, Command::LauncherChild { .. });
@@ -253,6 +263,17 @@ fn run_on(cli: Cli, front_end: Option<FrontEnd>) -> Result<ExitCode> {
             }
         };
 
+        // `start` asks for its children, beside the engine's startup so that
+        // the first of them does not wait for both in turn.
+        let probe = if front_end.is_none() && matches!(cli.command, Command::Start { .. }) {
+            let command = renderer::probe_command(&std::env::current_exe()?, cli.verbose);
+            Some(std::thread::spawn(move || {
+                renderer::ask(command, renderer::PROBE_TIMEOUT)
+            }))
+        } else {
+            None
+        };
+
         let engine_session = if matches!(cli.command, Command::Start { .. }) {
             let mut command = std::process::Command::new(std::env::current_exe()?);
             command
@@ -277,7 +298,9 @@ fn run_on(cli: Cli, front_end: Option<FrontEnd>) -> Result<ExitCode> {
         // fails, so a launcher that loses its compositor connection does not
         // take the engine, and every other window, down with it.
         if let (Command::Start { hidden }, Some(engine)) = (&cli.command, engine_session) {
-            return supervise::run(&cli, *hidden, engine);
+            // A probe that gave no answer leaves the child to ask for itself.
+            let probed = || probe.and_then(|probe| probe.join().ok().flatten());
+            return supervise::run(&cli, *hidden, engine, probed);
         }
 
         // Attached before Iced starts, on a thread that still belongs to us.
@@ -292,6 +315,12 @@ fn run_on(cli: Cli, front_end: Option<FrontEnd>) -> Result<ExitCode> {
         if link.is_none() {
             tracing::info!("no engine attached; Escape will exit rather than hide");
         }
+
+        // Asked for now, so that the answer arrives while the configuration
+        // and the desktop's settings are being read.
+        let applications = link
+            .as_ref()
+            .map(|_| engine_applications::fetch_in_background(cli.socket_path()));
 
         // The one place that knows which platform this is. ADR-0013: the
         // shared crates name what a platform can do; the binary picks who
@@ -407,7 +436,7 @@ fn run_on(cli: Cli, front_end: Option<FrontEnd>) -> Result<ExitCode> {
 
         // Read before the window opens so the first frame matches the desktop's
         // palette, typeface, accent and text scaling; see `desktop_settings` for
-        // the shared 250 ms budget and autostart retries.
+        // the cached last answer, the 250 ms budget and autostart retries.
         let desktop = desktop_settings::follow(color_mode, configured_font);
 
         // One adapter serves both: application search and clipboard history
@@ -447,7 +476,10 @@ fn run_on(cli: Cli, front_end: Option<FrontEnd>) -> Result<ExitCode> {
             None => (None, None),
         };
 
+        let applications = applications.and_then(|fetch| fetch.join().ok().flatten());
+
         let flags = compass_ui::AppFlags {
+            applications,
             config_link,
             theme: theme_choice,
             launcher: std::sync::Arc::new(compass_platform_linux::LinuxLauncher),
@@ -458,7 +490,7 @@ fn run_on(cli: Cli, front_end: Option<FrontEnd>) -> Result<ExitCode> {
             deny,
             link,
             exit_on_engine_disconnect: matches!(cli.command, Command::LauncherChild { .. }),
-            start_hidden: matches!(cli.command, Command::LauncherChild { hidden: true }),
+            start_hidden: matches!(cli.command, Command::LauncherChild { hidden: true, .. }),
             keybinding,
             wrap_navigation,
             quick_launch,
@@ -874,6 +906,11 @@ async fn dispatch(cli: Cli) -> Result<ExitCode> {
                 other => bail!("unexpected answer from the engine: {other:?}"),
             }
         }
+        Command::RendererProbe => {
+            println!("{}", renderer::answer(compass_ui::renderer::fallback()));
+            Ok(ExitCode::from(EXIT_OK))
+        }
+
         Command::Toggle => window_command(&socket, cli.engine, verbose, Request::Toggle).await,
         Command::Show => window_command(&socket, cli.engine, verbose, Request::Show).await,
         Command::Hide => window_command(&socket, cli.engine, verbose, Request::Hide).await,

@@ -317,10 +317,13 @@ impl LauncherApp {
                 Task::none()
             }
             Message::ScriptIconsLoaded(Err(reason)) => {
+                // Icons are asked for after a list, so list again.
+                self.listed.scripts = None;
                 tracing::debug!(%reason, "could not list script icons");
                 Task::none()
             }
             Message::ScriptsLoaded(Err(reason)) => {
+                self.listed.scripts = None;
                 tracing::debug!(%reason, "could not list script commands");
                 Task::none()
             }

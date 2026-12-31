@@ -85,7 +85,7 @@ jobs:
           COMPASS_GIT_COMMIT="$(git rev-parse HEAD)"
           export COMPASS_GIT_COMMIT
           export COMPASS_PROVENANCE=appimage
-          cargo build --release --locked -p compass -p compass-sandbox -p compass-browser-host -p compass-input-server --bins
+          cargo build --release --locked -p compass -p compass-client -p compass-sandbox -p compass-browser-host -p compass-input-server --bins
 
       - name: Cache the AppImage tools
         uses: actions/cache@v4.3.0

@@ -24,7 +24,7 @@ optdepends=(
   'libglvnd: OpenGL rendering where Vulkan is unavailable'
   'xdg-desktop-portal: the global hotkey through the GlobalShortcuts portal'
 )
-# Installs /usr/bin/compass and org.tunaos.compass files only, so it sits beside
+# Installs /usr/bin/compass, /usr/bin/compass-client and org.tunaos.compass files only, so it sits beside
 # the upstream vicinae packages rather than conflicting with them.
 provides=('compass')
 conflicts=('compass')
@@ -50,7 +50,7 @@ build() {
   cd compass
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
-  cargo build --frozen --release -p compass -p compass-sandbox -p compass-browser-host -p compass-input-server --bins
+  cargo build --frozen --release -p compass -p compass-client -p compass-sandbox -p compass-browser-host -p compass-input-server --bins
   # The extension runtime bundle: npm bundles the committed protocol bindings.
   # The Flatpak builds it the same way, outside flatpak-builder.
   ./scripts/build-extension-runtime.sh

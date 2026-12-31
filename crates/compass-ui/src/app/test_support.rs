@@ -796,3 +796,11 @@ pub(crate) fn open_windows(app: &mut LauncherApp) {
     let task = app.update(Message::LaunchSelected);
     settle(app, task);
 }
+
+/// Feeds `messages` to the app, settling what each one starts.
+pub(crate) fn deliver(app: &mut LauncherApp, messages: Vec<Message>) {
+    for message in messages {
+        let task = app.update(message);
+        settle(app, task);
+    }
+}

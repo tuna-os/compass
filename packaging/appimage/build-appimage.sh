@@ -2,7 +2,7 @@
 # Builds the Compass (Rust engine) AppImage from release binaries.
 #
 #   COMPASS_GIT_COMMIT="$(git rev-parse HEAD)" COMPASS_PROVENANCE=appimage \
-#     cargo build --release --locked -p compass -p compass-sandbox -p compass-browser-host -p compass-input-server --bins
+#     cargo build --release --locked -p compass -p compass-client -p compass-sandbox -p compass-browser-host -p compass-input-server --bins
 #   scripts/build-extension-runtime.sh          # optional; see REQUIRE_RUNTIME
 #   packaging/appimage/build-appimage.sh
 #

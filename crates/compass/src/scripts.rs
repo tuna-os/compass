@@ -106,6 +106,12 @@ impl Scripts {
         }
     }
 
+    /// Where inline runs are recorded, when they are kept.
+    #[must_use]
+    pub fn metadata_path(&self) -> Option<&Path> {
+        self.metadata_path.as_deref()
+    }
+
     /// Scans the directories again.
     pub fn rescan(&mut self) {
         self.files = compass_core::script_scan::scan(&self.directories);
@@ -130,6 +136,23 @@ impl Scripts {
             .map(|file| {
                 let icon = file.icon(compass_core::glyph::is_emoji, std::path::Path::is_file);
                 (file.id.clone(), icon.to_url())
+            })
+            .collect()
+    }
+
+    /// Where each script's `@raycast.icon` would be, if it names a file:
+    /// [`Self::icons`] looks there, which may be outside the directories
+    /// scanned.
+    #[must_use]
+    pub fn icon_paths(&self) -> Vec<PathBuf> {
+        self.files
+            .iter()
+            .filter_map(|file| {
+                let icon = file.data.icon.as_deref()?;
+                if compass_core::script_scan::url_scheme(icon).as_deref() == Some("https") {
+                    return None;
+                }
+                Some(file.path.parent()?.join(icon))
             })
             .collect()
     }
@@ -442,6 +465,21 @@ mod tests {
             [PathBuf::from("/a"), PathBuf::from("/b")]
         );
         assert!(custom_directories(None).is_empty());
+    }
+
+    #[test]
+    fn only_an_icon_that_could_be_a_file_has_a_path() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, icon) in [("a.sh", "a.png"), ("b.sh", "https://example.com/b.png")] {
+            let header = format!(
+                "#!/bin/sh\n# @raycast.schemaVersion 1\n# @raycast.title A\n\
+                 # @raycast.mode compact\n# @raycast.icon {icon}\n"
+            );
+            write_script(dir.path(), name, &header);
+        }
+        let mut scripts = Scripts::new(vec![dir.path().to_owned()], None);
+        scripts.rescan();
+        assert_eq!(scripts.icon_paths(), [dir.path().join("a.png")]);
     }
 
     #[tokio::test]

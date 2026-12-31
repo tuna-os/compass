@@ -55,6 +55,7 @@ mod ai_models;
 mod ai_search;
 mod apps;
 mod calculator;
+mod catalog;
 mod clipboard;
 mod commands;
 mod compass_commands;
@@ -114,7 +115,8 @@ mod view;
 mod windows;
 mod workspaces;
 
-pub use flags::AppFlags;
+pub use catalog::{CatalogScan, ScanTicket};
+pub use flags::{AppFlags, EngineApplications};
 pub use icons::IconLookup;
 pub use keyboard::quick_launch_position;
 pub use lifecycle::Dismissal;
@@ -358,13 +360,37 @@ enum Page {
     StoreIntro(crate::compass_pages::StoreIntroPage),
 }
 
+/// Per list, the engine's stamp when it was last asked for; `None` asks
+/// again at the next summon.
+#[derive(Debug, Default)]
+struct ListStamps {
+    shortcuts: Option<u64>,
+    scripts: Option<u64>,
+    rhai: Option<u64>,
+}
+
 /// The launcher application state.
 pub struct LauncherApp {
     /// The application index.
     app_index: AppIndex,
     /// The engine's catalog generation this index was last brought up to;
     /// see [`crate::backend::ApplicationBackend::catalog_generation`].
-    catalog_generation: u64,
+    /// `None` after a scan that failed, so that any generation tries again.
+    catalog_generation: Option<u64>,
+    /// Whether a scan for `catalog_generation` is still running.
+    catalog_scanning: bool,
+    /// What a running scan may still replace.
+    catalog_epochs: catalog::CatalogEpochs,
+    /// Whether the catalog was replaced since the root list was ranked.
+    root_stale: bool,
+    /// Whether the pending root search updates the list in place, keeping
+    /// its rows and selection.
+    search_in_place: bool,
+    /// The last error a root search raised, so that a later answer takes back
+    /// that message and no other.
+    search_error: Option<String>,
+    /// The stamps the lists were last asked for at.
+    listed: ListStamps,
     /// Current query text.
     query: String,
     /// Ranked results: applications as indices into `app_index.items()`,
@@ -579,6 +605,10 @@ pub struct LauncherApp {
     summoned_at: Option<std::time::Instant>,
     /// The last summon figure, kept so it can be asserted on.
     last_summon_draw: Option<std::time::Duration>,
+    /// The start of a summon whose draw figure is logged, until the frame
+    /// after it shows that the first one was painted and presented.
+    unpainted_summon: Option<std::time::Instant>,
+    last_summon_painted: Option<std::time::Duration>,
     /// When the process started. See [`AppFlags::started_at`].
     started_at: Option<std::time::Instant>,
     /// Whether result rows show the application's icon. See [`AppFlags::icons`].
@@ -751,9 +781,20 @@ fn chord_direction(
 }
 
 impl LauncherApp {
-    /// Create a new launcher application, indexing the environment.
-    pub fn new(flags: AppFlags) -> (Self, Task<Message>) {
-        let mut app = Self::with_index(AppIndex::from_environment());
+    /// Create a new launcher application over [`AppFlags::applications`], or
+    /// by indexing the environment when there are none.
+    pub fn new(mut flags: AppFlags) -> (Self, Task<Message>) {
+        let mut app = match flags.applications.take() {
+            Some(engine) => {
+                let index =
+                    compass_core::AppIndexBuilder::from_environment().build_from(engine.snapshot);
+                let mut app = Self::with_index(index);
+                // Only a rescan after the snapshot is news to this window.
+                app.catalog_generation = Some(engine.generation);
+                app
+            }
+            None => Self::with_index(AppIndex::from_environment()),
+        };
         app.apply(flags);
         (app, Task::none())
     }
@@ -808,7 +849,13 @@ impl LauncherApp {
     pub fn with_index(app_index: AppIndex) -> Self {
         Self {
             app_index,
-            catalog_generation: 0,
+            catalog_generation: Some(0),
+            catalog_scanning: false,
+            catalog_epochs: catalog::CatalogEpochs::default(),
+            root_stale: false,
+            search_in_place: false,
+            search_error: None,
+            listed: ListStamps::default(),
             query: String::new(),
             results: Vec::new(),
             calculator: None,
@@ -909,6 +956,8 @@ impl LauncherApp {
             first_frame_at: None,
             summoned_at: None,
             last_summon_draw: None,
+            unpainted_summon: None,
+            last_summon_painted: None,
             started_at: None,
             awaiting: false,
             parked_shortcuts: None,
@@ -1005,6 +1054,10 @@ impl LauncherApp {
         if let Some(rates) = self.rates_on_demand() {
             task = Task::batch([task, rates]);
         }
+        // Here, so that every path back to the root is covered.
+        if self.root_stale && matches!(self.page, Page::Root) {
+            task = Task::batch([task, self.refresh_root_task()]);
+        }
         // A form that has just opened puts the keyboard on its first field,
         // whichever of the many paths opened it.
         if let Page::Preferences(page) = &mut self.page
@@ -1048,7 +1101,7 @@ impl LauncherApp {
         match message {
             Message::Initialize => Task::none(),
 
-            Message::FrameDrawn
+            Message::FrameDrawn(_)
             | Message::CloseWindow(_)
             | Message::EngineDisconnected
             | Message::Opened(_)
@@ -1072,7 +1125,8 @@ impl LauncherApp {
             | Message::MoveSelection(_)
             | Message::LaunchSelected
             | Message::Launched(_)
-            | Message::CatalogGeneration(_) => self.search_message(message),
+            | Message::CatalogGeneration(_)
+            | Message::CatalogScanned { .. } => self.search_message(message),
             Message::SearchProvidersLoaded(result) => self.search_providers_loaded(result),
             Message::RootItemEdited(result) => self.root_item_edited(result),
             Message::Dismiss => self.conceal(),

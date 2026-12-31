@@ -19,6 +19,10 @@ headless Sway (pixman renderer, no GPU, 1280x800):
                  IDLE_SETTLE_S after the first frame
   type_ms        `wtype` of a query -> first changed screenshot
   after_search   the same process-tree figures once the typed frame settles
+  summons        Compass only: SUMMONS_PER_RUN times, the resident launcher is hidden
+                 and shown again. shown_ms is `compass show` spawn -> first screenshot
+                 that differs from the empty output; ack_ms is spawn -> that client
+                 exiting, which it does once the engine has acknowledged the request
 
 then, with both engines running at once and idle, the warm IPC ping as
 `head-to-head` (crates/compass-testkit) times it: one client, persistent
@@ -40,6 +44,7 @@ import contextlib
 import functools
 import hashlib
 import json
+import math
 import os
 import pathlib
 import platform
@@ -51,6 +56,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -64,6 +70,9 @@ FUZZY_QUERIES = ["ed", "fire", "sysmon", "calc pro", "q", "zzzz"]
 FUZZY_ITEMS = 10_000
 PING_SAMPLES = 1000
 PING_WARMUP = 100
+SUMMONS_PER_RUN = 10
+# How long the output stays empty before a summon, so the hide's own work is not timed.
+SUMMON_REST_S = 0.3
 BASELINE = ROOT / "scripts/bench/baseline.json"
 
 # The `renderer` of the gate's points. Sway draws with pixman and there is no GPU,
@@ -97,9 +106,11 @@ EXCLUDED = (
     ("memory after a search, PSS, threads, processes and shared objects",
      "They are reported and not gated. The engines' feature sets differ, so none of them is a "
      "like-for-like efficiency verdict, and the gate holds idle RSS only."),
-    ("summon latency, peak memory with extensions, a GPU and GNOME",
-     "This script does not measure them. It cold-starts both engines without extensions on "
-     "headless Sway."),
+    ("summon latency",
+     "It is timed for Compass only, so there is no upstream figure to judge it against."),
+    ("peak memory with extensions, a GPU and GNOME",
+     "This script does not measure them. It runs both engines without extensions on headless "
+     "Sway."),
 )
 
 
@@ -200,6 +211,25 @@ def tagged(tag):
         except OSError:
             continue
     return sorted(pids)
+
+
+def settled_roots(tags):
+    """Each tag's processes, once none has started or exited for IDLE_SETTLE_S.
+
+    An engine answers a ping while short-lived startup children (Compass's renderer
+    probe) still run, and head-to-head fails on a memory root that has exited.
+    """
+    seen = [tagged(tag) for tag in tags]
+    since = time.monotonic()
+    end = since + DEADLINE_S
+    while time.monotonic() < end:
+        time.sleep(0.05)
+        now = [tagged(tag) for tag in tags]
+        if now != seen:
+            seen, since = now, time.monotonic()
+        elif time.monotonic() - since >= IDLE_SETTLE_S:
+            return seen
+    raise RuntimeError("the engines' processes never settled")
 
 
 def snapshot(tag):
@@ -311,6 +341,57 @@ def settled(screen, ignore, quiet_s=1.0):
     raise RuntimeError("the frame never settled")
 
 
+# --- summon ----------------------------------------------------------------
+
+def summon(screen, client, env):
+    """Hide the resident launcher, show it again, and time the show.
+
+    `client` is the CLI's argv without its subcommand. The client is reaped on a
+    thread so that its exit is timed independently of the screenshot loop.
+    """
+    subprocess.run([*client, "hide"], env=env, stdout=subprocess.DEVNULL, check=True, timeout=DEADLINE_S)
+    wait(screen.blank, "output empty after hide", deadline=15)
+    time.sleep(SUMMON_REST_S)
+    if not screen.blank():
+        raise RuntimeError("the launcher came back on its own after hide")
+    acked = []
+    start = time.monotonic()
+    child = subprocess.Popen([*client, "show"], env=env, stdout=subprocess.DEVNULL)
+
+    def reap():
+        child.wait()
+        acked.append(time.monotonic())
+
+    reaper = threading.Thread(target=reap, daemon=True)
+    reaper.start()
+    try:
+        wait(lambda: not screen.blank(), "the summoned launcher on screen")
+        shown = time.monotonic()
+        reaper.join(DEADLINE_S)
+    finally:
+        if child.poll() is None:
+            child.kill()
+    if not acked or child.returncode != 0:
+        raise RuntimeError(f"`show` was not acknowledged (exit {child.returncode})")
+    return {"shown_ms": round((shown - start) * 1000, 1), "ack_ms": round((acked[0] - start) * 1000, 1)}
+
+
+def percentile(samples, percent):
+    """Nearest rank: always one of the samples, never an interpolation between two."""
+    if not samples:
+        raise ValueError("no samples")
+    return sorted(samples)[math.ceil(percent * len(samples) / 100) - 1]
+
+
+def summon_figures(runs):
+    """Every summon of every run, pooled, with its p50 and p95."""
+    figures = {}
+    for key in ("shown_ms", "ack_ms"):
+        samples = [sample[key] for run in runs for sample in run["summons"]]
+        figures[key] = {"samples": samples, "p50": percentile(samples, 50), "p95": percentile(samples, 95)}
+    return figures
+
+
 # --- engines ---------------------------------------------------------------
 
 def upstream_ping(path):
@@ -378,7 +459,7 @@ def launch(kind, args, base, run, wayland, bus):
 def measure_one(kind, args, base, run, screen, wayland, bus):
     if not screen.blank():
         raise RuntimeError("output not empty before launch")
-    tag, child, start, ready, logfile, _sock = launch(kind, args, base, run, wayland, bus)
+    tag, child, start, ready, logfile, sock = launch(kind, args, base, run, wayland, bus)
     result = {"engine": kind, "run": run}
     try:
         seen_ready = seen_frame = None
@@ -417,6 +498,11 @@ def measure_one(kind, args, base, run, screen, wayland, bus):
         subprocess.run(["grim", str(base / f"{kind}-{run}-typed.png")], env=screen.env, check=True)
         time.sleep(1.0)
         result["after_search"] = snapshot(tag)
+        # Last, so that no other figure is taken from a launcher that has been re-summoned.
+        if kind == "compass":
+            env = profile(base, f"{kind}-{run}", wayland, bus)
+            client = [str(args.compass), "--socket", str(sock)]
+            result["summons"] = [summon(screen, client, env) for _ in range(SUMMONS_PER_RUN)]
     finally:
         kill_tag(tag)
         with contextlib.suppress(subprocess.TimeoutExpired):
@@ -452,7 +538,9 @@ def warm_ping(args, base, out, screen, wayland, bus, identity):
                 return ready()
 
             wait(answering, f"{kind} to answer pings")
-            endpoints[kind] = {"socket": str(sock), **identity[kind], "process_roots": tagged(tag)}
+            endpoints[kind] = {"socket": str(sock), **identity[kind]}
+        for endpoint, roots in zip(endpoints.values(), settled_roots([tag for tag, *_ in started])):
+            endpoint["process_roots"] = roots
         config = base / "ping-config.json"
         config.write_text(json.dumps({
             "cpp": endpoints["upstream"], "rust": endpoints["compass"],
@@ -464,8 +552,11 @@ def warm_ping(args, base, out, screen, wayland, bus, identity):
         for index in range(1, args.runs + 1):
             report = reports / f"report-{index}.json"
             with (base / "head-to-head.log").open("a") as output:
-                subprocess.run([str(args.head_to_head), str(config), str(report)],
-                               check=True, timeout=120, stdout=output, stderr=subprocess.STDOUT)
+                try:
+                    subprocess.run([str(args.head_to_head), str(config), str(report)],
+                                   check=True, timeout=120, stdout=output, stderr=subprocess.STDOUT)
+                except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+                    raise RuntimeError(f"ping round {index} failed: {error}{tail(output)}") from error
             row = json.loads(report.read_text())["latency"][0]
             rounds.append({"upstream": row["cpp"]["median"], "compass": row["rust"]["median"]})
             log(f"  ping round {index}: upstream {rounds[-1]['upstream']} ns, "
@@ -594,6 +685,7 @@ def main():
                      "tag": pinned["tag"], "commit": pinned["commit"],
                      "appimage_sha256": appimage_sha256},
         "method": {"runs": args.runs, "idle_settle_s": IDLE_SETTLE_S, "typed_query": TYPED_QUERY,
+                   "summons_per_run": SUMMONS_PER_RUN, "summon_rest_s": SUMMON_REST_S,
                    "compositor": f"sway headless, pixman, {WIDTH}x{HEIGHT}",
                    "sway": first_line(["sway", "--version"]),
                    "network": ("none (unshare --net)" if network == "none"
@@ -636,6 +728,7 @@ def main():
             ping = warm_ping(args, base, out, screen, wayland, bus, identity)
         report["runs"] = runs
         report["ping"] = ping
+        report["summon"] = {"compass": summon_figures(runs["compass"])}
         report["summary"] = {
             kind: {
                 "ping_ns": statistics.median(round_[kind] for round_ in ping),
@@ -672,6 +765,8 @@ def main():
         # Only the pinned artifact may enter a series: another build is another baseline.
         log(f"not writing {gate_points}: the upstream AppImage is not the one baseline.json pins")
     print(json.dumps(report["summary"], indent=2))
+    for key, figures in report["summon"]["compass"].items():
+        log(f"summon {key}: p50 {figures['p50']}, p95 {figures['p95']}")
 
 
 def sha256(path):

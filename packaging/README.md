@@ -7,6 +7,7 @@ checks it (PLAN.md §8.6, Suite 5).
 | Path under the prefix | What |
 |---|---|
 | `bin/compass` | the engine and CLI |
+| `bin/compass-client` | the thin client for a key binding: `toggle`, `show`, `hide` and `ping` against a running engine; everything else goes to `compass` |
 | `libexec/compass/compass-sandbox-exec` (Arch: `lib/compass/`) | confines the extension runtime; extensions refuse to run without it |
 | `libexec/compass/compass-file-indexer` (Arch: `lib/compass/`) | the file-search helper |
 | `libexec/compass/compass-input-server` (Arch: `lib/compass/`) | snippet keyword expansion's keyboard helper; not in the Flatpak (see below) |
@@ -43,7 +44,7 @@ is `programs.compass`: the package, `compass.json` settings, themes, extensions 
 `compass.service` user unit. `nixosModules.default` (`nix/nixos-module.nix`) is
 `programs.compass.input-server`, described below. Both accept upstream's `programs.vicinae` names.
 
-The distribution packages install `compass` and `org.tunaos.compass` files only, so they sit beside
+The distribution packages install `compass`, `compass-client` and `org.tunaos.compass` files only, so they sit beside
 upstream's `vicinae` packages rather than conflicting with them.
 
 ## The input server

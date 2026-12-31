@@ -240,6 +240,22 @@ excluded because unmodified v0.29.0 has no `Ipc/rootQuery`, which [HEAD-TO-HEAD.
 explains. The fuzzy scorers are excluded because they accept different match sets and so do
 unequal work.
 
+### Summon latency: recorded, not gated
+
+`compare.py` also times Compass's summon, from `compass show` to the first screenshot of the
+launcher, and the client's share of it ([BENCHMARKS.md](./BENCHMARKS.md) defines both). The samples,
+p50 and p95 are in `report.json` under `summon`. It writes no point and nothing fails on it
+(ADR-0010: recorded before gated). Gating would start once 30 runs on `main` from one environment
+have recorded it, and their p50 spread gives a tolerance (4 × the relative scaled MAD, as
+[above](#the-tolerance-and-the-analysis-behind-it)) no wider than 10%. A wider one would need finer
+timing than screenshots first. The p95 of 50 samples rests on its three slowest, so it would stay
+recorded.
+
+The launcher's own `summon_draw_ms` and `summon_painted_ms` (the frame after the first, so the
+first paint is inside) are recorded by Tier 2's `session.sh` and gate nothing either. It prints
+the samples, p50 and p95 of both over 50 summons on headless Mutter. One run's figures are in
+[BENCHMARKS.md](./BENCHMARKS.md#summon-on-headless-mutter-commit-95a2553).
+
 ### A point, and its series
 
 One point per action and run. Its `value` is Compass's median. Its `upstream` field holds

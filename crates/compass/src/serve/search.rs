@@ -6,6 +6,8 @@
 //! write lock. Search Files sits beside them as the launcher's other search;
 //! its indexer keeps its own state, so only the handle lives here.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::Path;
 use std::sync::Arc;
 
 use compass_core::{AppIndex, Config, FrecencyStore, JsonFrecencyStore, SystemClock};
@@ -235,12 +237,74 @@ pub(super) async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -
         }
 
         Request::OpenFile { path, reveal } => open_file(state, path, reveal).await,
-        Request::CatalogGeneration => Response::CatalogGeneration {
-            generation: state.read().await.search.generation,
-        },
+        Request::CatalogGeneration => catalog_generation(state).await,
+        Request::ApplicationSnapshot => application_snapshot(state).await,
         _ => Response::Error(ProtocolError::new(
             ErrorKind::BadRequest,
             "not a search request",
+        )),
+    }
+}
+
+/// The applications and the generation they are at, under one lock so that a
+/// rescan cannot come between them.
+async fn application_snapshot(state: &Arc<RwLock<EngineState>>) -> Response {
+    let (generation, snapshot) = {
+        let state = state.read().await;
+        (
+            state.search.generation,
+            state.search.index.application_snapshot(),
+        )
+    };
+    match postcard::to_stdvec(&snapshot) {
+        Ok(snapshot) => Response::ApplicationSnapshot {
+            generation,
+            snapshot,
+        },
+        Err(err) => Response::Error(ProtocolError::new(
+            ErrorKind::Internal,
+            format!("encoding the application index failed: {err}"),
+        )),
+    }
+}
+
+/// What a summon asks before listing anything again.
+async fn catalog_generation(state: &Arc<RwLock<EngineState>>) -> Response {
+    let (generation, shortcuts, directories, files, rhai) = {
+        let state = state.read().await;
+        let commands = &state.scripts.commands;
+        let mut files = commands.icon_paths();
+        // An inline script's last line is its subtitle.
+        files.extend(commands.metadata_path().map(Path::to_path_buf));
+        let mut shortcuts = DefaultHasher::new();
+        if let Some(store) = &state.shortcuts.store {
+            format!("{:?}", store.shortcuts()).hash(&mut shortcuts);
+        }
+        (
+            state.search.generation,
+            shortcuts.finish(),
+            commands.directories.clone(),
+            files,
+            Arc::clone(&state.rhai.scripts),
+        )
+    };
+    let stamps = tokio::task::spawn_blocking(move || {
+        (
+            crate::list_stamp::of_script_commands(&directories, &files),
+            crate::list_stamp::of_rhai_scripts(&rhai.config().search_paths),
+        )
+    })
+    .await;
+    match stamps {
+        Ok((scripts, rhai)) => Response::CatalogGeneration {
+            generation,
+            shortcuts,
+            scripts,
+            rhai,
+        },
+        Err(err) => Response::Error(ProtocolError::new(
+            ErrorKind::Internal,
+            format!("stamping the script directories failed: {err}"),
         )),
     }
 }

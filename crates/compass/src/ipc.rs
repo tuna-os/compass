@@ -159,6 +159,7 @@ fn describe(request: &Request) -> &'static str {
         Request::RevokeScriptGrant { .. } => "RevokeScriptGrant",
         Request::LinkCommandGrant { .. } => "LinkCommandGrant",
         Request::CatalogGeneration => "CatalogGeneration",
+        Request::ApplicationSnapshot => "ApplicationSnapshot",
         Request::ListDefaultApps { .. } => "ListDefaultApps",
         Request::SetDefaultApp { .. } => "SetDefaultApp",
         Request::Dmenu { .. } => "Dmenu",

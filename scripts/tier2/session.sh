@@ -16,6 +16,28 @@ fail() {
   exit 1
 }
 run() { timeout "$timeout_s" flatpak --user run "$APP_ID" --socket "$socket" "$@"; }
+
+readonly SUMMON_CYCLES=50
+# Nearest-rank p50 and p95 of one summon figure over the log lines on stdin.
+# Recorded only, so a missing or short sample set is said and never fails.
+summon_stats() {
+  local figure=$1 n
+  local -a samples sorted
+  mapfile -t samples < <(sed 's/\x1b\[[0-9;]*m//g' |
+    sed -n "s/.*$figure=\([0-9]\+\).*/\1/p")
+  n=${#samples[@]}
+  if [ "$n" -eq 0 ]; then
+    printf '%s over %s summons: NOT LOGGED\n' "$figure" "$SUMMON_CYCLES"
+    return
+  fi
+  if [ "$n" -lt "$SUMMON_CYCLES" ]; then
+    printf '%s: only %s of %s\n' "$figure" "$n" "$SUMMON_CYCLES"
+  fi
+  mapfile -t sorted < <(printf '%s\n' "${samples[@]}" | sort -n)
+  printf '%s (ms): n=%s p50=%s p95=%s\n' "$figure" "$n" \
+    "${sorted[(n * 50 + 99) / 100 - 1]}" "${sorted[(n * 95 + 99) / 100 - 1]}"
+  printf '%s samples (ms, in order): %s\n' "$figure" "${samples[*]}"
+}
 cleanup() {
   if [ -s "$instance_file" ]; then
     instance=$(<"$instance_file")
@@ -78,6 +100,19 @@ for shutdown_mode in engine instance; do
   instance=$(<"$instance_file")
   [[ "$instance" =~ ^[0-9]+$ ]] || fail 'Flatpak did not report its instance ID'
   if [ "$shutdown_mode" = engine ]; then
+    # Enough summons for percentiles. Only the lines this loop writes count.
+    before=$(wc -l </tmp/tier2-session.log)
+    for ((cycle = 1; cycle <= SUMMON_CYCLES; cycle++)); do
+      run show || fail "summon $cycle: resident window did not reopen"
+      # A hide drops a pending painted measurement: let both frames be drawn.
+      sleep 1
+      run hide || fail "summon $cycle: resident window did not hide"
+      sleep 0.3
+    done
+    loop_log=$(tail -n "+$((before + 1))" /tmp/tier2-session.log)
+    summon_stats summon_draw_ms <<<"$loop_log"
+    summon_stats summon_painted_ms <<<"$loop_log"
+
     run shutdown || fail 'engine-only shutdown failed'
     deadline=$((SECONDS + timeout_s))
     while kill -0 "$session_pid" 2>/dev/null && [ "$SECONDS" -lt "$deadline" ]; do
@@ -108,4 +143,14 @@ if [ -n "$summons" ]; then
 else
   printf 'summon figure NOT LOGGED: either the window process does not inherit\n'
   printf 'RUST_LOG inside the sandbox, or its stderr is not in this log.\n'
+fi
+# The same summons up to the frame after the first, so the first paint and
+# present are inside it. Still a floor, and recorded only.
+painted=$(sed 's/\x1b\[[0-9;]*m//g' /tmp/tier2-session.log |
+  sed -n 's/.*summon_painted_ms=\([0-9]\+\).*/\1/p' | paste -sd' ' -)
+if [ -n "$painted" ]; then
+  printf 'summon to first frame painted (ms, each summon in order): %s\n' "$painted"
+else
+  printf 'summon painted figure NOT LOGGED: either the window process does not inherit\n'
+  printf 'RUST_LOG inside the sandbox, its stderr is not in this log, or no second frame came.\n'
 fi

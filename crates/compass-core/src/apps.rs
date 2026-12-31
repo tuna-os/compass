@@ -30,6 +30,10 @@
 //! unlaunchable** ([`AppItem::launchable`]), not dropped. See [`AppIndexBuilder::include_unlaunchable`]
 //! for the reasoning.
 
+mod snapshot;
+
+pub use snapshot::ApplicationSnapshot;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -415,10 +419,6 @@ impl AppIndexBuilder {
     /// because one `.desktop` file on the system is broken is not shippable.
     #[must_use]
     pub fn build(self) -> AppIndex {
-        let scan = AppIndexBuilder {
-            extension_dirs: Vec::new(),
-            ..self.clone()
-        };
         let mut items: Vec<AppItem> = Vec::new();
         let mut skipped: Vec<SkippedEntry> = Vec::new();
         // Desktop file id -> the file that claimed it. Claiming happens before any visibility
@@ -460,6 +460,21 @@ impl AppIndexBuilder {
             }
         }
 
+        self.assemble(items, by_key, skipped, hidden)
+    }
+
+    /// Adds the roots to applications already decided on.
+    fn assemble(
+        self,
+        items: Vec<AppItem>,
+        by_key: HashMap<String, usize>,
+        skipped: Vec<SkippedEntry>,
+        hidden: Vec<AppItem>,
+    ) -> AppIndex {
+        let scan = AppIndexBuilder {
+            extension_dirs: Vec::new(),
+            ..self.clone()
+        };
         let mut root_indices: Vec<_> = items
             .iter()
             .enumerate()
@@ -580,17 +595,7 @@ impl AppIndexBuilder {
                 let launchable = entry
                     .try_exec()
                     .is_none_or(|try_exec| self.resolves(try_exec));
-                let name = entry.name().to_owned();
-                hidden.push(AppItem {
-                    key: id.to_owned(),
-                    desktop_id: id.to_owned(),
-                    action_id: None,
-                    action_index: None,
-                    name: name.clone(),
-                    app_name: name,
-                    entry: Arc::new(entry),
-                    launchable,
-                });
+                hidden.push(application_item(id, Arc::new(entry), launchable));
             }
             return;
         }
@@ -624,23 +629,23 @@ impl AppIndexBuilder {
             return;
         }
 
-        let app_name = entry.name().to_owned();
-        let entry = Arc::new(entry);
+        self.push_application(id, entry, launchable, items, by_key);
+    }
 
-        push_item(
-            items,
-            by_key,
-            AppItem {
-                key: id.to_owned(),
-                desktop_id: id.to_owned(),
-                action_id: None,
-                action_index: None,
-                name: app_name.clone(),
-                app_name: app_name.clone(),
-                entry: Arc::clone(&entry),
-                launchable,
-            },
-        );
+    /// Adds a shown application and, after it, its actions.
+    fn push_application(
+        &self,
+        id: &str,
+        entry: DesktopEntry,
+        launchable: bool,
+        items: &mut Vec<AppItem>,
+        by_key: &mut HashMap<String, usize>,
+    ) {
+        let is_link = matches!(entry.entry_type(), compass_xdg::EntryType::Link);
+        let entry = Arc::new(entry);
+        let item = application_item(id, Arc::clone(&entry), launchable);
+        let app_name = item.app_name.clone();
+        push_item(items, by_key, item);
 
         if !self.include_actions || is_link {
             return;
@@ -690,6 +695,20 @@ impl AppIndexBuilder {
         self.exec_search_path
             .iter()
             .any(|dir| is_executable_file(&dir.join(try_exec)))
+    }
+}
+
+fn application_item(id: &str, entry: Arc<DesktopEntry>, launchable: bool) -> AppItem {
+    let name = entry.name().to_owned();
+    AppItem {
+        key: id.to_owned(),
+        desktop_id: id.to_owned(),
+        action_id: None,
+        action_index: None,
+        name: name.clone(),
+        app_name: name,
+        entry,
+        launchable,
     }
 }
 
@@ -1257,14 +1276,21 @@ impl AppIndex {
     /// takes what is installed now, as `ExtensionRegistry::requestScan`
     /// does after an install or an uninstall.
     pub fn rescan_extensions(&mut self) {
-        let extensions = if self.extension_dirs.is_empty() {
-            Vec::new()
-        } else {
-            crate::extension_commands::ExtensionCommand::from_manifests(
-                &crate::manifest::registry::scan(&self.extension_dirs).extensions,
-            )
-        };
+        let extensions = Self::scan_extensions(&self.extension_dirs);
         self.set_extensions(extensions);
+    }
+
+    /// The commands of the extensions installed under `dirs`. Needs no index,
+    /// so a rescan can run off the thread that owns one and be handed to
+    /// [`AppIndex::set_extensions`].
+    #[must_use]
+    pub fn scan_extensions(dirs: &[PathBuf]) -> Vec<crate::extension_commands::ExtensionCommand> {
+        if dirs.is_empty() {
+            return Vec::new();
+        }
+        crate::extension_commands::ExtensionCommand::from_manifests(
+            &crate::manifest::registry::scan(dirs).extensions,
+        )
     }
 
     /// Replaces the installed extensions' commands, applying the

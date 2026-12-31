@@ -46,6 +46,7 @@ xkeysym = "0.2"
 rustix = { version = "1.1", default-features = false, features = ["std", "time", "fs"] }
 
 [dev-dependencies]
+postcard.workspace = true
 compass-testkit.workspace = true
 tempfile = "3"
 proptest.workspace = true

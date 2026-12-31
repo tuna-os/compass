@@ -55,7 +55,8 @@ const ITEMS: usize = 10_000;
 ///
 /// A thousand samples puts ten above the p99, which is what makes it robust to
 /// exactly that. Debug runs use far fewer because they only check a loose
-/// ceiling and 1000 unoptimised iterations is twenty-five seconds.
+/// ceiling and 1000 unoptimised iterations is twenty-five seconds. Thirty
+/// samples have no p99, only a maximum, so that ceiling is held to the median.
 const SAMPLES: usize = if cfg!(debug_assertions) { 30 } else { 1_000 };
 
 /// Ten thousand plausible application names.
@@ -189,11 +190,14 @@ fn top_20_of_10k_is_within_the_sla() {
             "  (debug build: the §8.5 SLA of {BUDGET_US} µs is a release property and is \
              asserted there; this run only checks the {DEBUG_CEILING_US} µs sanity ceiling)"
         );
+        // The median, not `p99`: that index is the last of 30 samples, so one
+        // stall on a shared runner was the whole verdict, all the more so in
+        // the instrumented coverage build. A regression moves every sample.
         assert!(
-            p99 < DEBUG_CEILING_US,
-            "fuzzy search p99 is {p99} µs even allowing for an unoptimised build, over the \
-             {DEBUG_CEILING_US} µs debug ceiling (p50 {p50} µs, max {max} µs). The §8.5 SLA is \
-             {BUDGET_US} µs in release."
+            p50 < DEBUG_CEILING_US,
+            "fuzzy search median is {p50} µs even allowing for an unoptimised build, over the \
+             {DEBUG_CEILING_US} µs debug ceiling (max {max} µs). The §8.5 SLA is {BUDGET_US} µs \
+             in release."
         );
         return;
     }

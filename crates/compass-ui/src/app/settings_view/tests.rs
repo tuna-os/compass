@@ -937,3 +937,20 @@ fn search_providers_appear_in_settings_and_toggle_persists() {
         Some(false)
     );
 }
+
+/// Icons are asked for only after a script list arrives, so turning them on
+/// has to have the next summon list again.
+#[test]
+fn icons_turned_on_list_the_script_commands_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app(dir.path());
+    app.icons = false;
+    app.listed.scripts = Some(1);
+    let _ = app.apply_reloaded_config(&compass_core::Config::default());
+    assert!(app.icons, "the default layout draws icons");
+    assert_eq!(app.listed.scripts, None);
+
+    app.listed.scripts = Some(1);
+    let _ = app.apply_reloaded_config(&compass_core::Config::default());
+    assert_eq!(app.listed.scripts, Some(1), "icons were on already");
+}

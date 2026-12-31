@@ -43,14 +43,14 @@ pub struct AgentPending {
 pub enum Message {
     /// Initialize the application (connect portals, bind shortcuts).
     Initialize,
-    /// The window is about to draw a frame.
+    /// A window is about to draw a frame.
     ///
-    /// Only the first one is acted on, to time cold start (#13 §8.5). Iced
+    /// Times cold start (#13 §8.5) and each summon. Iced
     /// yields this on `RedrawRequested`, which is the moment the compositor
     /// asks for a frame rather than the moment one reaches the screen -- see
     /// [`crate::app::LauncherApp`]'s handling for why that distinction is
     /// recorded rather than glossed.
-    FrameDrawn,
+    FrameDrawn(crate::window::Id),
     /// The search query changed.
     QueryChanged(String),
     /// An asynchronous search completed. Only the current generation may apply.
@@ -306,7 +306,14 @@ pub enum Message {
     DefaultAppSet(Result<(), String>),
     /// The engine's catalog generation, asked on every summon: when it moved,
     /// applications or extensions were installed or removed.
-    CatalogGeneration(Result<u64, String>),
+    CatalogGeneration(Result<crate::backend::Generations, String>),
+    /// The scan a moved catalog generation started has finished.
+    CatalogScanned {
+        /// Which scan this is, so that what was overtaken is dropped.
+        ticket: crate::app::ScanTicket,
+        /// What it found; `None` when the scan thread died.
+        scan: Option<std::sync::Arc<crate::app::CatalogScan>>,
+    },
     /// Script Permissions' filter changed.
     GrantsQueryChanged(String),
     /// A script row was clicked, by position in the shown list.

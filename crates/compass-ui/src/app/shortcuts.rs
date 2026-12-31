@@ -465,6 +465,7 @@ impl LauncherApp {
                 Task::none()
             }
             Message::ShortcutsLoaded(Err(reason)) => {
+                self.listed.shortcuts = None;
                 tracing::debug!(%reason, "could not list shortcuts");
                 Task::none()
             }

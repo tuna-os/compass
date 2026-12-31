@@ -692,3 +692,16 @@ async fn ext_sync_dry_run_reports_each_declared_extension() {
     );
     assert!(detail.contains("brew:x/y cannot be installed"), "{detail}");
 }
+
+/// What `start` reads. With the renderer already chosen no driver is loaded.
+#[test]
+fn renderer_probe_prints_its_answer_alone_on_stdout() {
+    let output = std::process::Command::new(binary())
+        .env_clear()
+        .env("ICED_BACKEND", "tiny-skia")
+        .args(["-v", "-v", "renderer-probe"])
+        .output()
+        .expect("the CLI binary should run");
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "none\n");
+}

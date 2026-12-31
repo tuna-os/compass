@@ -78,10 +78,15 @@ compositor's autostart instead, for example `exec compass start --hidden` in Swa
 
 ## Set a keyboard shortcut
 
-The launcher opens with `compass toggle`, which shows it or hides it. If Compass is not running,
-this command starts it for you, so the shortcut works from the first press without a service or a
-login-start entry. `compass query` likewise starts the engine it needs; headless, it starts only
-the engine and no window.
+The launcher opens with `compass toggle`, which shows it or hides it. For a key binding, use
+`compass-client toggle`: a small program that does the same without loading the whole launcher
+first. With the Flatpak it is `flatpak run --command=compass-client org.tunaos.compass toggle`.
+`compass-client` is in releases after 0.31.0; on 0.31.0 and earlier, bind `compass toggle`. With
+the AppImage, bind the AppImage itself with `toggle`.
+
+If Compass is not running, either command starts it for you, so the shortcut works from the first
+press without a service or a login-start entry. `compass query` likewise starts the engine it
+needs; headless, it starts only the engine and no window.
 
 Compass asks for <kbd>Super</kbd>+<kbd>Space</kbd> by default. To change it, run **Open Settings**
 and set **Launcher hotkey** under General, or set `launcher.hotkey` in the configuration file.
@@ -96,14 +101,14 @@ If you declined the dialog, or you prefer a different key, add a custom shortcut
 
 1. Open **Settings**, then **Keyboard**, then **View and Customize Shortcuts**.
 2. Choose **Custom Shortcuts** and add one.
-3. Set the command to `compass toggle` (or `flatpak run org.tunaos.compass toggle`) and pick a
-   key.
+3. Set the command to `compass-client toggle` (or
+   `flatpak run --command=compass-client org.tunaos.compass toggle`) and pick a key.
 
 ### KDE Plasma
 
 Plasma provides the same GlobalShortcuts portal, so Compass asks for the shortcut when it starts.
 To use another key, open **System Settings**, then **Keyboard**, then **Shortcuts**, add a new
-command shortcut, and set its command to `compass toggle`.
+command shortcut, and set its command to `compass-client toggle` (or the Flatpak command above).
 
 ### Sway, Hyprland and niri
 
@@ -112,27 +117,27 @@ Bind the key in your compositor's configuration file.
 Sway, in `~/.config/sway/config`:
 
 ```text
-bindsym $mod+space exec compass toggle
+bindsym $mod+space exec compass-client toggle
 ```
 
 Hyprland, in `~/.config/hypr/hyprland.conf`:
 
 ```text
-bind = SUPER, SPACE, exec, compass toggle
+bind = SUPER, SPACE, exec, compass-client toggle
 ```
 
 niri, in the `binds` section of `~/.config/niri/config.kdl`:
 
 ```kdl
-Mod+Space { spawn "compass" "toggle"; }
+Mod+Space { spawn "compass-client" "toggle"; }
 ```
 
-With the Flatpak, the command is `flatpak run org.tunaos.compass toggle`:
+With the Flatpak, the command is `flatpak run --command=compass-client org.tunaos.compass toggle`:
 
 ```text
-bindsym $mod+space exec flatpak run org.tunaos.compass toggle
-bind = SUPER, SPACE, exec, flatpak run org.tunaos.compass toggle
-Mod+Space { spawn "flatpak" "run" "org.tunaos.compass" "toggle"; }
+bindsym $mod+space exec flatpak run --command=compass-client org.tunaos.compass toggle
+bind = SUPER, SPACE, exec, flatpak run --command=compass-client org.tunaos.compass toggle
+Mod+Space { spawn "flatpak" "run" "--command=compass-client" "org.tunaos.compass" "toggle"; }
 ```
 
 Reload the compositor's configuration after you edit it. On these compositors the
@@ -141,7 +146,7 @@ Reload the compositor's configuration after you edit it. On these compositors th
 ### Other desktops
 
 Compass binds the key itself where the compositor offers a hotkey protocol (`xx-hotkey-v1`) or
-the GlobalShortcuts portal. Anywhere else, bind a key to `compass toggle` in your desktop's
+the GlobalShortcuts portal. Anywhere else, bind a key to `compass-client toggle` in your desktop's
 keyboard settings.
 
 `compass doctor` says which of these mechanisms your session has.

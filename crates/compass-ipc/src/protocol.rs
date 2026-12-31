@@ -123,8 +123,12 @@ use serde::{Deserialize, Serialize};
 /// ([`Response::ClipboardMonitoring`]'s `notice`, [`Request::ClipboardAskAgain`]);
 /// version 32, search providers' results as each provider answers
 /// ([`Response::SearchProviderResults`]'s `more`,
-/// [`Request::MoreSearchProviderResults`]).
-pub const PROTOCOL_VERSION: u16 = 32;
+/// [`Request::MoreSearchProviderResults`]); version 33, what moved in the
+/// shortcut and script lists ([`Response::CatalogGeneration`]); version 34,
+/// the engine's scanned applications, so an attached window does not scan for
+/// them again ([`Request::ApplicationSnapshot`],
+/// [`Response::ApplicationSnapshot`]).
+pub const PROTOCOL_VERSION: u16 = 34;
 
 /// How long the engine holds an [`Request::ExtensionView`] open waiting for a
 /// change before it answers with the version it has.
@@ -742,9 +746,10 @@ pub enum Request {
         remember: bool,
     },
     /// How many times the engine has rescanned its catalog (the applications
-    /// or the installed extensions) because their directories changed.
-    /// Answered with [`Response::CatalogGeneration`]; a window whose last
-    /// answer differs scans its own copy again.
+    /// or the installed extensions) because their directories changed, and
+    /// where the shortcut and script lists stand. Answered with
+    /// [`Response::CatalogGeneration`]; a window whose last answer differs
+    /// scans or lists that part again.
     CatalogGeneration,
     /// The applications Set Default Browser or Set Default Terminal offers,
     /// the current default first. Answered with [`Response::DefaultApps`].
@@ -1204,6 +1209,9 @@ pub enum Request {
         /// Search terms passed to the provider.
         terms: Vec<String>,
     },
+    /// The applications the engine has indexed. Answered with
+    /// [`Response::ApplicationSnapshot`]. (v34.)
+    ApplicationSnapshot,
 }
 
 /// What the person allowed a [`Request::RunAgent`]. (v29.)
@@ -1641,6 +1649,13 @@ pub enum Response {
     CatalogGeneration {
         /// Starts at zero and goes up by one per rescan.
         generation: u64,
+        /// Differs when [`Request::ListShortcuts`] would answer differently.
+        shortcuts: u64,
+        /// Differs when something [`Request::ListScripts`] reads has changed.
+        scripts: u64,
+        /// Differs when something [`Request::ListRhaiScripts`] reads has
+        /// changed.
+        rhai: u64,
     },
     /// Answer to [`Request::ListDefaultApps`], in the order offered.
     DefaultApps {
@@ -1820,6 +1835,14 @@ pub enum Response {
         program: String,
         /// The agent's name.
         name: String,
+    },
+    /// Answer to [`Request::ApplicationSnapshot`]. (v34.)
+    ApplicationSnapshot {
+        /// [`Response::CatalogGeneration`]'s `generation` when it was taken.
+        generation: u64,
+        /// `compass_core::ApplicationSnapshot` in postcard, opaque here so
+        /// that this crate does not depend on the index.
+        snapshot: Vec<u8>,
     },
 }
 

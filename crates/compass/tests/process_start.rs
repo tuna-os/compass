@@ -24,6 +24,12 @@ struct Site {
 const SITES: &[Site] = &[
     // path, call text, builder that owns the command line, reason the value is safe.
     Site {
+        path: "crates/compass-client/src/main.rs",
+        call: "Command::new(&sibling).args(&args).exec();",
+        builder: None,
+        why: "hands the user's own command line, unchanged, to the compass beside this binary",
+    },
+    Site {
         path: "crates/compass-core/src/process_start.rs",
         call: "Command::new(\"program\");",
         builder: None,
@@ -64,6 +70,12 @@ const SITES: &[Site] = &[
         call: "Command::new(path)",
         builder: None,
         why: "testkit compares against the reference binary; its name comes from the test",
+    },
+    Site {
+        path: "crates/compass-testkit/src/head_to_head.rs",
+        call: "Command::new(\"sleep\")",
+        builder: None,
+        why: "test fixture starts a fixed program, not text from outside the app",
     },
     Site {
         path: "crates/compass-testkit/src/parity.rs",
@@ -238,6 +250,18 @@ const SITES: &[Site] = &[
         call: "Command::new(exe);",
         builder: Some("restart"),
         why: "the launcher restarts itself with the command line it was given",
+    },
+    Site {
+        path: "crates/compass/src/renderer.rs",
+        call: "Command::new(exe);",
+        builder: Some("probe_command"),
+        why: "the engine starts its own binary with fixed options",
+    },
+    Site {
+        path: "crates/compass/src/renderer.rs",
+        call: "Command::new(\"sh\");",
+        builder: None,
+        why: "test-only call with a fixed program",
     },
     Site {
         path: "crates/compass/src/serve/app_runtime.rs",

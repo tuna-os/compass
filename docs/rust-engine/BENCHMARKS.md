@@ -51,9 +51,12 @@ engine runs TypeScript extensions. The measurements are:
 | Keystroke to frame | `wtype fire` until the first changed screenshot outside those rows |
 | Idle / after-search memory | the summed `smaps_rollup` RSS and PSS of every process carrying the run's environment tag, so detached helpers count. Taken 5 s after the first frame, and again 1 s after the typed frame settles |
 | Threads, processes, shared objects | from `/proc` at idle, over the same process set |
+| Summon (Compass only) | after those, the resident launcher is hidden and shown again 10 times in each run: from spawning `compass show` until the first screenshot that differs from the empty output. `report.json` has every sample, p50 and p95 under `summon` |
+| Summon client spawn (Compass only) | from spawning `compass show` until that process exits, which it does once the engine has acknowledged the request. It is part of the summon figure, not added to it |
 | Warm IPC ping | after the cold starts, both engines are started once and left idle, and `head-to-head` (`compass-testkit`) pings both over persistent sockets: 1,000 samples after 100 warm-ups, alternating AB/BA, once per run. Its median excludes connection setup and process spawn |
 
-One screenshot takes a median of 16 ms, so that is the time resolution of the frame metrics.
+One screenshot takes a median of 16 ms, so that is the time resolution of the frame metrics,
+summon included.
 
 `perf.yaml` runs this on a hosted runner for every pull request, every push to `main` and every six
 hours. Its `upstream-gate` job holds five of these actions to no worse than upstream: the warm ping,
@@ -153,6 +156,163 @@ The earlier head-to-head ping measurement, over persistent sockets, is in
 [HEAD-TO-HEAD.md](./HEAD-TO-HEAD.md). Compass answered in 8.6–17.4 µs and upstream in 20.7–37.4 µs
 (median).
 
+## Summon on headless Mutter: commit 95a2553
+
+Compass only, from Tier 2 run 52859044736, the pull request run of
+[#679](https://github.com/tuna-os/compass/pull/679) (head `95a2553`, merged as `887d335b8`;
+artifacts `flatpak-probe-logs-gnome50` and `flatpak-probe-logs-gnome51`, `tier2-session.log`).
+**These are not GPU or GNOME Shell figures.**
+
+Machine: GitHub hosted `ubuntu-24.04` runner, a Fedora container, headless Mutter (50.7 and 51.2,
+"surfaceless renderer without GPU") without GNOME Shell, and the Flatpak bundle. The artifacts
+record no CPU, and the logs do not say which renderer the launcher used.
+
+Method: the loop in [`scripts/tier2/session.sh`](../../scripts/tier2/session.sh), 50 times `show`,
+1 s rest, `hide`, 0.3 s rest. Only the loop's summons are counted, not the ones before it or in the
+later `instance` pass. p50 and p95 are nearest-rank, as the script computes them.
+
+| GNOME (Fedora) | Figure | Samples | p50 | p95 |
+|---|---|---:|---:|---:|
+| 50 (44) | `summon_draw_ms` | 50 | 146 ms | 164 ms |
+| 50 (44) | `summon_painted_ms` | 50 | 181 ms | 191 ms |
+| 51 (45) | `summon_draw_ms` | 50 | 155 ms | 158 ms |
+| 51 (45) | `summon_painted_ms` | 50 | 175 ms | 181 ms |
+
+Both figures are timed inside the launcher from the engine's `Show`: `summon_draw_ms` to the first
+redraw request and `summon_painted_ms` to the redraw request after that one, so the first paint and
+present are inside it. Both are floors: neither is compositor presentation or photons, and neither
+includes the client. They are therefore not comparable with the screenshot timings under Sway below.
+
+## Summon on Sway with llvmpipe: commit 70ddeef27
+
+Compass only, from the `perf.yaml` artifact
+`upstream-compare-70ddeef275e0bf977f424417597f08a45aedc6d0` of run 52563400292. **This is llvmpipe
+on a hosted runner, not the GPU and GNOME figure.**
+
+Machine: hosted runner, 4 CPUs of an AMD EPYC 7763, 16 GB, Ubuntu 24.04.5, kernel
+7.0.0-1020-azure, load average 3.47 at the start and 1.08 at the end. Sway 1.9, headless, pixman,
+1280x800. Method: the two summon rows under [Reproduce](#reproduce), with 5 runs of 10 summons (50 samples) and
+a 0.3 s rest between summons. One screenshot takes a median of 16 ms.
+
+| Figure | p50 | p95 |
+|---|---:|---:|
+| Summon (`compass show` to first screenshot) | 197.2 ms | 219.5 ms |
+| of which client spawn to engine acknowledgement | 102.6 ms | 108.3 ms |
+
+The launcher also logs two in-process figures from the engine's `Show`: `summon_draw_ms`, taken
+at the first redraw request, and `summon_painted_ms`, taken at the redraw request after that one,
+so the first paint and present are inside it. Both are floors: neither is compositor presentation
+or photons. `summon_painted_ms` is newer than this run.
+
+## Summon before and after: 2026-12-29 (Compass only)
+
+This is the re-measurement for [#657](https://github.com/tuna-os/compass/issues/657), where a
+summon stopped listing scripts and shortcuts again unless they had changed
+([#670](https://github.com/tuna-os/compass/pull/670)). Both runs are `perf.yaml` on a hosted runner,
+under headless Sway with llvmpipe. The figures are `summon.compass` in each run's `report.json`
+(artifact `upstream-compare-<commit>`), pooled over 5 cold starts of 10 summons each. Summon and
+client spawn are defined in [Reproduce](#reproduce).
+
+| | Before | After |
+|---|---:|---:|
+| Workflow run | 52563400292 | 52607693943 |
+| Commit | `70ddeef` | `65915f0` |
+| Samples | 50 | 50 |
+| Summon, p50 | 197.2 ms | 180.4 ms |
+| Summon, p95 | 219.5 ms | 212.7 ms |
+| Summon client spawn, p50 | 102.6 ms | 98.7 ms |
+| Summon client spawn, p95 | 108.3 ms | 110.0 ms |
+
+**The difference cannot be attributed to #670 alone.** The two commits also differ by other summon
+and startup changes, [#667](https://github.com/tuna-os/compass/pull/667) and
+[#669](https://github.com/tuna-os/compass/pull/669), and by
+[#671](https://github.com/tuna-os/compass/pull/671), which changes how the application index is
+built. The summon p50 is 16.8 ms lower, about one screenshot interval (16 ms), and the p95 is
+6.8 ms lower. The client spawn p95 is 1.7 ms higher.
+
+Both reports name the same CPU model (AMD EPYC 7763, 4 vCPU), kernel, rustc, Sway and corpus. They
+were separate jobs, not alternated in one session, and the load average at the start was higher in
+the later one (1, 5 and 15 minutes: 3.57, 4.11, 2.52, against 3.47, 1.11, 0.44).
+
+No separate VM-tier (GNOME) round trip was measured. This Sway figure is the accepted
+re-measurement for #657.
+
+## Cold start before and after: 2026-12-30
+
+This is the re-measurement for [#655](https://github.com/tuna-os/compass/issues/655), where an
+attached launcher started from the engine's application snapshot instead of scanning every
+`.desktop` file again ([#671](https://github.com/tuna-os/compass/pull/671),
+[#673](https://github.com/tuna-os/compass/pull/673)). Both runs are `perf.yaml` on a hosted runner,
+under headless Sway with llvmpipe and the 738-entry corpus. **These are not GPU or GNOME figures.**
+The figures are from each run's `report.json` (artifact `upstream-compare-<commit>`), 5 cold starts
+of each engine. The metrics are defined in [Reproduce](#reproduce).
+
+| | Before | After |
+|---|---:|---:|
+| Workflow run | 52607693943 | 52656525835 |
+| Commit | `65915f0` | `492bb92` |
+| CPU (4 vCPU) | AMD EPYC 7763 | Intel Xeon 6973P-C |
+| Memory (`mem_kib`) | 16,367,500 | 16,366,488 |
+| Load average at the start (1, 5, 15 min) | 3.57, 4.11, 2.52 | 3.11, 0.86, 0.30 |
+| Load average at the end | 1.08, 2.65, 2.22 | 1.62, 0.98, 0.43 |
+
+Both runs are x86_64 with Ubuntu 24.04.5, kernel 7.0.0-1020-azure, rustc 1.94.1, Sway 1.9 and the
+same corpus SHA-256.
+
+Medians, in ms. Upstream is Vicinae 0.29.0, the same binary in both runs, and is the control for the
+difference between the two runners. The gap is the median of each run's first frame minus its engine
+ready.
+
+| | Compass before | Compass after | Vicinae before | Vicinae after |
+|---|---:|---:|---:|---:|
+| Engine ready | 75.0 | 42.2 | 1,042.5 | 737.1 |
+| First frame | 612.7 | 361.8 | 1,071.6 | 763.0 |
+| Launcher populated | 1,198.5 | 1,100.6 | 1,635.8 | 1,336.9 |
+| Engine ready to first frame | 536.1 | 319.3 | 31.2 | 26.1 |
+
+Per-run values (ms: ready / first frame / populated):
+
+| Run | Compass before | Compass after | Vicinae before | Vicinae after |
+|---|---|---|---|---|
+| 1 | 64.1 / 1,677.5 / 2,034.0 | 41.6 / 4,459.6 / 4,459.6 | 1,054.6 / 1,085.8 / 1,626.8 | 1,014.8 / 1,041.6 / 1,592.6 |
+| 2 | 75.0 / 612.8 / 1,205.9 | 47.9 / 365.0 / 1,106.0 | 1,064.8 / 1,097.2 / 1,659.3 | 737.1 / 763.0 / 1,317.5 |
+| 3 | 76.6 / 612.7 / 1,192.0 | 42.5 / 361.8 / 1,100.6 | 1,031.9 / 1,063.2 / 1,621.7 | 694.8 / 716.7 / 1,336.9 |
+| 4 | 83.1 / 603.6 / 1,182.7 | 42.2 / 358.8 / 1,099.6 | 1,042.5 / 1,071.6 / 1,646.8 | 831.4 / 858.0 / 1,412.0 |
+| 5 | 69.1 / 590.1 / 1,198.5 | 39.6 / 359.6 / 1,098.9 | 1,040.5 / 1,069.9 / 1,635.8 | 733.9 / 760.0 / 1,317.7 |
+
+**The runners differ, so the drop cannot be put down to the removed scan.**
+
+- First frame fell by 250.9 ms (41%) for Compass and 308.6 ms (29%) for Vicinae, on a different CPU.
+  Relative to Vicinae, Compass went from 0.57 to 0.47 of its time.
+- Launcher populated fell by only 97.9 ms (8%) for Compass, against 298.9 ms (18%) for Vicinae.
+  Relative to Vicinae, Compass went from 0.73 to 0.82. This run shows no improvement in populated
+  time that the faster runner does not account for.
+- The gap from engine ready to first frame is 216.8 ms lower. It is CPU time too, so part of that
+  is the runner.
+- The first Compass run of each job is much slower than the other four, and the later job's is slower
+  still (4,459.6 ms against 1,677.5 ms). The logs do not say why.
+- The commits in between also include `a0e555e` ([#672](https://github.com/tuna-os/compass/pull/672))
+  and `ff0eb75` ([#674](https://github.com/tuna-os/compass/pull/674)), besides #673.
+
+**Which path the launcher took.** None of the after run's Compass logs has a warning that the
+snapshot could not be fetched or decoded. Such a failure warns at the default log level, and the
+launcher's stderr goes to these logs. A successful fetch logs nothing, so this is inferred from the
+missing warning; the logs do not positively record that the scan was skipped.
+
+## Thin client: warm `ping` (Compass only)
+
+`compass-client` answers `toggle`, `show`, `hide` and `ping` without loading the launcher
+([#660](https://github.com/tuna-os/compass/issues/660)). The figure recorded in
+[#664](https://github.com/tuna-os/compass/pull/664) is 50 warm `ping`s from a release
+`compass-client` against a debug engine, each timed from process spawn to exit:
+
+| Median | Max | Client binary |
+|---:|---:|---:|
+| 0.92 ms | 3.28 ms | 1.45 MB |
+
+`toggle` with a window attached was not measured, and neither was the cost of the Flatpak sandbox
+(`flatpak run --command=compass-client`).
+
 ## Still to measure
 
 - **Flatpak size**, for both. `flatpak` is not available in the measurement container, and
@@ -160,7 +320,11 @@ The earlier head-to-head ping measurement, over persistent sockets, is in
   will come from.
 - **The same run on a GPU and on GNOME** (Mutter, portals, the Shell extension). Everything above
   used llvmpipe on wlroots. The VM tier boots GNOME but does not time upstream.
-- **Summon latency** (resident, hidden to shown) for both. Only cold start is timed here.
+- **Summon latency on a GPU and a full GNOME session**, and **upstream's** on any machine.
+  Compass's is recorded on [headless Mutter without a GPU](#summon-on-headless-mutter-commit-95a2553)
+  and timed on Sway with llvmpipe by every `perf.yaml` run (`report.json`, `summon`); one Sway run
+  is quoted [above](#summon-on-sway-with-llvmpipe-commit-70ddeef27), and the comparison for #657
+  under [Summon before and after](#summon-before-and-after-2026-12-29-compass-only).
 - **Peak memory with extensions running**, for both. Neither engine ran TypeScript extensions.
 - **Root search over IPC on the same index**. Unmodified upstream has no `rootQuery` endpoint;
   [HEAD-TO-HEAD.md](./HEAD-TO-HEAD.md) has the instrumented-build route.

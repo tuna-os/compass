@@ -734,7 +734,9 @@ impl Launcher {
             // surface Rune reports no loss, so `false` never arrives there; on
             // a toplevel `on_window_focus` tracks focus changes as they arrive.
             launcher.send(Message::WindowFocusChanged(true));
-            launcher.send(Message::FrameDrawn);
+            // Sent once, so `summon_painted_ms` is not logged here: the frame
+            // is already presented, and `summon_draw_ms` includes its paint.
+            launcher.send(Message::FrameDrawn(id));
         }));
     }
 
