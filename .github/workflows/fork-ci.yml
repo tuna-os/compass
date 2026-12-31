@@ -1,0 +1,103 @@
+name: Fork CI
+
+# Compass on a Switchblade base: the app (Blood) and the Compass engine (Rust,
+# under engine/). The app steps mirror upstream's linux.yml.
+on:
+  push:
+    branches: [switchblade]
+  pull_request:
+    branches: [switchblade]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  app:
+    name: App (Blood, Linux x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Configure Blood cache and headless home
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/blood-cache" "$RUNNER_TEMP/blood-store" "$RUNNER_TEMP/sb-home"
+          {
+            printf 'BLOOD_CACHE_DIR=%s\n' "$RUNNER_TEMP/blood-cache"
+            printf 'BLOOD_DB=%s\n' "$RUNNER_TEMP/blood-store"
+            printf 'SWITCHBLADE_HOME=%s\n' "$RUNNER_TEMP/sb-home"
+            printf 'SWITCHBLADE_HEADLESS=1\n'
+          } >> "$GITHUB_ENV"
+
+      - name: Install native libraries, lavapipe, and wgpu-native
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang lld pkg-config unzip wayland-protocols \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-dev \
+            libxcb1-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev \
+            libcairo2-dev libpng-dev libvulkan-dev
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+          mkdir -p "$RUNNER_TEMP/wgpu"
+          curl -fsSL --retry 3 --retry-delay 2 \
+            https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip \
+            -o "$RUNNER_TEMP/wgpu.zip"
+          echo "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  $RUNNER_TEMP/wgpu.zip" | sha256sum -c -
+          unzip -qo "$RUNNER_TEMP/wgpu.zip" -d "$RUNNER_TEMP/wgpu"
+          sudo mkdir -p /usr/local/include /usr/local/lib
+          sudo cp -r "$RUNNER_TEMP/wgpu/include/webgpu" /usr/local/include/
+          sudo cp "$RUNNER_TEMP/wgpu/lib/libwgpu_native.a" /usr/local/lib/
+          rm -rf "$RUNNER_TEMP/wgpu" "$RUNNER_TEMP/wgpu.zip"
+
+      - name: Install the pinned Blood Linux toolchain
+        run: bash scripts/install-toolchain.sh linux-x86_64
+
+      - name: Style lint, Blood check, and dead-code check
+        run: |
+          set -euo pipefail
+          bash scripts/style-lint.sh
+          bash scripts/store.sh check --all-errors src libs/switchblade_host libs/ui
+          bash scripts/store.sh dead
+
+      - name: Build Linux native host library
+        run: |
+          set -euo pipefail
+          host_libs="libs/ui/.build/linux"
+          WGPU_NATIVE_PREFIX=/usr/local bash libs/gui2/linux/build.sh "$host_libs"
+          ln -sfn /usr/local/lib/libwgpu_native.a "$host_libs/libwgpu_native.a"
+
+      - name: Linux host tests
+        run: bash scripts/test-linux-host.sh
+
+      - name: Blood tests
+        run: bash scripts/test.sh
+
+  engine:
+    name: Engine (Rust)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the xkbcommon headers
+        run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev
+
+      - name: Build the engine
+        run: cargo build --locked -p compass

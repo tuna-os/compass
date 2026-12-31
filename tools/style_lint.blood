@@ -75,7 +75,7 @@ priv fn is_file(path: str) -> bool needs { std.sys.Fs } {
 }
 
 priv fn is_skipped_dir(name: str) -> bool {
-    name == ".git" || name == ".toolchain" || name == ".build" || name == ".blood" || name == "node_modules"
+    name == ".git" || name == ".toolchain" || name == ".build" || name == ".blood" || name == "node_modules" || name == "engine"
 }
 
 priv fn join_rel(dir: str, name: str) -> str {
