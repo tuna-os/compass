@@ -36,6 +36,10 @@ fn key(key: &rune::Key) -> Key {
         rune::Key::PageDown => Named::PageDown,
         rune::Key::Escape => Named::Escape,
         rune::Key::Tab => Named::Tab,
+        rune::Key::Modifier { modifier, .. } => match named_modifier(*modifier) {
+            Some(named) => named,
+            None => return Key::Unidentified,
+        },
         rune::Key::Function(number) => match function(*number) {
             Some(named) => named,
             None => return Key::Unidentified,
@@ -43,6 +47,22 @@ fn key(key: &rune::Key) -> Key {
         _ => return Key::Unidentified,
     };
     Key::Named(named)
+}
+
+/// Either side of a modifier under its one name; `None` for Fn, which no
+/// shortcut can hold.
+fn named_modifier(modifier: rune::Modifier) -> Option<Named> {
+    use rune::Modifier as Side;
+    Some(match modifier {
+        Side::ShiftLeft | Side::ShiftRight => Named::Shift,
+        Side::ControlLeft | Side::ControlRight => Named::Control,
+        Side::AltLeft | Side::AltRight => Named::Alt,
+        Side::AltGraph => Named::AltGraph,
+        Side::SuperLeft | Side::SuperRight => Named::Super,
+        Side::MetaLeft | Side::MetaRight => Named::Meta,
+        Side::HyperLeft | Side::HyperRight => Named::Hyper,
+        _ => return None,
+    })
 }
 
 fn function(number: u8) -> Option<Named> {
