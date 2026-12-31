@@ -4,9 +4,11 @@
 //! image cache here (ADR-0025). Scanning them is slow enough to notice, so it
 //! waits for the first icon that may hold text.
 
+use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::Once;
 
+use compass_core::file_read::{self, MAX_ICON_BYTES};
 use fontdb::{Database, Family, Query};
 use rune::{ImageCache, SvgRasterOptions};
 
@@ -24,11 +26,19 @@ pub fn supply_for(source: &PictureSource) {
 fn may_hold_text(source: &PictureSource) -> bool {
     match source {
         PictureSource::File(path) => {
-            has_extension(path, "svgz")
-                || has_extension(path, "svg")
-                    && std::fs::read(path).is_ok_and(|bytes| holds_text(&bytes))
+            has_extension(path, "svgz") || has_extension(path, "svg") && file_may_hold_text(path)
         }
         PictureSource::Bytes(bytes) => holds_text(bytes),
+    }
+}
+
+/// Another program may have named `path`, and this runs on the UI thread, so
+/// the read neither waits nor is unbounded. A file over the limit is not
+/// looked into and counts as holding text, which costs one font scan at most.
+fn file_may_hold_text(path: &Path) -> bool {
+    match file_read::read(path, MAX_ICON_BYTES) {
+        Ok(bytes) => holds_text(&bytes),
+        Err(error) => error.kind() == ErrorKind::FileTooLarge,
     }
 }
 
@@ -111,5 +121,58 @@ mod tests {
         assert!(!may_hold_text(&PictureSource::File(
             "/nonexistent/a.png".into()
         )));
+    }
+
+    /// A directory for one test, removed when it ends.
+    struct Scratch(std::path::PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("compass-fonts-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).expect("the directory is made");
+            Self(dir)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// `may_hold_text` of the file at `path`, failing rather than hanging.
+    fn answered(path: std::path::PathBuf) -> bool {
+        let (sent, received) = std::sync::mpsc::channel();
+        std::thread::spawn(move || sent.send(may_hold_text(&PictureSource::File(path))));
+        received
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the check returns")
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_that_is_not_a_regular_file_is_never_waited_on_for_text() {
+        let scratch = Scratch::new("special");
+        let pipe = scratch.0.join("pipe.svg");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .expect("mkfifo runs");
+        assert!(made.success());
+        assert!(!answered(pipe));
+        let endless = scratch.0.join("endless.svg");
+        std::os::unix::fs::symlink("/dev/zero", &endless).expect("the link is made");
+        assert!(!answered(endless));
+    }
+
+    #[test]
+    fn an_svg_over_the_read_limit_asks_for_fonts_unread() {
+        let scratch = Scratch::new("large");
+        let large = scratch.0.join("large.svg");
+        std::fs::File::create(&large)
+            .and_then(|file| file.set_len(MAX_ICON_BYTES + 1))
+            .expect("the file is made");
+        assert!(answered(large));
     }
 }
