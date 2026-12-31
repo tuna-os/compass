@@ -479,6 +479,7 @@ impl LauncherApp {
         blocks.push(Block {
             text: crate::compass_pages::intro_hint(),
             heading: None,
+            ..Block::default()
         });
         PageSemantics {
             body: Body::Document(Document {

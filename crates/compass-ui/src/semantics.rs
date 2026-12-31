@@ -157,6 +157,29 @@ pub struct Block {
     pub text: String,
     /// Its level, when it is a heading.
     pub heading: Option<usize>,
+    /// What it is drawn as. The accessibility tree does not read it.
+    pub kind: BlockKind,
+}
+
+/// What a [`Block`] is drawn as, besides a heading.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum BlockKind {
+    /// A paragraph, a table row or a line of plain text.
+    #[default]
+    Text,
+    /// Part of a list item.
+    ListItem {
+        /// Its bullet, number or check box; empty for the item's later parts.
+        marker: String,
+        /// How many lists it is nested inside.
+        depth: usize,
+    },
+    /// A line of a code block.
+    Code {
+        /// The line as written, indentation and all, after a newline for each
+        /// blank line above it in its block. [`Block::text`] is what is read.
+        drawn: String,
+    },
 }
 
 /// One fact in a document's metadata.
@@ -1009,27 +1032,71 @@ pub fn result_count(count: usize) -> String {
     }
 }
 
+/// The blocks of a Markdown text, as they are gathered.
+#[derive(Default)]
+struct Blocks {
+    blocks: Vec<Block>,
+    text: String,
+    heading: Option<usize>,
+    /// The open lists, each with its next number when it is numbered.
+    lists: Vec<Option<u64>>,
+    /// The open item's marker, until its first block takes it.
+    marker: Option<String>,
+}
+
+impl Blocks {
+    /// Ends the block being gathered, if it says anything.
+    fn flush(&mut self) {
+        let trimmed = self.text.trim();
+        if !trimmed.is_empty() {
+            let kind = match self.lists.len().checked_sub(1) {
+                Some(depth) => BlockKind::ListItem {
+                    marker: self.marker.take().unwrap_or_default(),
+                    depth,
+                },
+                None => BlockKind::Text,
+            };
+            self.blocks.push(Block {
+                text: trimmed.to_owned(),
+                heading: self.heading,
+                kind,
+            });
+        }
+        self.text.clear();
+        self.heading = None;
+    }
+
+    /// Ends a line of code; `blanks` counts the empty ones since the last
+    /// line of its block, or is `None` before the block's first.
+    fn flush_code(&mut self, blanks: &mut Option<usize>) {
+        let spoken = self.text.trim();
+        if spoken.is_empty() {
+            if let Some(blanks) = blanks.as_mut().filter(|_| !self.text.is_empty()) {
+                *blanks += 1;
+            }
+        } else {
+            let gap = "\n".repeat(blanks.replace(0).unwrap_or_default());
+            self.blocks.push(Block {
+                text: spoken.to_owned(),
+                heading: None,
+                kind: BlockKind::Code {
+                    drawn: format!("{gap}{}", self.text.trim_end()),
+                },
+            });
+        }
+        self.text.clear();
+    }
+}
+
 /// Markdown as a screen reader should read it: a block for each heading,
 /// paragraph, list item, table row and line of code, without the markup.
 #[must_use]
 pub fn markdown_blocks(markdown: &str) -> Vec<Block> {
     use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
-    let mut blocks = Vec::new();
-    let mut text = String::new();
-    let mut heading = None;
+    let mut read = Blocks::default();
     let mut code = false;
+    let mut blanks = None;
     let mut metadata = false;
-    let mut flush = |text: &mut String, heading: &mut Option<usize>| {
-        let trimmed = text.trim();
-        if !trimmed.is_empty() {
-            blocks.push(Block {
-                text: trimmed.to_owned(),
-                heading: *heading,
-            });
-        }
-        text.clear();
-        *heading = None;
-    };
     // The extensions iced's markdown widget parses with, so what is read is
     // what is drawn: a front-matter block is neither.
     let options = Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
@@ -1043,46 +1110,67 @@ pub fn markdown_blocks(markdown: &str) -> Vec<Block> {
             Event::End(TagEnd::MetadataBlock(_)) => metadata = false,
             _ if metadata => {}
             Event::Start(Tag::Heading { level, .. }) => {
-                flush(&mut text, &mut heading);
-                heading = Some(level as usize);
+                read.flush();
+                read.heading = Some(level as usize);
             }
-            Event::Start(Tag::Item | Tag::Paragraph | Tag::TableRow | Tag::TableHead) => {
-                flush(&mut text, &mut heading);
+            Event::Start(Tag::List(start)) => {
+                read.flush();
+                read.lists.push(start);
             }
+            Event::End(TagEnd::List(_)) => {
+                read.flush();
+                read.lists.pop();
+            }
+            Event::Start(Tag::Item) => {
+                read.flush();
+                read.marker = Some(match read.lists.last_mut() {
+                    Some(Some(number)) => {
+                        let marker = format!("{number}.");
+                        *number = number.saturating_add(1);
+                        marker
+                    }
+                    _ => "•".to_owned(),
+                });
+            }
+            Event::End(TagEnd::Item) => {
+                read.flush();
+                read.marker = None;
+            }
+            Event::TaskListMarker(done) => {
+                read.marker = Some(if done { "☑" } else { "☐" }.to_owned());
+            }
+            Event::Start(Tag::Paragraph | Tag::TableRow | Tag::TableHead) => read.flush(),
             Event::Start(Tag::CodeBlock(_)) => {
-                flush(&mut text, &mut heading);
+                read.flush();
                 code = true;
+                blanks = None;
             }
             Event::End(TagEnd::CodeBlock) => {
-                flush(&mut text, &mut heading);
+                read.flush_code(&mut blanks);
                 code = false;
             }
             Event::End(
-                TagEnd::Heading(_)
-                | TagEnd::Paragraph
-                | TagEnd::Item
-                | TagEnd::TableRow
-                | TagEnd::TableHead,
-            ) => flush(&mut text, &mut heading),
-            Event::End(TagEnd::TableCell) => text.push(' '),
+                TagEnd::Heading(_) | TagEnd::Paragraph | TagEnd::TableRow | TagEnd::TableHead,
+            ) => read.flush(),
+            Event::End(TagEnd::TableCell) => read.text.push(' '),
             // Code is read a line at a time, as it is laid out.
             Event::Text(chunk) if code => {
                 for line in chunk.split_inclusive('\n') {
-                    text.push_str(line);
+                    read.text.push_str(line);
                     if line.ends_with('\n') {
-                        flush(&mut text, &mut heading);
+                        read.flush_code(&mut blanks);
                     }
                 }
             }
             Event::Text(chunk) | Event::Code(chunk) | Event::InlineMath(chunk) => {
-                text.push_str(&chunk);
+                read.text.push_str(&chunk);
             }
-            Event::SoftBreak | Event::HardBreak => text.push(' '),
+            Event::SoftBreak | Event::HardBreak => read.text.push(' '),
             _ => {}
         }
     }
-    flush(&mut text, &mut heading);
-    blocks
+    read.flush();
+    read.blocks
 }
 
 /// Plain text, such as a command's output, a block for each line that has
@@ -1095,6 +1183,7 @@ pub fn text_blocks(text: &str) -> Vec<Block> {
         .map(|line| Block {
             text: line.to_owned(),
             heading: None,
+            kind: BlockKind::Text,
         })
         .collect()
 }

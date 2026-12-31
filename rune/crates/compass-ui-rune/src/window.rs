@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use compass_core::AppIndex;
 use compass_ui::design::{GEOMETRY, Geometry, Palette, Rgb, SHADOW_PADDING, panel_metric};
 use compass_ui::keys::{Key, KeyEvent as LauncherKey, Named};
-use compass_ui::semantics::{Document, Field, FieldKind, Form, Item};
+use compass_ui::semantics::{Block, BlockKind, Document, Field, FieldKind, Form, Item};
 use compass_ui::task::{Effect, Size};
 use compass_ui::window::Id;
 use compass_ui::{
@@ -1558,18 +1558,86 @@ fn plain_row(
     }
 }
 
+/// A heading, paragraph or list item of a document.
+fn prose(position: usize, block: Block, palette: &Palette, geometry: &Geometry) -> El {
+    let body = f32::from(geometry.title_size);
+    let largest = f32::from(geometry.query_size);
+    let style = match block.heading {
+        Some(1) => heading_type(largest, 800.0),
+        Some(2) => heading_type(f32::midpoint(largest, body), 700.0),
+        Some(_) => heading_type(body, 600.0),
+        None => type_at(body),
+    };
+    let words = text(block.text)
+        .key(format!("block-{position}"))
+        .font(style)
+        .color(color(palette.text))
+        .wrap();
+    let BlockKind::ListItem { marker, depth } = block.kind else {
+        return words.w_full();
+    };
+    let step = f32::from(geometry.icon_size);
+    row()
+        .w_full()
+        .gap(6.0)
+        .child(el().w(step * depth as f32))
+        .child(
+            col().min_w(step).items_end().child(
+                text(marker)
+                    .key(format!("marker-{position}"))
+                    .font(style)
+                    .color(color(palette.muted)),
+            ),
+        )
+        .child(col().grow(1.0).min_w(0.0).child(words.w_full()))
+}
+
+/// A line of code, in a monospace face with its indentation.
+fn code_line(position: usize, drawn: String, palette: &Palette, geometry: &Geometry) -> El {
+    let mut style = type_at(f32::from(geometry.subtitle_size));
+    style.family = Family::Mono;
+    text(drawn)
+        .key(format!("block-{position}"))
+        .font(style)
+        .color(color(palette.text))
+        .wrap()
+        .w_full()
+}
+
+/// A heading's face.
+fn heading_type(size: f32, weight: f32) -> TextStyle {
+    face(size, weight).lh(size * 1.3)
+}
+
 /// Text to read, then the facts listed with it.
 fn document(shown: Document, palette: &Palette, geometry: &Geometry) -> El {
-    let line = |contents: String, size: f32, ink: Rgb| {
-        text(contents)
-            .font(type_at(size))
-            .color(color(ink))
-            .w_full()
-    };
-    let size = f32::from(geometry.title_size);
     let mut column = col().w_full().padding(12.0).gap(6.0);
-    for block in shown.blocks {
-        column = column.child(line(block.text, size, palette.text));
+    let mut blocks = shown.blocks.into_iter().enumerate().peekable();
+    while let Some((position, block)) = blocks.next() {
+        let BlockKind::Code { drawn } = block.kind else {
+            column = column.child(prose(position, block, palette, geometry));
+            continue;
+        };
+        // The lines of a code block share one box.
+        let mut lines = col()
+            .key(format!("code-{position}"))
+            .w_full()
+            .px(10.0)
+            .py(6.0)
+            .radius(f32::from(geometry.row_radius))
+            .fill(color(palette.field))
+            .border(1.0, color(palette.border))
+            .child(code_line(position, drawn, palette, geometry));
+        while let Some((position, drawn)) = blocks.peek().and_then(|(position, block)| {
+            let BlockKind::Code { drawn } = &block.kind else {
+                return None;
+            };
+            Some((*position, drawn.clone()))
+        }) {
+            blocks.next();
+            lines = lines.child(code_line(position, drawn, palette, geometry));
+        }
+        column = column.child(lines);
     }
     for fact in shown.metadata {
         column = column.child(

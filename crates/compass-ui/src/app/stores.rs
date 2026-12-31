@@ -1073,10 +1073,12 @@ mod tests {
                 crate::semantics::Block {
                     text: "Clock".into(),
                     heading: Some(1),
+                    ..Default::default()
                 },
                 crate::semantics::Block {
                     text: "Shows the time in the menu.".into(),
                     heading: None,
+                    ..Default::default()
                 },
             ]
         );

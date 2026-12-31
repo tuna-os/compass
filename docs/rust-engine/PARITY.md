@@ -1194,6 +1194,13 @@ settings page as in the Iced launcher and stop at both ends; Home and End stay t
 is being edited. `rune/crates/compass-ui-rune/tests/window.rs` proves this on a headless runtime, on a
 script's output and a settings page; no real compositor has been checked.
 
+**Markdown in the Rune launcher** (ADR-0025). Text views and detail panes draw headings by level,
+list items with their marker and indent, and code blocks in a monospace face on a filled box, and
+wrap long paragraphs. Still not drawn, unlike the Iced launcher: images, links, inline emphasis
+and inline code, tables beyond one line per row, and syntax highlighting. Block quotes and rules
+are not marked either. `rune/crates/compass-ui-rune/tests/window.rs` checks this on a headless
+runtime; no real compositor has been checked.
+
 **Shortcut inhibit** (`WaylandShortcutInhibitManager`, `ShortcutInhibitorAttached`).
 `compass_wayland::keyboard_inhibit::ShortcutInhibit` is the protocol client, replacing the stub. The
 launcher's surface belongs to `iced_layershell`, which hands it out only as a raw pointer this

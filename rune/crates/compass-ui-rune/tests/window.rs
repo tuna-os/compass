@@ -2,7 +2,9 @@
 
 mod support;
 
-use compass_ui::backend::{DmenuList, ScriptOutputState};
+use compass_extension_api::View;
+use compass_extension_api::view::Detail;
+use compass_ui::backend::{DmenuList, ExtensionStart, ExtensionViewState, ScriptOutputState};
 use compass_ui::design::{Appearance, GEOMETRY, SHADOW_PADDING};
 use compass_ui::semantics::FieldKind;
 use compass_ui::{
@@ -897,4 +899,70 @@ fn home_and_end_stay_the_fields_while_it_is_being_edited() {
         world.runtime.state.read_field();
         assert_eq!(world.runtime.state.app().field().1, "xaby");
     }
+}
+
+/// An extension's Detail view showing `markdown`.
+fn reading_markdown(markdown: &str) -> World {
+    let mut world = shown();
+    world.runtime.state.send(Message::ExtensionCommandStarted {
+        id: "readme".into(),
+        title: "Readme".into(),
+        result: Ok(ExtensionStart::View(1)),
+    });
+    world.runtime.state.send(Message::ExtensionViewLoaded {
+        session: 1,
+        result: Ok(ExtensionViewState {
+            version: 1,
+            view: Some(Box::new(View::Detail(Detail {
+                markdown: Some(markdown.to_owned()),
+                ..Detail::default()
+            }))),
+            depth: 1,
+            ..ExtensionViewState::default()
+        }),
+    });
+    world.redraw();
+    settle(&mut world);
+    world
+}
+
+/// What the text element keyed `key` shows.
+fn shows(world: &World, key: &str) -> String {
+    world
+        .runtime
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some(key) && !element.exiting)
+        .and_then(|element| element.text)
+        .unwrap_or_else(|| panic!("no text in {key}"))
+}
+
+#[test]
+fn a_heading_is_taller_than_body_text_and_lists_and_code_are_marked_and_indented() {
+    let world = reading_markdown(
+        "# Title\n\n### Small\n\nBody\n\n- one\n  1. two\n\n```\nfirst\n    second\n```\n",
+    );
+    let [title, small, body] = ["block-0", "block-1", "block-2"].map(|key| rect(&world, key));
+    assert!(
+        title[3] > small[3] && small[3] >= body[3],
+        "{title:?} {small:?} {body:?}"
+    );
+    assert!(title[3] > body[3], "{title:?} {body:?}");
+
+    assert_eq!(shows(&world, "marker-3"), "•");
+    assert_eq!(shows(&world, "marker-4"), "1.");
+    let [outer, inner] = ["block-3", "block-4"].map(|key| rect(&world, key));
+    assert!(outer[0] > body[0], "a list item is indented");
+    assert!(inner[0] > outer[0], "a nested item is indented further");
+
+    assert_eq!(shows(&world, "block-5"), "first");
+    assert_eq!(shows(&world, "block-6"), "    second");
+    // One filled box holds both lines, set in from the body text.
+    let code = rect(&world, "code-5");
+    let [first, second] = ["block-5", "block-6"].map(|key| rect(&world, key));
+    assert!(first[0] > code[0] && code[0] >= body[0]);
+    assert!(
+        second[1] + second[3] <= code[1] + code[3],
+        "{second:?} {code:?}"
+    );
 }
