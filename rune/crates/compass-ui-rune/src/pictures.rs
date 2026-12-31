@@ -319,4 +319,32 @@ mod tests {
         assert!(tinted, "the tinted icon is blank");
         assert!(plain, "the plain icon is blank");
     }
+
+    /// The rightmost column drawn on when `text` is set in the `monospace`
+    /// generic.
+    fn monospace_end(pictures: &Pictures, text: &str) -> usize {
+        let svg = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32"><text x="2" y="22" font-family="monospace" font-size="12" fill="#000">{text}</text></svg>"##
+        );
+        let image = pictures.image(&PictureSource::Bytes(svg.into_bytes().into()), 64.0);
+        image.wait().expect("the SVG decodes");
+        let (width, _, rgba) = image.pixels().to_rgba().expect("decoded pixels");
+        let width = width as usize;
+        let drawn = rgba.as_chunks::<4>().0.iter().enumerate();
+        drawn
+            .filter(|(_, pixel)| pixel[3] != 0)
+            .map(|(at, _)| at % width)
+            .max()
+            .expect("the text is drawn")
+    }
+
+    #[test]
+    fn monospace_svg_text_is_monospaced() {
+        let pictures = pictures();
+        // The full stop ends both in the same place only if each letter before
+        // it is as wide as the other.
+        let narrow = monospace_end(&pictures, "iiiii.");
+        let wide = monospace_end(&pictures, "WWWWW.");
+        assert!(narrow.abs_diff(wide) <= 1, "{narrow} and {wide}");
+    }
 }
