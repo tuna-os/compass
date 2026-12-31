@@ -2,11 +2,12 @@
 
 mod support;
 
-use compass_ui::design::Appearance;
+use compass_ui::backend::DmenuList;
+use compass_ui::design::{Appearance, GEOMETRY, SHADOW_PADDING};
 use compass_ui::semantics::FieldKind;
 use compass_ui::{
-    AppFlags, AppearanceLink, ClockSettings, PanelModel, RootBody, UiCommand, UiOutcome, ViewBody,
-    ViewModel,
+    AppFlags, AppearanceLink, ClockSettings, Message, PanelModel, RootBody, UiCommand, UiOutcome,
+    ViewBody, ViewModel,
 };
 use compass_ui_rune::window::{
     Backing, CARD, PANEL, PANEL_FIELD, PANEL_SELECTED, QUESTION, SEARCH_FIELD, SELECTED,
@@ -623,4 +624,120 @@ fn toggling_a_refocused_toplevel_launcher_hides_it() {
     });
     assert!(!world.compositor.overlay().on_screen);
     assert_eq!(world.outcomes.try_recv(), Ok(UiOutcome::Hidden));
+}
+
+#[test]
+fn a_copy_on_the_toplevel_backing_shows_no_hud() {
+    let mut world = shown_closing_on_focus_loss_on(false, Backing::Toplevel);
+    press(&mut world, Key::Text("6*7".into()));
+    world.until("the answer", |world| !titles(world).is_empty());
+    press(&mut world, Key::Enter);
+    world.until("hidden after the copy", |world| {
+        !world.runtime.state.app().is_visible()
+    });
+    assert_eq!(world.compositor.overlay().hud, None);
+}
+
+#[test]
+fn the_engines_hud_is_refused_on_the_toplevel_backing() {
+    // A refusal is what makes the engine send a notification instead.
+    let mut world = World::driven_on(AppFlags::default(), true, Backing::Toplevel);
+    world.runtime.state.command(UiCommand::Hud {
+        text: "Saved".into(),
+        icon: None,
+    });
+    world.deliver();
+    assert!(matches!(
+        world.outcomes.try_recv(),
+        Ok(UiOutcome::Failed(_))
+    ));
+    assert_eq!(world.compositor.overlay().hud, None);
+}
+
+/// Lets a change of the card's size finish moving.
+fn settle(world: &mut World) {
+    for _ in 0..30 {
+        world.redraw();
+    }
+}
+
+/// The window a card of `width` by `height` needs, shadow and all.
+fn window_for(width: u16, height: u16) -> (f32, f32) {
+    let padding = 2 * SHADOW_PADDING;
+    (f32::from(width + padding), f32::from(height + padding))
+}
+
+fn default_window() -> (f32, f32) {
+    window_for(GEOMETRY.card_width, GEOMETRY.card_max_height)
+}
+
+fn ask_dmenu(world: &mut World, width: Option<u32>, height: Option<u32>) {
+    world.runtime.state.command(UiCommand::Dmenu(5));
+    world.until("the window", |world| world.runtime.state.app().is_visible());
+    world.runtime.state.send(Message::DmenuLoaded {
+        token: 5,
+        result: Ok(DmenuList {
+            content: "one\ntwo".into(),
+            width,
+            height,
+            ..DmenuList::default()
+        }),
+    });
+    settle(world);
+}
+
+#[test]
+fn the_toplevel_window_follows_the_size_a_dmenu_list_asks_for() {
+    let mut world = World::driven_on(AppFlags::default(), true, Backing::Toplevel);
+    ask_dmenu(&mut world, Some(1000), Some(700));
+    assert_eq!(world.compositor.overlay().size, Some(window_for(1000, 700)));
+    assert_eq!(rect(&world, CARD)[2], 1000.0);
+
+    ask_dmenu(&mut world, None, None);
+    assert_eq!(world.compositor.overlay().size, Some(default_window()));
+
+    ask_dmenu(&mut world, Some(400), None);
+    press(&mut world, Key::Escape);
+    world.until("hidden", |world| !world.runtime.state.app().is_visible());
+    world.runtime.state.command(UiCommand::Show);
+    world.until("shown", |world| world.runtime.state.app().is_visible());
+    assert_eq!(world.compositor.overlay().size, Some(default_window()));
+}
+
+#[test]
+fn the_toplevel_window_and_its_card_fit_a_small_monitor() {
+    let mut world = World::driven_on(AppFlags::default(), true, Backing::Toplevel);
+    world.compositor.overlay().monitor = Some((640.0, 400.0));
+    world.runtime.state.command(UiCommand::Show);
+    world.until("shown", |world| world.runtime.state.app().is_visible());
+    settle(&mut world);
+    let (width, height) = (624.0, 384.0);
+    assert_eq!(world.compositor.overlay().size, Some((width, height)));
+    let [_, _, card_width, card_height] = rect(&world, CARD);
+    let padding = f32::from(2 * SHADOW_PADDING);
+    assert_eq!(card_width, width - padding);
+    assert!(card_height <= height - padding, "{card_height}");
+}
+
+#[test]
+fn the_layer_overlay_is_never_resized() {
+    let mut world = World::driven(AppFlags::default(), true);
+    world.compositor.overlay().monitor = Some((640.0, 400.0));
+    ask_dmenu(&mut world, Some(1000), Some(700));
+    assert_eq!(world.compositor.overlay().size, None);
+    assert_eq!(rect(&world, CARD)[2], 1000.0);
+}
+
+#[test]
+fn the_action_panel_stays_inside_a_small_toplevel_window() {
+    let mut world = World::driven_on(AppFlags::default(), true, Backing::Toplevel);
+    world.compositor.overlay().monitor = Some((640.0, 256.0));
+    world.runtime.state.command(UiCommand::Show);
+    world.until("shown", |world| world.runtime.state.app().is_visible());
+    let size = world.compositor.overlay().size.expect("a sized window");
+    world.runtime.set_viewport(size, 1.0);
+    open_the_action_panel(&mut world);
+    settle(&mut world);
+    let [_, y, _, height] = rect(&world, PANEL);
+    assert!(y >= 0.0 && y + height <= size.1, "{y} {height} in {size:?}");
 }

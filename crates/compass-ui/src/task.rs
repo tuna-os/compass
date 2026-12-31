@@ -11,7 +11,8 @@ use std::pin::Pin;
 
 use compass_platform::MaterialRegion;
 use futures_util::future::{AbortHandle, Abortable};
-use iced::Size;
+/// The size type [`Effect`] speaks in, for a front end that is not Iced.
+pub use iced::Size;
 
 use crate::window;
 

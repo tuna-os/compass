@@ -2,9 +2,14 @@
 //! connects it to [`LauncherApp`].
 //!
 //! Rune has no placement in the middle of an output. The overlay therefore
-//! covers the output, transparent except for the card in its centre. Only what
+//! ([`Backing::Layer`]) covers the output, transparent except for the card in its centre. Only what
 //! is marked takes the pointer ([`OverlayInput::Regions`]): the card, and,
 //! where the launcher closes on a click elsewhere, everything around it too.
+//!
+//! Without layer-shell the overlay is an ordinary window
+//! ([`Backing::Toplevel`]). It is sized to the card, follows it when a dmenu
+//! list asks for another size, is shrunk to fit a small monitor, and has no
+//! HUD, as the Iced launcher's toplevel has none.
 //!
 //! All state lives on Rune's event thread. The engine's commands and finished
 //! futures reach it from other threads, through [`OverlayHandle::update`].
@@ -24,7 +29,7 @@ use compass_core::AppIndex;
 use compass_ui::design::{GEOMETRY, Geometry, Palette, Rgb, SHADOW_PADDING, panel_metric};
 use compass_ui::keys::{Key, KeyEvent as LauncherKey, Named};
 use compass_ui::semantics::{Document, Field, FieldKind, Form, Item};
-use compass_ui::task::Effect;
+use compass_ui::task::{Effect, Size};
 use compass_ui::window::Id;
 use compass_ui::{
     AppFlags, EngineLink, LauncherApp, Message, PanelLine, PanelModel, Question, RootBody,
@@ -159,6 +164,12 @@ pub trait Surface: Send {
     fn after_hidden(&self, then: OnHidden);
     /// Why the surface cannot be shown, when Rune knows.
     fn failure(&self) -> Option<String>;
+    /// Asks for a window of `size` points. Only a toplevel is asked: the
+    /// layer surface covers its output.
+    fn resize(&self, size: (f32, f32));
+    /// The size in points of the monitor to fit a toplevel to, when Rune
+    /// knows one.
+    fn monitor(&self) -> Option<(f32, f32)>;
     /// Ends the process.
     fn quit(&self);
     /// Puts `pill` up over the desktop, or changes what it says. It takes
@@ -196,6 +207,27 @@ impl Surface for Window {
 
     fn failure(&self) -> Option<String> {
         self.overlay.failure()
+    }
+
+    fn resize(&self, size: (f32, f32)) {
+        self.overlay.resize(size);
+    }
+
+    fn monitor(&self) -> Option<(f32, f32)> {
+        // Rune does not say which display an overlay is on, so take the
+        // smallest: a window that fits it fits them all.
+        #[allow(clippy::cast_possible_truncation)]
+        rune::displays()
+            .into_iter()
+            .filter(|display| display.scale > 0.0)
+            .map(|display| {
+                let (width, height) = display.size;
+                (
+                    (f64::from(width) / display.scale) as f32,
+                    (f64::from(height) / display.scale) as f32,
+                )
+            })
+            .min_by(|a, b| (a.0 * a.1).total_cmp(&(b.0 * b.1)))
     }
 
     fn quit(&self) {
@@ -276,6 +308,8 @@ pub struct Launcher {
     /// the event loop, which owns the launcher, has returned.
     fatal: Arc<Mutex<Option<String>>>,
     backing: Backing,
+    /// The size last asked of a toplevel.
+    window_size: (f32, f32),
 }
 
 impl std::fmt::Debug for Launcher {
@@ -320,8 +354,8 @@ impl Launcher {
         let onboarding = flags.onboarding.clone();
         let hidden = flags.start_hidden && flags.link.is_some();
         let (app, task) = app(flags);
-        // The HUD is an overlay too, so it has a surface wherever the launcher
-        // does.
+        // The HUD is a layer surface too; `on_backing` turns it off where
+        // there is none.
         let mut app = app.with_hud(true);
         app.first_run(onboarding, hidden);
         let mut query = TextEdit::new("");
@@ -347,17 +381,22 @@ impl Launcher {
             clipboard: None,
             fatal: Arc::default(),
             backing: Backing::Layer,
+            window_size: launcher_options(Backing::Toplevel).1,
         };
         launcher.run(task);
         launcher.hear_assistive_technology();
         launcher
     }
 
-    /// The launcher as drawn on `backing`, which decides what its view does
-    /// about a compositor that takes the keyboard away.
+    /// The launcher as drawn on `backing`, which decides whether it has a
+    /// HUD, whether its window is sized, and what its view does about a
+    /// compositor that takes the keyboard away.
     #[must_use]
     pub fn on_backing(mut self, backing: Backing) -> Self {
         self.backing = backing;
+        // Without layer-shell the pill would be a window of its own, which
+        // can take the focus the user's app should get back.
+        self.app = self.app.with_hud(backing == Backing::Layer);
         self
     }
 
@@ -466,6 +505,11 @@ impl Launcher {
             let task = match step {
                 Step::Deliver(message) => self.app.update(message),
                 Step::Then(task) => task,
+                Step::Do(Effect::QueryMonitorSize(id)) if self.backing == Backing::Toplevel => {
+                    let monitor = self.surface.as_ref().and_then(|surface| surface.monitor());
+                    let monitor = monitor.map(|(width, height)| Size::new(width, height));
+                    self.app.update(Message::MonitorSized(id, monitor))
+                }
                 Step::Do(effect) => {
                     self.perform(effect);
                     continue;
@@ -631,7 +675,14 @@ impl Launcher {
 
     fn perform(&mut self, effect: Effect) {
         match effect {
-            Effect::OpenWindow { id, .. } => self.open(id),
+            // A hidden window keeps its last size, so each opening says it.
+            Effect::OpenWindow { id, size } => {
+                self.resize(size);
+                self.open(id);
+            }
+            Effect::ResizeWindow(id, size) if self.window.is_some_and(|shown| shown.id == id) => {
+                self.resize(size);
+            }
             Effect::OpenHud(id) => {
                 self.hud = Some((id, None));
                 self.follow_hud();
@@ -654,10 +705,33 @@ impl Launcher {
                     surface.quit();
                 }
             }
-            // The one field always has the keyboard, a full-screen overlay
-            // needs no sizing, and the rest belong to views and surfaces that
-            // are not ported.
+            // The one field always has the keyboard, and the rest belong to
+            // views and surfaces that are not ported.
             _ => {}
+        }
+    }
+
+    /// The widest and tallest card the surface holds: a toplevel shrunk to
+    /// fit its monitor, or by a dmenu list, bounds what is drawn in it.
+    fn card_bounds(&self) -> (f32, f32) {
+        match self.backing {
+            Backing::Layer => (f32::INFINITY, f32::INFINITY),
+            Backing::Toplevel => {
+                let padding = f32::from(2 * SHADOW_PADDING);
+                (self.window_size.0 - padding, self.window_size.1 - padding)
+            }
+        }
+    }
+
+    /// Sizes a toplevel. The layer surface covers its output whatever the
+    /// card's size.
+    fn resize(&mut self, size: Size) {
+        if self.backing != Backing::Toplevel {
+            return;
+        }
+        self.window_size = (size.width, size.height);
+        if let Some(surface) = &self.surface {
+            surface.resize(self.window_size);
         }
     }
 
@@ -950,7 +1024,9 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
     };
     let (card_width, card_max_height) = app.card_size();
     #[allow(clippy::cast_precision_loss)]
-    let (card_width, card_max_height) = (card_width as f32, card_max_height as f32);
+    let (most_width, most_height) = launcher.card_bounds();
+    let card_width = (card_width as f32).min(most_width);
+    let card_max_height = (card_max_height as f32).min(most_height);
     let room = card_max_height
         - 2.0 * f32::from(geometry.card_padding)
         - f32::from(geometry.field_height)
@@ -1013,8 +1089,8 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
         .child(card)
         .children(floating);
     // A toplevel is not held by an exclusive grab, so the compositor tells
-    // the launcher when the user went elsewhere. Only the loss is sent: the
-    // gain is sent once the first frame is up.
+    // the launcher when the user went elsewhere. Both the loss and the gain
+    // are passed on: `Toggle` has to know the window was focused again.
     let around = if launcher.backing == Backing::Toplevel {
         around.on_window_focus(|launcher: &mut Launcher, focused: bool, tx: &mut Tx| {
             launcher.send(Message::WindowFocusChanged(focused));
@@ -1781,7 +1857,7 @@ fn panel(launcher: &Launcher, model: PanelModel, palette: &Palette, geometry: &G
                 list = list.child(notice("No actions", palette, geometry));
             }
             shell.child(filter).child(
-                list.max_h(f32::from(geometry.card_max_height) / 2.0)
+                list.max_h(f32::from(geometry.card_max_height).min(launcher.card_bounds().1) / 2.0)
                     .scroll(ScrollSpec {
                         stick_bottom: false,
                     }),
@@ -1998,7 +2074,8 @@ pub enum Backing {
 /// The launcher overlay's options and size on `backing`.
 ///
 /// A pure function so that a test can read what the compositor will be asked
-/// for. The layer surface sizes itself to the output, so its size is zero.
+/// for. The layer surface sizes itself to the output, so its size is zero. A
+/// toplevel's size is the one it starts with: the state resizes it.
 #[must_use]
 pub fn launcher_options(backing: Backing) -> (OverlayOptions, (f32, f32)) {
     match backing {
@@ -2197,7 +2274,7 @@ mod tests {
     }
 
     #[test]
-    fn the_toplevel_launcher_is_a_fixed_size_window_that_takes_every_click() {
+    fn the_toplevel_launcher_is_a_card_sized_window_that_takes_every_click() {
         let (options, (width, height)) = launcher_options(Backing::Toplevel);
         assert_eq!(options.placement, None, "a toplevel cannot be placed");
         assert_eq!(options.input, OverlayInput::All, "it cannot pass clicks");

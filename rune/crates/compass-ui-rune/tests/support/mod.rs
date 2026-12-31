@@ -30,6 +30,10 @@ pub struct Overlay {
     pub hud: Option<String>,
     /// The emoji and the builtin icon file the HUD shows before it.
     pub hud_icon: (Option<String>, Option<std::path::PathBuf>),
+    /// The size last asked of the window.
+    pub size: Option<(f32, f32)>,
+    /// The monitor the window is on, when the toolkit knows it.
+    pub monitor: Option<(f32, f32)>,
 }
 
 impl Overlay {
@@ -86,6 +90,14 @@ impl Surface for Compositor {
 
     fn failure(&self) -> Option<String> {
         None
+    }
+
+    fn resize(&self, size: (f32, f32)) {
+        self.overlay().size = Some(size);
+    }
+
+    fn monitor(&self) -> Option<(f32, f32)> {
+        self.overlay().monitor
     }
 
     fn quit(&self) {
