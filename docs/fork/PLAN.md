@@ -21,6 +21,20 @@ and speaks over a Unix socket (`engine/crates/compass-ipc`). Its messages are
 postcard-encoded, so either it gains a JSON framing or the app gains a postcard
 codec. CI shows the engine runs and answers with no launcher window.
 
+## Stopgap: the engine's commands in the app
+
+Until the app has its own screens, list the engine's commands in its search:
+
+```sh
+compass start --hidden
+mkdir -p ~/.config/switchblade/providers.d
+compass cmd ls --switchblade-pack > ~/.config/switchblade/providers.d/compass.toml
+```
+
+Each entry runs `compass cmd launch`, so its view opens in the current Compass
+window, which has to be running. The file is a snapshot: write it again after
+installing or removing extensions.
+
 ## To carry over, in order
 
 1. **Identity and updates.** Name, app id `org.tunaos.compass`, icon. Turn off
