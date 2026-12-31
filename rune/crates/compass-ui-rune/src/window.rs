@@ -939,6 +939,11 @@ impl Launcher {
         }
         // What was typed before this key comes first.
         self.pass_on_typing();
+        // A modifier alone comes up too, which is what ends a recording of it.
+        if let rune::Key::Modifier { pressed: false, .. } = event.key {
+            self.send(Message::Keyboard(LauncherKey::KeyReleased { key }));
+            return false;
+        }
         if key == Key::Named(Named::Enter)
             && let Some(message) = self.app.form_submit()
         {
@@ -2091,6 +2096,11 @@ fn result(entry: RootListRow, icon: El, palette: &Palette, geometry: &Geometry) 
 /// Every key goes to the state; the ones that move and act stop here, and the
 /// rest go on to the field.
 fn on_key(launcher: &mut Launcher, event: &KeyEvent, tx: &mut Tx) -> bool {
+    // A release Rune made up, as it does when the focus goes, is not the
+    // user letting go: it would end a recording they did not finish.
+    if tx.key_inferred() && matches!(event.key, rune::Key::Modifier { .. }) {
+        return false;
+    }
     let taken = launcher.pressed(event);
     launcher.finish(tx);
     taken
@@ -2160,8 +2170,11 @@ pub const fn wayland_surface(backing: Backing) -> WaylandSurface {
     }
 }
 
-/// The launcher's overlay on `backing`, as [`run_on`] asks Rune for it.
-fn overlay_spec(backing: Backing) -> OverlaySpec<Launcher> {
+/// The launcher's overlay on `backing`, as [`run_on`] asks Rune for it. Public
+/// so that a test can give the headless runtime what the overlay has.
+#[doc(hidden)]
+#[must_use]
+pub fn overlay_spec(backing: Backing) -> OverlaySpec<Launcher> {
     let (options, size) = launcher_options(backing);
     let spec = OverlaySpec::new(NAMESPACE, size, view)
         .options(options)
@@ -2169,6 +2182,8 @@ fn overlay_spec(backing: Backing) -> OverlaySpec<Launcher> {
         .wayland_layer(WaylandLayer::Top)
         .exclusive_zone(ExclusiveZone::None)
         .on_key(on_key)
+        // Off by default: a shortcut of a modifier alone needs them.
+        .modifier_keys()
         .on_availability(|launcher, availability, _| {
             if availability == Availability::Unavailable {
                 launcher.surface_lost();
@@ -2351,6 +2366,13 @@ mod tests {
     #[test]
     fn the_toplevel_launcher_keeps_runes_display_list_current() {
         assert!(overlay_spec(Backing::Toplevel).on_displays.is_some());
+    }
+
+    #[test]
+    fn the_overlay_asks_for_modifier_keys_on_their_own() {
+        for backing in [Backing::Layer, Backing::Toplevel] {
+            assert!(overlay_spec(backing).runtime.modifier_keys, "{backing:?}");
+        }
     }
 
     #[test]

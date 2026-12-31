@@ -1183,6 +1183,12 @@ C++ copies first and then says the platform cannot paste. A newer paste cancels 
 and its toplevel never does. `rune/crates/compass-ui-rune/tests/shortcuts.rs` proves what is asked,
 against a fake compositor; no real compositor has been checked.
 
+**Modifier-only shortcuts in the Rune launcher** (ADR-0025). Its overlay opts in to Rune's modifier
+keys, and both sides of each become the one name the recorder knows, so modifiers pressed and
+released alone are recorded as in the Iced launcher. Rune also makes up releases, as when the focus
+is lost; those are ignored. The same tests prove this on a headless runtime with key events made by
+the test, so what a real compositor sends has not been checked.
+
 **Shortcut inhibit** (`WaylandShortcutInhibitManager`, `ShortcutInhibitorAttached`).
 `compass_wayland::keyboard_inhibit::ShortcutInhibit` is the protocol client, replacing the stub. The
 launcher's surface belongs to `iced_layershell`, which hands it out only as a raw pointer this
