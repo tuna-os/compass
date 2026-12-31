@@ -94,45 +94,26 @@ jobs:
           path: ${{ runner.temp }}/engine-bin
 
       # The headless daemon reads a built-in demo catalog, never the packs on
-      # disk, so the search is checked in the real app on a virtual X display.
-      - name: The engine's commands show up in the app's search
+      # disk, so this runs the real app on a virtual X display.
+      - name: The engine's commands and an extension's list work in the app
         run: |
           chmod +x "$RUNNER_TEMP/engine-bin/compass"
-          sudo apt-get install -y -q dbus xvfb
+          sudo apt-get install -y -q dbus xvfb socat
           export HOME="$RUNNER_TEMP/bridge-home" XDG_RUNTIME_DIR="$RUNNER_TEMP/bridge-run"
+          export XDG_DATA_HOME="$HOME/.local/share"
           mkdir -p "$HOME" "$XDG_RUNTIME_DIR" "$SWITCHBLADE_HOME/config/providers.d"
           chmod 700 "$XDG_RUNTIME_DIR"
           unset SWITCHBLADE_HEADLESS
-          dbus-run-session -- bash -euo pipefail -c '
-            engine="$RUNNER_TEMP/engine-bin/compass"
-            sock="$XDG_RUNTIME_DIR/engine.sock"
-            ctl="$XDG_RUNTIME_DIR/app.sock"
-            pack="$SWITCHBLADE_HOME/config/providers.d/compass.toml"
-            "$engine" --socket "$sock" serve --no-hotkey &
-            for i in $(seq 1 60); do
-              "$engine" --socket "$sock" ping 2>/dev/null && break
-              sleep 1
-            done
-            "$engine" --socket "$sock" cmd ls --switchblade-pack > "$pack"
-            "$RUNNER_TEMP/app" ext validate "$pack" --json
-            "$RUNNER_TEMP/app" ext list --json > "$HOME/packs.json"
-            grep -q "\"title\":\"Browse Fonts\"" "$HOME/packs.json"
-            Xvfb :99 -screen 0 1920x1080x24 &
-            xvfb=$!
-            sleep 2
-            DISPLAY=:99 "$RUNNER_TEMP/app" --background --socket "$ctl" &
-            app=$!
-            for i in $(seq 1 60); do
-              "$RUNNER_TEMP/app" ctl --socket "$ctl" inspect >/dev/null 2>&1 && break
-              sleep 1
-            done
-            "$RUNNER_TEMP/app" ctl --socket "$ctl" search "browse fonts" | tee "$HOME/search.json"
-            grep -q "\"title\":\"Browse Fonts\"" "$HOME/search.json"
-            "$RUNNER_TEMP/app" ctl --socket "$ctl" quit
-            wait "$app"
-            kill "$xvfb"
-            "$engine" --socket "$sock" shutdown
-            wait'
+          dbus-run-session -- bash .github/scripts/fork-e2e.sh
+
+      - name: Keep the screenshot
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: screens
+          path: ${{ runner.temp }}/screens
+          if-no-files-found: ignore
+          retention-days: 7
 
   engine:
     name: Engine (Rust)
@@ -149,14 +130,14 @@ jobs:
       - name: Install the xkbcommon headers
         run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev
 
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-
       - name: Build the engine
         run: cargo build --locked -p compass
 
-      - name: Test the command pack
-        run: cargo test --locked -p compass --lib switchblade_pack
+      - name: Test the command pack and the app socket
+        run: cargo test --locked -p compass --lib -- switchblade_pack app_socket
+
+      - name: Build the extension runtime
+        run: bash scripts/build-extension-runtime.sh
 
       # The plan keeps the engine as a helper behind the new app, so it has to
       # run and answer with no launcher window.
@@ -178,8 +159,27 @@ jobs:
             target/debug/compass --socket "$sock" shutdown
             wait'
 
+      - name: Collect what the app job needs
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          cp target/debug/compass src/typescript/extension-manager/dist/runtime.js "$RUNNER_TEMP/out/"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: compass-engine
-          path: engine/target/debug/compass
+          path: ${{ runner.temp }}/out
           retention-days: 3
+
+  # Apart from the build, so a formatting slip does not hide what else fails.
+  fmt:
+    name: Engine formatting
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check formatting
+        working-directory: engine
+        run: cargo fmt --all -- --check

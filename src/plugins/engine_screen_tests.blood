@@ -1,0 +1,41 @@
+/// The engine screen's side of the `app.sock` protocol (`engine/crates/compass/src/serve/app_socket.rs`).
+namespace switchblade
+
+test "only the compass pack's launch entries go to the engine" {
+    assert engine_command_id("compass", ["/usr/bin/compass", "cmd", "launch", "@someone/hello:show"]) == "@someone/hello:show"
+    assert engine_command_id("other", ["/usr/bin/compass", "cmd", "launch", "x"]) == ""
+    assert engine_command_id("compass", ["/usr/bin/compass", "cmd", "ls", "x"]) == ""
+    assert engine_command_id("compass", ["/usr/bin/compass"]) == ""
+}
+
+test "the socket is beside the engine's unless named" {
+    assert engine_socket_path("/x/app.sock", "/run/user/1") == "/x/app.sock"
+    assert engine_socket_path("", "/run/user/1") == "/run/user/1/compass/app.sock"
+    assert engine_socket_path("", "") == ""
+}
+
+test "an engine list is drawn as a plugin list with its actions" {
+    let text = "{\"version\":2,\"ended\":false,\"depth\":2,\"problem\":null,\"alert\":null,\"toast\":null,\"view\":{\"kind\":\"list\",\"title\":\"Greetings\",\"placeholder\":\"\",\"loading\":false,\"on_search\":null,\"show_detail\":false,\"empty\":null,\"actions\":[],\"sections\":[{\"title\":\"\",\"items\":[{\"id\":\"0:0\",\"title\":\"hello\",\"subtitle\":\"\",\"accessory\":\"\",\"keywords\":[],\"detail\":\"\",\"actions\":[{\"id\":\"h1\",\"title\":\"Act\",\"shortcut\":\"\",\"destructive\":false}]}]}]}}"
+    let .Some(reply) = engine_reply_decode(text) else { assert false; return () }
+    assert reply.version == 2
+    let .Some(v) = reply.view else { assert false; return () }
+    let .List(list) = engine_list_view(v, reply.depth) else { assert false; return () }
+    assert list.filter is .Host
+    assert list.can_go_back
+    assert list.placeholder == "Search…"
+    assert list.sections.len() == 1
+    assert list.sections[0].items[0].title == "hello"
+    assert list.sections[0].items[0].actions[0].id == "h1"
+}
+
+test "a screen that is not a list says so" {
+    let .Some(reply) = engine_reply_decode("{\"version\":1,\"view\":{\"kind\":\"unsupported\",\"name\":\"grid\"}}") else { assert false; return () }
+    let .Some(v) = reply.view else { assert false; return () }
+    let .List(list) = engine_list_view(v, reply.depth) else { assert false; return () }
+    assert list.empty is .Some(_)
+    assert list.sections.len() == 0
+}
+
+test "an answer that is not the engine's is refused" {
+    assert engine_reply_decode("nonsense") is .None
+}

@@ -42,6 +42,7 @@ use crate::engine::Engine;
 
 mod agent;
 mod app_runtime;
+mod app_socket;
 mod browser;
 mod calculator;
 mod clipboard;
@@ -772,6 +773,12 @@ pub async fn run(socket: &SocketPath, hotkey: bool) -> Result<()> {
     let (stop_tx, mut stop_rx) = tokio::sync::mpsc::channel::<()>(1);
 
     let window_slot = state.read().await.window_slot();
+
+    // For the launcher app built on Switchblade, which speaks JSON.
+    tokio::spawn(app_socket::run(
+        Arc::clone(&state),
+        socket.as_path().with_file_name(app_socket::FILE_NAME),
+    ));
 
     // Detached: the hotkey is a convenience, the socket is the contract. A
     // portal that never answers must not keep the engine from listening, so

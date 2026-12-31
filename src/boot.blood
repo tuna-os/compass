@@ -316,6 +316,7 @@ pub fn app_boot(host: HostHandle, args: Vec<str>, options: CliOptions, reuse_hos
             clip_enc_key: boot_clip_key,
             xdg_config_home,
             xdg_state_home,
+            engine_sock: engine_socket_path(std.os.env("COMPASS_APP_SOCKET") ?? "", std.os.env("XDG_RUNTIME_DIR") ?? ""),
             xdg_desktop_dir,
             xdg_download_dir,
             xdg_documents_dir,

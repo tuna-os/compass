@@ -1,0 +1,6 @@
+{
+  "name": "hello",
+  "title": "Hello",
+  "author": "someone",
+  "commands": [{ "name": "show", "title": "Show Greeting", "mode": "view" }]
+}

@@ -247,6 +247,7 @@ priv fn app_plugin_spawn_bytes(
     now_ns: u64,
 ) needs { AppServices, std.sys.Clock } {
     let prev_trap: Option<plugin.TrapInfo> = if st.live.plugin.slug == meta.slug { st.live.plugin.last_trap.clone() } else { .None }
+    app_engine_close(mut st)
     app_plugin_close(mut st, host)
     let no_view = meta.no_view
     let grants = meta.grants.clone()
@@ -481,8 +482,43 @@ priv fn app_plugin_send_event(mut st: LauncherState, host: HostHandle, event: pl
 }
 
 /// Re-invoke `plugin_view(SLOT_MAIN)`, rebuild flat lists, sync form state, and preserve selection by ID.
-priv fn app_plugin_refresh_view(mut st: LauncherState, host: HostHandle, now_ns: u64) needs { Http, Store, Notify, std.sys.Clock } {
+/// Replace the active view, keeping the selection where it can.
+priv fn app_plugin_apply_view(mut st: LauncherState, next_view: plugin.View) {
     let prev_id = plugin_selected_id(st.live.plugin, st.selected)
+    if next_view == st.live.plugin.view {
+        return ()
+    }
+    let was_detail = st.live.plugin.view is .Detail(_)
+    st.live.plugin.view = next_view.clone()
+    let explicit_sel = plugin_explicit_selected(st.live.plugin)
+    plugin_rebuild_flat(mut st.live.plugin, st.query)
+    plugin_sync_detail(mut st.live.plugin, was_detail)
+    plugin_sync_form(mut st.live.plugin)
+    let has_explicit = explicit_sel.len() > 0
+    let want = if has_explicit { explicit_sel } else { prev_id }
+    let cnt = plugin_row_count(st.live.plugin)
+    let prev_sel = st.selected
+    let matched_explicit = false
+    if cnt == 0 {
+        st.selected = 0
+        st.scroll_y = 0.0
+    } else {
+        if plugin_find_item_index(st.live.plugin, want) is .Some(idx) {
+            st.selected = idx
+            matched_explicit = has_explicit
+        } else if st.selected >= cnt {
+            st.selected = cnt - 1
+        }
+        st.scroll_y = if matched_explicit || st.selected != prev_sel {
+            plugin_reveal_scroll(st.live.plugin, st.scroll_y, st.selected)
+        } else {
+            plugin_list_viewport(st.live.plugin).clamp(st.scroll_y)
+        }
+    }
+    st.dirty = true
+}
+
+priv fn app_plugin_refresh_view(mut st: LauncherState, host: HostHandle, now_ns: u64) needs { Http, Store, Notify, std.sys.Clock } {
     let now_ms: i64 = now_epoch_ms()
     let taken = std.mem.replace(mut st.live.plugin.inst, Option<plugin.host.PluginInstance>.None)
     let .Some(inst) = taken else { return () }
@@ -491,37 +527,7 @@ priv fn app_plugin_refresh_view(mut st: LauncherState, host: HostHandle, now_ns:
         .Ok(next_view) => {
             st.live.plugin.next_timer_ms = inst.next_timer_ms()
             st.live.plugin.inst = .Some(move inst)
-            if next_view == st.live.plugin.view {
-                return ()
-            }
-            let was_detail = st.live.plugin.view is .Detail(_)
-            st.live.plugin.view = move next_view
-            let explicit_sel = plugin_explicit_selected(st.live.plugin)
-            plugin_rebuild_flat(mut st.live.plugin, st.query)
-            plugin_sync_detail(mut st.live.plugin, was_detail)
-            plugin_sync_form(mut st.live.plugin)
-            let has_explicit = explicit_sel.len() > 0
-            let want = if has_explicit { explicit_sel } else { prev_id }
-            let cnt = plugin_row_count(st.live.plugin)
-            let prev_sel = st.selected
-            let matched_explicit = false
-            if cnt == 0 {
-                st.selected = 0
-                st.scroll_y = 0.0
-            } else {
-                if plugin_find_item_index(st.live.plugin, want) is .Some(idx) {
-                    st.selected = idx
-                    matched_explicit = has_explicit
-                } else if st.selected >= cnt {
-                    st.selected = cnt - 1
-                }
-                st.scroll_y = if matched_explicit || st.selected != prev_sel {
-                    plugin_reveal_scroll(st.live.plugin, st.scroll_y, st.selected)
-                } else {
-                    plugin_list_viewport(st.live.plugin).clamp(st.scroll_y)
-                }
-            }
-            st.dirty = true
+            app_plugin_apply_view(mut st, next_view)
         }
         .Err(trap) => {
             st.live.plugin.inst = .Some(move inst)
@@ -622,6 +628,8 @@ priv fn app_plugin_on_query(mut st: LauncherState, host: HostHandle, now_ns: u64
     st.live.plugin.last_query = st.query.clone()
     if plugin_has_search(st.live.plugin) && st.live.plugin.inst is .Some {
         app_plugin_send_event(mut st, host, .Query { text: st.query.clone(), composing: false }, now_ns)
+    } else if st.live.plugin.engine is .Some(_) {
+        app_engine_query(mut st, now_ns)
     }
 }
 
@@ -632,6 +640,7 @@ priv fn app_plugin_on_escape(mut st: LauncherState, host: HostHandle, now_ns: u6
         st.dirty = true
         return true
     }
+    if st.live.plugin.engine is .Some(_) { return app_engine_escape(mut st, now_ns) }
     if plugin_can_go_back(st.live.plugin) && st.live.plugin.inst is .Some {
         plugin_clear_form(mut st.live.plugin)
         app_plugin_send_event(mut st, host, .Back, now_ns)
@@ -645,6 +654,8 @@ priv fn app_plugin_on_escape(mut st: LauncherState, host: HostHandle, now_ns: u6
 priv fn app_plugin_fire_action(mut st: LauncherState, host: HostHandle, action_id: str, item_id: str, fallback_toast: str, now_ns: u64) needs { AppServices, std.sys.Clock } {
     if st.live.plugin.inst is .Some {
         app_plugin_send_event(mut st, host, .Action { id: action_id.clone(), item_id: item_id.clone() }, now_ns)
+    } else if st.live.plugin.engine is .Some(_) {
+        app_engine_action(mut st, action_id, now_ns)
     } else {
         app_set_toast(mut st, fallback_toast, now_ns)
     }
@@ -736,6 +747,7 @@ priv fn app_plugin_dispatch_action(
 priv fn app_plugin_tick(mut st: LauncherState, host: HostHandle, now_ns: u64) needs { AppServices, std.sys.Clock } {
     app_plugin_root_tick(mut st, host, now_ns)
     app_plugin_hooks_tick(mut st, host, now_ns)
+    if st.visible && st.mode is ViewMode.Plugin { app_engine_poll(mut st, now_ns) }
     if st.live.plugin.inst is .None || (st.live.plugin.suspended && !st.live.plugin.no_view) { return () }
     if st.live.plugin.yield_pending {
         st.live.plugin.yield_pending = false
@@ -765,7 +777,9 @@ priv fn app_plugin_tick(mut st: LauncherState, host: HostHandle, now_ns: u64) ne
 @budget(max_heap_allocs: 0)
 priv fn app_plugin_next_wait_ms(st: LauncherState, now_ns: u64) -> Option<u64> {
     let inline_w = plugin_min_wait_ms(plugin_inline_next_wait_ms(st, now_ns), plugin_hooks_next_wait_ms(st, now_ns))
-    let active_w: Option<u64> = if st.live.plugin.suspended && !st.live.plugin.no_view {
+    let active_w: Option<u64> = if st.live.plugin.engine is .Some(_) && st.visible && st.mode is ViewMode.Plugin {
+        .Some(ENGINE_POLL_MS)
+    } else if st.live.plugin.suspended && !st.live.plugin.no_view {
         .None
     } else if st.live.plugin.yield_pending {
         .Some(1)

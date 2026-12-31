@@ -573,6 +573,17 @@ fn view_hold() -> std::time::Duration {
 }
 
 async fn extension_view(state: &Arc<RwLock<EngineState>>, session: u64, after: u64) -> Response {
+    extension_view_within(state, session, after, view_hold()).await
+}
+
+/// An `ExtensionView` held no longer than `hold`: the app socket asks with
+/// none, as the app polls rather than waits.
+pub(super) async fn extension_view_within(
+    state: &Arc<RwLock<EngineState>>,
+    session: u64,
+    after: u64,
+    hold: std::time::Duration,
+) -> Response {
     let watched = {
         let state = state.read().await;
         state
@@ -588,7 +599,7 @@ async fn extension_view(state: &Arc<RwLock<EngineState>>, session: u64, after: u
         ));
     };
     // A timeout is an answer too: the same version, so the launcher asks again.
-    let _ = tokio::time::timeout(view_hold(), watch.wait_for(|view| view.version > after)).await;
+    let _ = tokio::time::timeout(hold, watch.wait_for(|view| view.version > after)).await;
     let view = watch.borrow().clone();
     Response::ExtensionView {
         version: view.version,

@@ -1,0 +1,339 @@
+/// Extension screens served by the Compass engine (`engine/`), drawn with the plugin views.
+///
+/// The `compass` command pack launches a command with `compass cmd launch <id>`. For an
+/// extension command the engine can instead hand back its view, which this file polls,
+/// draws with the same list view a Wasm plugin uses, and sends queries and actions back to.
+/// Each request is one line of JSON on the engine's `app.sock`.
+namespace switchblade
+
+/// The command pack `compass cmd ls --switchblade-pack` writes.
+priv const ENGINE_PACK_SLUG: str = "compass"
+priv const ENGINE_POLL_MS: u64 = 150
+priv const ENGINE_ALERT_YES: str = "engine:alert:yes"
+priv const ENGINE_ALERT_NO: str = "engine:alert:no"
+
+/// The engine session behind the plugin view, when there is no Wasm instance.
+pub struct EngineSession {
+    pub session: u64 = 0
+    /// Last view version drawn; zero asks for the view again.
+    pub version: u64 = 0
+    /// The extension's search handler, or `""` when the app filters the list itself.
+    pub on_search: str = ""
+    pub queries: u64 = 0
+    pub next_poll_ms: u64 = 0
+    /// Last toast shown, so a standing one is not raised on every poll.
+    pub toast: str = ""
+    /// A confirmation is on screen in place of the view.
+    pub asking: bool = false
+}
+
+@derive(std.Json)
+pub struct EngineRequest {
+    pub op: str
+    pub id: str = ""
+    pub session: u64 = 0
+    pub after: u64 = 0
+    pub handler: str = ""
+    pub text: str = ""
+    pub count: u64 = 0
+    pub confirmed: bool = false
+}
+
+@derive(std.Json)
+pub struct EngineAction {
+    pub id: str
+    pub title: str
+    pub shortcut: str = ""
+    pub destructive: bool = false
+}
+
+@derive(std.Json)
+pub struct EngineItem {
+    pub id: str
+    pub title: str
+    pub subtitle: str = ""
+    pub accessory: str = ""
+    pub keywords: Vec<str> = []
+    pub detail: str = ""
+    pub actions: Vec<EngineAction> = []
+}
+
+@derive(std.Json)
+pub struct EngineSection {
+    pub title: str = ""
+    pub items: Vec<EngineItem> = []
+}
+
+@derive(std.Json)
+pub struct EngineEmpty {
+    pub title: str = ""
+    pub message: str = ""
+}
+
+@derive(std.Json)
+pub struct EngineView {
+    pub kind: str
+    pub name: str = ""
+    pub title: str = ""
+    pub placeholder: str = ""
+    pub loading: bool = false
+    pub on_search: Option<str>
+    pub show_detail: bool = false
+    pub empty: Option<EngineEmpty>
+    pub sections: Vec<EngineSection> = []
+    pub actions: Vec<EngineAction> = []
+}
+
+@derive(std.Json)
+pub struct EngineAlert {
+    pub title: str = ""
+    pub message: str = ""
+    pub confirm: str = ""
+    pub cancel: str = ""
+}
+
+@derive(std.Json)
+pub struct EngineToast {
+    pub title: str = ""
+    pub message: str = ""
+}
+
+@derive(std.Json)
+pub struct EngineReply {
+    pub session: Option<u64>
+    pub done: bool = false
+    pub fallback: bool = false
+    pub error: Option<str>
+    pub version: u64 = 0
+    pub view: Option<EngineView>
+    pub problem: Option<str>
+    pub ended: bool = false
+    pub depth: u64 = 1
+    pub alert: Option<EngineAlert>
+    pub toast: Option<EngineToast>
+}
+
+/// Where the engine listens for this app: `$COMPASS_APP_SOCKET`, else beside its own socket.
+pub fn engine_socket_path(explicit: str, xdg_runtime_dir: str) -> str {
+    if explicit.len() > 0 { return explicit.clone() }
+    if xdg_runtime_dir.len() == 0 { return "" }
+    "$xdg_runtime_dir/compass/app.sock"
+}
+
+/// The command id in a `compass` pack entry's `[program, "cmd", "launch", id]`, or `""`.
+pub fn engine_command_id(slug: str, argv: Vec<str>) -> str {
+    if slug != ENGINE_PACK_SLUG || argv.len() != 4 { return "" }
+    if argv[1] != "cmd" || argv[2] != "launch" { return "" }
+    argv[3].clone()
+}
+
+pub fn engine_reply_decode(text: str) -> Option<EngineReply> {
+    (try std.json.decode<EngineReply>(text)).ok()
+}
+
+priv fn engine_ask(sock: str, req: EngineRequest) -> Option<EngineReply> needs { ControlSocket } {
+    let text = host_ctl_call(sock, std.json.encode<EngineRequest>(req)) ?? return .None
+    engine_reply_decode(text)
+}
+
+priv fn engine_actions(actions: Vec<EngineAction>) -> Vec<plugin.Action> {
+    let out: Vec<plugin.Action> = []
+    for a in actions {
+        out.push(plugin.Action { id: a.id.clone(), title: a.title.clone(), shortcut: a.shortcut.clone(), destructive: a.destructive })
+    }
+    out
+}
+
+/// The list the plugin renderer draws for an engine view.
+pub fn engine_list_view(v: EngineView, depth: u64) -> plugin.View {
+    if v.kind != "list" {
+        return .List(plugin.ListView {
+            empty: .Some(plugin.EmptyState { title: "This screen isn't in the new app yet", message: "It is a ${v.name} screen, which only the old window draws." }),
+            can_go_back: depth > 1,
+        })
+    }
+    let sections: Vec<plugin.Section> = []
+    for s in v.sections {
+        let items: Vec<plugin.ListItem> = []
+        for i in s.items {
+            items.push(plugin.ListItem {
+                id: i.id.clone(),
+                title: i.title.clone(),
+                subtitle: i.subtitle.clone(),
+                accessory: i.accessory.clone(),
+                keywords: i.keywords.clone(),
+                detail_md: i.detail.clone(),
+                actions: engine_actions(i.actions),
+            })
+        }
+        sections.push(plugin.Section { title: s.title.clone(), items })
+    }
+    let empty: Option<plugin.EmptyState> = if v.empty is .Some(e) {
+        .Some(plugin.EmptyState { title: e.title.clone(), message: e.message.clone() })
+    } else {
+        .None
+    }
+    .List(plugin.ListView {
+        placeholder: if v.placeholder.len() > 0 { v.placeholder.clone() } else { "Search…" },
+        filter: if v.on_search is .Some(_) { plugin.FilterMode.Plugin } else { plugin.FilterMode.Host },
+        loading: v.loading,
+        sections,
+        empty,
+        show_detail: v.show_detail,
+        can_go_back: depth > 1,
+        actions: engine_actions(v.actions),
+    })
+}
+
+/// An extension's confirmation, as two rows to choose between.
+pub fn engine_alert_view(a: EngineAlert) -> plugin.View {
+    let yes_title = if a.confirm.len() > 0 { a.confirm.clone() } else { "Confirm" }
+    let no_title = if a.cancel.len() > 0 { a.cancel.clone() } else { "Cancel" }
+    let yes = plugin.ListItem { id: ENGINE_ALERT_YES, title: yes_title.clone(), subtitle: a.message.clone(), actions: [plugin.Action { id: ENGINE_ALERT_YES, title: yes_title }] }
+    let no = plugin.ListItem { id: ENGINE_ALERT_NO, title: no_title.clone(), actions: [plugin.Action { id: ENGINE_ALERT_NO, title: no_title }] }
+    .List(plugin.ListView {
+        filter: plugin.FilterMode.Host,
+        sections: [plugin.Section { title: a.title.clone(), items: [yes, no] }],
+    })
+}
+
+/// End the engine session behind the plugin view, if any.
+priv fn app_engine_close(mut st: LauncherState) needs { ControlSocket } {
+    let .Some(es) = std.mem.replace(mut st.live.plugin.engine, Option<EngineSession>.None) else { return () }
+    let _ = engine_ask(st.rt.engine_sock, EngineRequest { op: "close", session: es.session })
+}
+
+/// Open command `id` as an engine screen. False leaves it to the ordinary launch: there is no
+/// engine to ask, or the command is not an extension's.
+priv fn app_engine_launch(mut st: LauncherState, mut vs: LauncherViewState, host: HostHandle, cmd: ExtCmd, id: str, now_ns: u64) -> bool needs { AppServices, std.sys.Clock } {
+    if !st.is_live() || st.rt.engine_sock.len() == 0 || id.len() == 0 { return false }
+    let .Some(reply) = engine_ask(st.rt.engine_sock, EngineRequest { op: "run", id: id.clone() }) else { return false }
+    if reply.fallback { return false }
+    if reply.error is .Some(why) {
+        app_set_toast(mut st, why, now_ns)
+        return true
+    }
+    if reply.done {
+        app_set_toast(mut st, "Ran ${cmd.title}", now_ns)
+        return true
+    }
+    let .Some(session) = reply.session else { return false }
+    app_engine_close(mut st)
+    app_plugin_close(mut st, host)
+    st.live.plugin = PluginState {
+        slug: ENGINE_PACK_SLUG,
+        title: cmd.title.clone(),
+        symbol: cmd.symbol.clone(),
+        tint: cmd.tint,
+        view: .List(plugin.ListView { loading: true }),
+        engine: .Some(EngineSession { session }),
+    }
+    if st.mode is ViewMode.Plugin {
+        app_set_query_plain(mut st, "")
+    } else {
+        app_enter_mode(mut st, mut vs, host, ViewMode.Plugin)
+    }
+    st.selected = 0
+    st.scroll_y = 0.0
+    st.dirty = true
+    app_engine_poll(mut st, now_ns)
+    true
+}
+
+priv fn app_engine_fail(mut st: LauncherState, why: str) {
+    st.live.plugin.engine = .None
+    st.live.plugin.error_msg = why.clone()
+    st.dirty = true
+}
+
+/// Fetch the view if it changed since the last poll.
+priv fn app_engine_poll(mut st: LauncherState, now_ns: u64) needs { ControlSocket, std.sys.Clock } {
+    let .Some(es) = std.mem.replace(mut st.live.plugin.engine, Option<EngineSession>.None) else { return () }
+    let mono_ms = now_ns / 1_000_000
+    if mono_ms < es.next_poll_ms {
+        st.live.plugin.engine = .Some(es)
+        return ()
+    }
+    es.next_poll_ms = mono_ms + ENGINE_POLL_MS
+    let .Some(reply) = engine_ask(st.rt.engine_sock, EngineRequest { op: "view", session: es.session, after: es.version }) else {
+        app_engine_fail(mut st, "Lost the connection to the Compass engine")
+        return ()
+    }
+    if reply.ended || reply.error is .Some(_) {
+        let why = reply.problem.clone() ?? reply.error.clone() ?? "The command has finished"
+        app_engine_fail(mut st, why)
+        return ()
+    }
+    if reply.toast is .Some(t) {
+        let said = if t.message.len() > 0 { "${t.title}: ${t.message}" } else { t.title.clone() }
+        if said != es.toast {
+            es.toast = said.clone()
+            app_set_toast(mut st, said, now_ns)
+        }
+    }
+    if reply.version > es.version { es.version = reply.version }
+    let next: Option<plugin.View> = if reply.alert is .Some(a) {
+        es.asking = true
+        .Some(engine_alert_view(a))
+    } else if reply.view is .Some(v) {
+        es.asking = false
+        es.on_search = v.on_search.clone() ?? ""
+        .Some(engine_list_view(v, reply.depth))
+    } else {
+        // The confirmation was answered elsewhere: ask for the view again.
+        if es.asking {
+            es.asking = false
+            es.version = 0
+        }
+        .None
+    }
+    st.live.plugin.engine = .Some(es)
+    if next is .Some(view) { app_plugin_apply_view(mut st, view) }
+}
+
+/// The search text changed: tell an extension that filters its own list.
+priv fn app_engine_query(mut st: LauncherState, now_ns: u64) needs { ControlSocket, std.sys.Clock } {
+    let .Some(es) = std.mem.replace(mut st.live.plugin.engine, Option<EngineSession>.None) else { return () }
+    if es.on_search.len() > 0 {
+        es.queries += 1
+        let _ = engine_ask(st.rt.engine_sock, EngineRequest { op: "search", session: es.session, handler: es.on_search.clone(), text: st.query.clone(), count: es.queries })
+        es.next_poll_ms = 0
+    }
+    st.live.plugin.engine = .Some(es)
+    app_engine_poll(mut st, now_ns)
+}
+
+/// Run the action whose id is the extension's handler, or answer a confirmation.
+priv fn app_engine_action(mut st: LauncherState, action_id: str, now_ns: u64) needs { ControlSocket, std.sys.Clock } {
+    let .Some(es) = std.mem.replace(mut st.live.plugin.engine, Option<EngineSession>.None) else { return () }
+    let req = if action_id == ENGINE_ALERT_YES || action_id == ENGINE_ALERT_NO {
+        es.asking = false
+        es.version = 0
+        EngineRequest { op: "alert", session: es.session, confirmed: action_id == ENGINE_ALERT_YES }
+    } else {
+        EngineRequest { op: "event", session: es.session, handler: action_id.clone() }
+    }
+    let reply = engine_ask(st.rt.engine_sock, req)
+    es.next_poll_ms = 0
+    st.live.plugin.engine = .Some(es)
+    if reply is .Some(r) {
+        if r.error is .Some(why) { app_set_toast(mut st, why, now_ns) }
+    }
+    app_engine_poll(mut st, now_ns)
+}
+
+/// Escape on an engine screen: back one view, or end the command. True when it went back.
+priv fn app_engine_escape(mut st: LauncherState, now_ns: u64) -> bool needs { ControlSocket, std.sys.Clock } {
+    let .Some(es) = std.mem.replace(mut st.live.plugin.engine, Option<EngineSession>.None) else { return false }
+    let session = es.session
+    let back = plugin_can_go_back(st.live.plugin)
+    es.next_poll_ms = 0
+    st.live.plugin.engine = .Some(es)
+    if back {
+        let _ = engine_ask(st.rt.engine_sock, EngineRequest { op: "pop", session })
+        app_engine_poll(mut st, now_ns)
+        return true
+    }
+    app_engine_close(mut st)
+    false
+}

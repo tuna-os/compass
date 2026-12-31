@@ -22,6 +22,8 @@ pub struct PendingPluginLaunch {
 /// Runtime state for the currently loaded WASM plugin instance and its rendered view.
 pub struct PluginState {
     pub inst: Option<plugin.host.PluginInstance> = .None
+    /// Set instead of `inst` when the Compass engine serves the view (`engine_screen.blood`).
+    pub engine: Option<EngineSession> = .None
     pub instance_id: u64 = 0
     pub slug: str = ""
     pub title: str = ""

@@ -26,6 +26,8 @@ pub struct HostRuntimeState {
     pub synthetic_catalog: bool = false
     pub dev_session: DevSessionRuntime = DevSessionRuntime {}
     pub ctl_sock: str = ""
+    /// The Compass engine's socket for this app; `""` when there is none to ask.
+    pub engine_sock: str = ""
     pub ctl_started: bool = false
     pub watching: bool = false
     pub idx_stale: bool = false

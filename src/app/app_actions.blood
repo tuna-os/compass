@@ -284,6 +284,7 @@ priv fn app_enter_mode(mut st: LauncherState, mut vs: LauncherViewState, host: H
     if st.mode is ViewMode.Scratchpad { app_scratchpad_leave(mut st, host) }
     if st.mode is ViewMode.Plugin && !(next_mode is ViewMode.Plugin) {
         app_plugin_suspend(mut st, host, std.sys.Clock.now())
+        app_engine_close(mut st)
     }
     if !(next_mode is ViewMode.Chat) { app_ai_dismiss_result(mut st, host, AiRunEnd.Dismissed) }
     if st.mode is ViewMode.Camera && !(next_mode is ViewMode.Camera) {

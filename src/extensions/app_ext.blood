@@ -196,6 +196,8 @@ priv fn app_launch_ext_cmd_sel(
                 app_set_toast(mut st, "Empty argv in ${cmd.title}", now_ns)
                 return ()
             }
+            let slug = if cmd.pack_id.to_u64() < st.catalog.exts.packs.len() { ext_pack_at(st.catalog.exts, cmd.pack_id).slug.clone() } else { "" }
+            if app_engine_launch(mut st, mut vs, host, cmd, engine_command_id(slug, expanded), now_ns) { return () }
             let cwd = script_expand_cwd(cmd.cwd, st_user_home(st))
             app_launch_ext_argv(mut st, mut vs, host, cmd, expanded, cwd, sel, now_ns)
         }
