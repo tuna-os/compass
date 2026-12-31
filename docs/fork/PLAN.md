@@ -19,7 +19,7 @@ Keep the Rust engine as a helper process and have the Blood app talk to it,
 rather than rewriting it. The engine already runs apart from the launcher window
 and speaks over a Unix socket (`engine/crates/compass-ipc`). Its messages are
 postcard-encoded, so either it gains a JSON framing or the app gains a postcard
-codec. Not yet proved: that the engine runs without the Iced window.
+codec. CI shows the engine runs and answers with no launcher window.
 
 ## To carry over, in order
 
