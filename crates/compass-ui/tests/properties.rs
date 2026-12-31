@@ -1,6 +1,6 @@
 //! Properties of the toolkit-neutral description both front ends share.
 
-use compass_ui::semantics::{Block, BlockKind, markdown_blocks};
+use compass_ui::semantics::{Block, BlockKind, ListPlace, markdown_blocks};
 use proptest::prelude::*;
 
 /// A construct of Markdown, built so that what it should be read as is known.
@@ -15,6 +15,26 @@ enum Construct {
     },
     /// Lines as (indentation, word, blank lines before it).
     Code(Vec<(usize, String, usize)>),
+    /// Items that each begin with something other than their own text.
+    Opening(Vec<Opening>),
+}
+
+/// What an item begins with.
+#[derive(Debug, Clone)]
+enum Opening {
+    /// A code block, then perhaps a paragraph.
+    Code(String, Option<String>),
+    /// A nested list.
+    List(String),
+    Nothing,
+}
+
+fn opening() -> impl Strategy<Value = Opening> {
+    prop_oneof![
+        (word(), prop::option::of(word())).prop_map(|(code, after)| Opening::Code(code, after)),
+        word().prop_map(Opening::List),
+        Just(Opening::Nothing),
+    ]
 }
 
 fn word() -> impl Strategy<Value = String> {
@@ -29,6 +49,7 @@ fn construct() -> impl Strategy<Value = Construct> {
         (prop::option::of(1..50u64), items)
             .prop_map(|(start, items)| Construct::List { start, items }),
         prop::collection::vec((0..6usize, word(), 0..3usize), 1..5).prop_map(Construct::Code),
+        prop::collection::vec(opening(), 1..4).prop_map(Construct::Opening),
     ]
 }
 
@@ -40,8 +61,24 @@ fn block(text: &str, heading: Option<usize>, kind: BlockKind) -> Block {
     }
 }
 
+fn place(marker: &str, depth: usize) -> ListPlace {
+    ListPlace {
+        marker: marker.to_owned(),
+        depth,
+    }
+}
+
 fn item(text: &str, marker: String, depth: usize) -> Block {
-    block(text, None, BlockKind::ListItem { marker, depth })
+    block(text, None, BlockKind::ListItem(ListPlace { marker, depth }))
+}
+
+fn code(text: &str, drawn: String, starts: bool, item: Option<ListPlace>) -> Block {
+    let kind = BlockKind::Code {
+        drawn,
+        starts,
+        item,
+    };
+    block(text, None, kind)
 }
 
 /// Writes `construct` as Markdown and as the blocks it should be read as.
@@ -91,9 +128,33 @@ fn write(construct: &Construct, markdown: &mut String, expected: &mut Vec<Block>
                 // Blank lines are drawn between two lines, never read.
                 let gap = if position == 0 { 0 } else { *blanks };
                 let drawn = format!("{}{drawn}", "\n".repeat(gap));
-                expected.push(block(word, None, BlockKind::Code { drawn }));
+                expected.push(code(word, drawn, position == 0, None));
             }
             markdown.push_str("```\n");
+        }
+        Construct::Opening(items) => {
+            for opening in items {
+                match opening {
+                    Opening::Code(text, after) => {
+                        markdown.push_str(&format!("- ```\n  {text}\n  ```\n"));
+                        let at = Some(place("•", 0));
+                        expected.push(code(text, text.clone(), true, at));
+                        if let Some(after) = after {
+                            markdown.push_str(&format!("\n  {after}\n"));
+                            expected.push(item(after, String::new(), 0));
+                        }
+                    }
+                    Opening::List(text) => {
+                        markdown.push_str(&format!("- - {text}\n"));
+                        expected.push(item("", "•".to_owned(), 0));
+                        expected.push(item(text, "•".to_owned(), 1));
+                    }
+                    Opening::Nothing => {
+                        markdown.push_str("-\n");
+                        expected.push(item("", "•".to_owned(), 0));
+                    }
+                }
+            }
         }
     }
 }
@@ -126,6 +187,28 @@ fn a_task_and_a_loose_item_are_marked_once() {
             item("open", "☐".to_owned(), 0),
             item("first", "•".to_owned(), 0),
             item("second", String::new(), 0),
+        ]
+    );
+}
+
+/// An item's marker goes with whatever the item starts with, its later code
+/// stays inside it, and two code blocks stay two.
+#[test]
+fn code_in_a_list_keeps_its_place_and_its_block() {
+    assert_eq!(
+        markdown_blocks("1. Install:\n\n   ```\n   a\n   ```\n2. ```\n   b\n   ```\n\n   then\n"),
+        [
+            item("Install:", "1.".to_owned(), 0),
+            code("a", "a".to_owned(), true, Some(place("", 0))),
+            code("b", "b".to_owned(), true, Some(place("2.", 0))),
+            item("then", String::new(), 0),
+        ]
+    );
+    assert_eq!(
+        markdown_blocks("```\na\n```\n```\nb\n```\n"),
+        [
+            code("a", "a".to_owned(), true, None),
+            code("b", "b".to_owned(), true, None),
         ]
     );
 }

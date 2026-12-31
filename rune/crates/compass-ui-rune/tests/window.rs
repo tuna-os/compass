@@ -966,3 +966,26 @@ fn a_heading_is_taller_than_body_text_and_lists_and_code_are_marked_and_indented
         "{second:?} {code:?}"
     );
 }
+
+#[test]
+fn code_in_a_list_is_indented_with_its_item_and_marked_when_it_opens_it() {
+    let world = reading_markdown("Body\n\n- x\n\n  ```\n  inside\n  ```\n- ```\n  opens\n  ```\n");
+    let [body, x] = ["block-0", "block-1"].map(|key| rect(&world, key));
+    for (code, line) in [("code-2", "block-2"), ("code-3", "block-3")] {
+        let [boxed, line] = [code, line].map(|key| rect(&world, key));
+        assert!(boxed[0] > body[0], "{code} is inside the list");
+        assert!((boxed[0] - x[0]).abs() < 0.5, "{boxed:?} {x:?}");
+        assert!(line[0] > boxed[0]);
+    }
+    assert_eq!(shows(&world, "marker-3"), "•");
+    let [marker, opened] = ["marker-3", "code-3"].map(|key| rect(&world, key));
+    assert!(marker[0] < opened[0] && marker[1] < opened[1] + opened[3]);
+    assert!(marker[1] >= opened[1], "{marker:?} {opened:?}");
+}
+
+#[test]
+fn a_tab_in_code_is_drawn_as_spaces() {
+    let world = reading_markdown("```\n\tone\nab\ttwo\n```\n");
+    assert_eq!(shows(&world, "block-0"), "    one");
+    assert_eq!(shows(&world, "block-1"), "ab  two");
+}

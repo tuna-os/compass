@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use compass_core::AppIndex;
 use compass_ui::design::{GEOMETRY, Geometry, Palette, Rgb, SHADOW_PADDING, panel_metric};
 use compass_ui::keys::{Key, KeyEvent as LauncherKey, Named};
-use compass_ui::semantics::{Block, BlockKind, Document, Field, FieldKind, Form, Item};
+use compass_ui::semantics::{Block, BlockKind, Document, Field, FieldKind, Form, Item, ListPlace};
 use compass_ui::task::{Effect, Size};
 use compass_ui::window::Id;
 use compass_ui::{
@@ -1572,36 +1572,76 @@ fn prose(position: usize, block: Block, palette: &Palette, geometry: &Geometry) 
         .key(format!("block-{position}"))
         .font(style)
         .color(color(palette.text))
-        .wrap();
-    let BlockKind::ListItem { marker, depth } = block.kind else {
-        return words.w_full();
-    };
+        .wrap()
+        .w_full();
+    match block.kind {
+        BlockKind::ListItem(place) => listed(position, place, style, words, palette, geometry),
+        _ => words,
+    }
+}
+
+/// `content` set in as far as its place in a list, beside its marker.
+fn listed(
+    position: usize,
+    place: ListPlace,
+    style: TextStyle,
+    content: El,
+    palette: &Palette,
+    geometry: &Geometry,
+) -> El {
     let step = f32::from(geometry.icon_size);
+    let mut gutter = col().min_w(step).items_end();
+    if !place.marker.is_empty() {
+        gutter = gutter.child(
+            text(place.marker)
+                .key(format!("marker-{position}"))
+                .font(style)
+                .color(color(palette.muted)),
+        );
+    }
     row()
         .w_full()
+        .items_start()
         .gap(6.0)
-        .child(el().w(step * depth as f32))
-        .child(
-            col().min_w(step).items_end().child(
-                text(marker)
-                    .key(format!("marker-{position}"))
-                    .font(style)
-                    .color(color(palette.muted)),
-            ),
-        )
-        .child(col().grow(1.0).min_w(0.0).child(words.w_full()))
+        .child(el().w(step * place.depth as f32))
+        .child(gutter)
+        .child(col().grow(1.0).min_w(0.0).child(content))
 }
 
 /// A line of code, in a monospace face with its indentation.
-fn code_line(position: usize, drawn: String, palette: &Palette, geometry: &Geometry) -> El {
+fn code_line(position: usize, drawn: &str, palette: &Palette, geometry: &Geometry) -> El {
     let mut style = type_at(f32::from(geometry.subtitle_size));
     style.family = Family::Mono;
-    text(drawn)
+    text(expand_tabs(drawn))
         .key(format!("block-{position}"))
         .font(style)
         .color(color(palette.text))
         .wrap()
         .w_full()
+}
+
+/// `line` with each tab taken to the next stop of four, as Rune draws none.
+fn expand_tabs(line: &str) -> String {
+    let mut expanded = String::with_capacity(line.len());
+    let mut column = 0;
+    for character in line.chars() {
+        match character {
+            '\t' => {
+                let spaces = 4 - column % 4;
+                expanded.extend(std::iter::repeat_n(' ', spaces));
+                column += spaces;
+            }
+            '\n' => {
+                expanded.push(character);
+                column = 0;
+            }
+            _ => {
+                expanded.push(character);
+                column += 1;
+            }
+        }
+    }
+    expanded
 }
 
 /// A heading's face.
@@ -1614,7 +1654,7 @@ fn document(shown: Document, palette: &Palette, geometry: &Geometry) -> El {
     let mut column = col().w_full().padding(12.0).gap(6.0);
     let mut blocks = shown.blocks.into_iter().enumerate().peekable();
     while let Some((position, block)) = blocks.next() {
-        let BlockKind::Code { drawn } = block.kind else {
+        let BlockKind::Code { drawn, item, .. } = block.kind else {
             column = column.child(prose(position, block, palette, geometry));
             continue;
         };
@@ -1627,17 +1667,21 @@ fn document(shown: Document, palette: &Palette, geometry: &Geometry) -> El {
             .radius(f32::from(geometry.row_radius))
             .fill(color(palette.field))
             .border(1.0, color(palette.border))
-            .child(code_line(position, drawn, palette, geometry));
-        while let Some((position, drawn)) = blocks.peek().and_then(|(position, block)| {
-            let BlockKind::Code { drawn } = &block.kind else {
-                return None;
-            };
-            Some((*position, drawn.clone()))
-        }) {
-            blocks.next();
-            lines = lines.child(code_line(position, drawn, palette, geometry));
+            .child(code_line(position, &drawn, palette, geometry));
+        while let Some((next, block)) =
+            blocks.next_if(|(_, block)| matches!(block.kind, BlockKind::Code { starts: false, .. }))
+        {
+            if let BlockKind::Code { drawn, .. } = block.kind {
+                lines = lines.child(code_line(next, &drawn, palette, geometry));
+            }
         }
-        column = column.child(lines);
+        column = column.child(match item {
+            Some(place) => {
+                let style = type_at(f32::from(geometry.title_size));
+                listed(position, place, style, lines, palette, geometry)
+            }
+            None => lines,
+        });
     }
     for fact in shown.metadata {
         column = column.child(
