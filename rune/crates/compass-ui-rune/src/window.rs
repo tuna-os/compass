@@ -178,6 +178,9 @@ pub trait Surface: Send {
     fn show_hud(&self, pill: Pill);
     /// Takes the pill down.
     fn hide_hud(&self);
+    /// Asks for the compositor's shortcuts to reach the launcher, or gives
+    /// them back. Asked only when the answer changes.
+    fn inhibit_shortcuts(&self, inhibit: bool);
 }
 
 /// Rune's end of the window.
@@ -243,6 +246,10 @@ impl Surface for Window {
     fn hide_hud(&self) {
         self.hud.hide();
     }
+
+    fn inhibit_shortcuts(&self, inhibit: bool) {
+        self.overlay.set_inhibit_shortcuts(inhibit);
+    }
 }
 
 impl std::fmt::Debug for dyn Surface {
@@ -302,6 +309,8 @@ pub struct Launcher {
     /// The HUD's surface as the state knows it, and what is on it.
     hud: Option<(Id, Option<Pill>)>,
     hud_ticker: Option<tokio::task::AbortHandle>,
+    /// What the surface was last asked about the compositor's shortcuts.
+    inhibiting: bool,
     /// What the next frame's [`Tx`] has to do.
     reveal: bool,
     clipboard: Option<String>,
@@ -378,6 +387,7 @@ impl Launcher {
             clock: None,
             hud: None,
             hud_ticker: None,
+            inhibiting: false,
             reveal: false,
             clipboard: None,
             fatal: Arc::default(),
@@ -544,7 +554,24 @@ impl Launcher {
         self.follow_panel();
         self.follow_form();
         self.follow_hud();
+        self.follow_shortcuts();
         self.keep_time();
+    }
+
+    /// Inhibits the compositor's shortcuts exactly while a recorder records
+    /// on a launcher that is on screen. Rune keeps the request over a hide,
+    /// so it is withdrawn rather than left to the surface going. A toplevel is
+    /// never inhibited, as the Iced launcher's is not.
+    fn follow_shortcuts(&mut self) {
+        let wanted = self.backing == Backing::Layer
+            && self.window.is_some()
+            && self.app.shortcuts_inhibited();
+        if wanted != self.inhibiting
+            && let Some(surface) = &self.surface
+        {
+            surface.inhibit_shortcuts(wanted);
+            self.inhibiting = wanted;
+        }
     }
 
     /// Gives the panel's filter the keyboard while the panel is open, and
@@ -862,6 +889,8 @@ impl Launcher {
         let Some(shown) = self.window.take() else {
             return;
         };
+        // Here too: with no engine nothing else runs before the process ends.
+        self.follow_shortcuts();
         let mut failure = None;
         if let Some(surface) = &self.surface {
             failure = surface.failure();

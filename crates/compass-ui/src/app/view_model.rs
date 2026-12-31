@@ -257,6 +257,11 @@ impl LauncherApp {
     /// A click on the settings' or the first-run flow's control at `position`
     /// of the form shown, or on its dropdown's `option`.
     pub fn control_press(&mut self, position: usize, option: Option<usize>) -> Task<Message> {
+        let task = self.control_request(position, option);
+        self.follow_recorder(task)
+    }
+
+    fn control_request(&mut self, position: usize, option: Option<usize>) -> Task<Message> {
         let Some(field) = self
             .shown_form()
             .and_then(|form| form.fields.into_iter().nth(position))
@@ -279,7 +284,8 @@ impl LauncherApp {
 
     /// A click on the settings sidebar's `position`th page.
     pub fn sidebar_press(&mut self, position: usize) -> Task<Message> {
-        self.settings_sidebar_request(position, accesskit::Action::Click)
+        let task = self.settings_sidebar_request(position, accesskit::Action::Click);
+        self.follow_recorder(task)
     }
 
     /// Moves an extension form's keyboard to the next (or previous) field

@@ -1066,6 +1066,20 @@ impl LauncherApp {
             page.focus_first();
             task = Task::batch([task, form_focus(page)]);
         }
+        let task = self.follow_recorder(task);
+        self.follow_accessibility();
+        tracing::debug!(target: "compass_ui::state", "{}", self.state_line());
+        if self.remote_pending.is_empty() {
+            return task;
+        }
+        let wanted = std::mem::take(&mut self.remote_pending);
+        Task::batch([task, crate::remote_image::fetch_tasks(wanted)])
+    }
+
+    /// Inhibits the compositor's shortcuts and tells the engine when a
+    /// shortcut recorder has opened or gone: after every update, and after a
+    /// press that changes the page without one.
+    fn follow_recorder(&mut self, task: Task<Message>) -> Task<Message> {
         let recording = self.recording_shortcut();
         if recording != self.shortcuts_inhibited {
             self.shortcuts_inhibited = recording;
@@ -1075,17 +1089,10 @@ impl LauncherApp {
             // is sent each key the launcher is, and they would pile up unread.
             crate::shortcut_inhibit::follow_focus();
         }
-        let task = match self.report_shortcut_capture() {
+        match self.report_shortcut_capture() {
             Some(report) => Task::batch([task, report]),
             None => task,
-        };
-        self.follow_accessibility();
-        tracing::debug!(target: "compass_ui::state", "{}", self.state_line());
-        if self.remote_pending.is_empty() {
-            return task;
         }
-        let wanted = std::mem::take(&mut self.remote_pending);
-        Task::batch([task, crate::remote_image::fetch_tasks(wanted)])
     }
 
     /// Whether the compositor's shortcuts were last asked to go to the
