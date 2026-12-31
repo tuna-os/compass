@@ -1189,6 +1189,11 @@ released alone are recorded as in the Iced launcher. Rune also makes up releases
 is lost; those are ignored. The same tests prove this on a headless runtime with key events made by
 the test, so what a real compositor sends has not been checked.
 
+**Keyboard scrolling in the Rune launcher** (ADR-0025). The reading keys move a text view and a
+settings page as in the Iced launcher and stop at both ends; Home and End stay the field's while it
+is being edited. `rune/crates/compass-ui-rune/tests/window.rs` proves this on a headless runtime, on a
+script's output and a settings page; no real compositor has been checked.
+
 **Shortcut inhibit** (`WaylandShortcutInhibitManager`, `ShortcutInhibitorAttached`).
 `compass_wayland::keyboard_inhibit::ShortcutInhibit` is the protocol client, replacing the stub. The
 launcher's surface belongs to `iced_layershell`, which hands it out only as a raw pointer this

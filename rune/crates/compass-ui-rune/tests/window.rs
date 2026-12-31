@@ -2,7 +2,7 @@
 
 mod support;
 
-use compass_ui::backend::DmenuList;
+use compass_ui::backend::{DmenuList, ScriptOutputState};
 use compass_ui::design::{Appearance, GEOMETRY, SHADOW_PADDING};
 use compass_ui::semantics::FieldKind;
 use compass_ui::{
@@ -775,4 +775,126 @@ fn a_layer_surface_that_goes_from_a_launcher_with_no_engine_is_an_error() {
     close_the_window(&mut world);
     assert!(world.compositor.overlay().quit);
     assert!(world.runtime.state.failure().is_some());
+}
+
+/// Where the card's scrollable is, after the frames a request takes.
+fn offset(world: &mut World) -> f64 {
+    settle(world);
+    world
+        .runtime
+        .scroll_offset_f64("results")
+        .expect("the card scrolls")
+        .1
+}
+
+fn pressed_to(world: &mut World, key: Key) -> f64 {
+    press(world, key);
+    offset(world)
+}
+
+/// The full output of a script, far longer than the card.
+fn reading_a_long_output() -> World {
+    let mut world = shown();
+    world.runtime.state.send(Message::ScriptStarted {
+        id: "long".into(),
+        arguments: Vec::new(),
+        result: Ok(Some(1)),
+    });
+    world.runtime.state.send(Message::ScriptPolled {
+        session: 1,
+        result: Ok(ScriptOutputState {
+            output: (0..300).map(|line| format!("line {line}\n")).collect(),
+            finished: true,
+            exit_code: Some(0),
+            elapsed_ms: 1,
+        }),
+    });
+    world.redraw();
+    world
+}
+
+#[test]
+fn the_reading_keys_scroll_a_text_view_and_stop_at_both_ends() {
+    let mut world = reading_a_long_output();
+    let query = world.runtime.state.app().field().1.to_owned();
+    assert_eq!(offset(&mut world), 0.0);
+    assert_eq!(pressed_to(&mut world, Key::Up), 0.0, "stops at the top");
+    assert_eq!(pressed_to(&mut world, Key::PageUp), 0.0, "stops at the top");
+
+    let line = pressed_to(&mut world, Key::Down);
+    assert!(line > 0.0, "Down moves down");
+    assert_eq!(pressed_to(&mut world, Key::Up), 0.0, "Up moves back");
+    let page = pressed_to(&mut world, Key::PageDown);
+    assert!(page > line, "a page is more than a line: {page} {line}");
+    assert_eq!(pressed_to(&mut world, Key::PageUp), 0.0);
+
+    let end = pressed_to(&mut world, Key::End);
+    assert!(end > page, "End goes past a page: {end}");
+    assert_eq!(pressed_to(&mut world, Key::Down), end, "stops at the end");
+    assert_eq!(
+        pressed_to(&mut world, Key::PageDown),
+        end,
+        "stops at the end"
+    );
+    assert_eq!(pressed_to(&mut world, Key::Home), 0.0);
+    assert_eq!(world.runtime.state.app().field().1, query);
+}
+
+fn in_the_settings() -> World {
+    let mut world = shown();
+    press(&mut world, Key::Text("settings".into()));
+    world.until("the settings command", |world| {
+        titles(world)
+            .first()
+            .is_some_and(|title| title.contains("Settings"))
+    });
+    press(&mut world, Key::Enter);
+    world.until("the settings", |world| {
+        matches!(
+            world.runtime.state.app().view_model(),
+            Some(ViewModel {
+                body: ViewBody::Settings { .. },
+                ..
+            })
+        )
+    });
+    // Short enough that the page is longer than the card.
+    world.compositor.overlay().monitor = Some((800.0, 320.0));
+    world
+}
+
+#[test]
+fn the_reading_keys_scroll_a_settings_page_and_stop_at_both_ends() {
+    let mut world = in_the_settings();
+    assert_eq!(offset(&mut world), 0.0);
+    assert_eq!(pressed_to(&mut world, Key::PageUp), 0.0, "stops at the top");
+    let page = pressed_to(&mut world, Key::PageDown);
+    assert!(page > 0.0, "PageDown moves down");
+    assert_eq!(pressed_to(&mut world, Key::PageUp), 0.0);
+
+    let end = pressed_to(&mut world, Key::End);
+    assert!(end > 0.0, "End moves down");
+    assert_eq!(
+        pressed_to(&mut world, Key::PageDown),
+        end,
+        "stops at the end"
+    );
+    assert_eq!(pressed_to(&mut world, Key::Home), 0.0);
+    assert_eq!(world.runtime.state.app().field().1, "");
+}
+
+#[test]
+fn home_and_end_stay_the_fields_while_it_is_being_edited() {
+    for mut world in [shown(), in_the_settings()] {
+        press(&mut world, Key::Text("ab".into()));
+        world.redraw();
+        press(&mut world, Key::Home);
+        press(&mut world, Key::Text("x".into()));
+        world.runtime.state.read_field();
+        assert_eq!(world.runtime.state.app().field().1, "xab");
+        press(&mut world, Key::End);
+        press(&mut world, Key::Text("y".into()));
+        world.runtime.state.read_field();
+        assert_eq!(world.runtime.state.app().field().1, "xaby");
+    }
 }
