@@ -10,6 +10,7 @@ use compass_ui::icons::{TILE_SHADOW_ALPHA, TILE_SHADOW_OFFSET};
 use compass_ui::{PictureSource, RowPicture, Symbol};
 use rune::{Color, El, Image, ImageCache, SurfaceFit, col, el, row, text};
 
+use crate::fonts;
 use crate::tasks::Post;
 use crate::window::color;
 
@@ -43,13 +44,16 @@ impl Pictures {
         self.held
             .borrow_mut()
             .entry(key)
-            .or_insert_with(|| match source {
-                PictureSource::File(path) => self.cache.file(path, points, SCALE),
-                PictureSource::Bytes(bytes) => {
-                    self.cache.load_scaled(Arc::clone(bytes), points, SCALE)
-                }
-            })
+            .or_insert_with(|| self.load(source, points))
             .clone()
+    }
+
+    fn load(&self, source: &PictureSource, points: f32) -> Image {
+        fonts::supply_for(source);
+        match source {
+            PictureSource::File(path) => self.cache.file(path, points, SCALE),
+            PictureSource::Bytes(bytes) => self.cache.load_scaled(Arc::clone(bytes), points, SCALE),
+        }
     }
 
     /// `source` as large as fits a box `height` tall across the pane.
@@ -57,14 +61,7 @@ impl Pictures {
         let mut previewed = self.previewed.borrow_mut();
         // Comparing two `Arc`s of the same bytes does not read them.
         if previewed.as_ref().is_none_or(|(shown, _)| shown != source) {
-            let image = match source {
-                PictureSource::File(path) => self.cache.file(path, height * 1.5, SCALE),
-                PictureSource::Bytes(bytes) => {
-                    self.cache
-                        .load_scaled(Arc::clone(bytes), height * 1.5, SCALE)
-                }
-            };
-            *previewed = Some((source.clone(), image));
+            *previewed = Some((source.clone(), self.load(source, height * 1.5)));
         }
         let drawn = el().w_full().h(height);
         match previewed.as_ref() {
@@ -296,5 +293,30 @@ mod tests {
             &palette(Appearance::Dark),
         );
         assert_eq!(tile.children.len(), 3, "spacer, glyph row and badge row");
+    }
+
+    /// Whether anything of `source`, as the launcher loads it, is drawn.
+    fn inked(pictures: &Pictures, source: &PictureSource) -> bool {
+        let image = pictures.image(source, 32.0);
+        image.wait().expect("the SVG decodes");
+        let (_, _, rgba) = image.pixels().to_rgba().expect("decoded pixels");
+        rgba.as_chunks::<4>().0.iter().any(|pixel| pixel[3] != 0)
+    }
+
+    #[test]
+    fn a_text_only_svg_icon_is_not_blank_plain_or_tinted() {
+        const SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><text x="2" y="24" font-size="24" fill="#000">Ab</text></svg>"##;
+        let path = std::env::temp_dir().join(format!("compass-text-{}.svg", std::process::id()));
+        std::fs::write(&path, SVG).expect("the icon is written");
+        let pictures = pictures();
+
+        // The tint is applied to the decoded image as it is painted, so what
+        // `tinted` draws is the image it holds for the file.
+        let _ = pictures.tinted(&path, 32.0, color(Rgb::new(255, 0, 0)));
+        let tinted = inked(&pictures, &PictureSource::File(path.clone()));
+        let plain = inked(&pictures, &PictureSource::Bytes(SVG.into()));
+        std::fs::remove_file(&path).expect("the icon is removed");
+        assert!(tinted, "the tinted icon is blank");
+        assert!(plain, "the plain icon is blank");
     }
 }

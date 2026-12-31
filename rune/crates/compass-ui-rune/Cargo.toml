@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 compass-core.workspace = true
 compass-ui.workspace = true
+fontdb.workspace = true
 futures-util.workspace = true
 rune.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "time", "net"] }

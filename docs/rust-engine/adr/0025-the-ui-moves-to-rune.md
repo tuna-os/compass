@@ -48,7 +48,8 @@ feature draws it, from font bytes we pass: `ImageCache::set_default_svg_fonts` f
 so step 3 has to choose and load them. Rune's own colour-icon path passes no fonts even with the feature on, so
 such icons must go through the image cache. Keeping `compass-ui`'s `rasterize_svg` is not a way round this: it
 gives `resvg` an empty font database, so it draws the same icon blank. Today that affects only masked images,
-because Iced draws the rest. Step 3 needs a render test with a text-only SVG.
+because Iced draws the rest. The Rune launcher hands the system's fonts to the image cache
+(`compass-ui-rune/src/fonts.rs`), with a render test on a text-only SVG.
 
 One need is ours, not Rune's. `LauncherApp` is separable from Iced but not free of it. Key handling uses our own
 types (`compass_ui::keys`, converted from Iced's in one adapter), and `update` returns our own `compass_ui::task::Task`,

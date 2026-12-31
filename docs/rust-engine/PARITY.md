@@ -1189,6 +1189,14 @@ released alone are recorded as in the Iced launcher. Rune also makes up releases
 is lost; those are ignored. The same tests prove this on a headless runtime with key events made by
 the test, so what a real compositor sends has not been checked.
 
+**Text in SVG icons in the Rune launcher** (ADR-0025). Text is drawn with the system's default
+sans-serif, serif and monospace faces, found by `fontdb` when the first SVG that may hold text is
+drawn; the Iced launcher can use any installed font. So an icon that names another family is drawn
+in the sans-serif, as are the generic `serif`, `cursive` and `fantasy`, and a script the three faces
+lack is not drawn. Masked images are rasterised by `compass-ui` with no fonts, so their text stays
+blank in both. `a_text_only_svg_icon_is_not_blank_plain_or_tinted` checks the decoded image, not
+what a compositor shows.
+
 **Keyboard scrolling in the Rune launcher** (ADR-0025). The reading keys move a text view and a
 settings page as in the Iced launcher and stop at both ends; Home and End stay the field's while it
 is being edited. `rune/crates/compass-ui-rune/tests/window.rs` proves this on a headless runtime, on a
