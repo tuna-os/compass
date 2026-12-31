@@ -101,3 +101,23 @@ jobs:
 
       - name: Build the engine
         run: cargo build --locked -p compass
+
+      # The plan keeps the engine as a helper behind the new app, so it has to
+      # run and answer with no launcher window.
+      - name: Engine answers without a window
+        run: |
+          export HOME="$RUNNER_TEMP/engine-home" XDG_RUNTIME_DIR="$RUNNER_TEMP/engine-run"
+          mkdir -p "$HOME" "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          dbus-run-session -- bash -euo pipefail -c '
+            sock="$XDG_RUNTIME_DIR/engine.sock"
+            target/debug/compass --socket "$sock" serve --no-hotkey &
+            for i in $(seq 1 60); do
+              target/debug/compass --socket "$sock" ping && break
+              sleep 1
+            done
+            target/debug/compass --socket "$sock" cmd ls --json > "$HOME/commands.json"
+            test -s "$HOME/commands.json"
+            head -n 40 "$HOME/commands.json"
+            target/debug/compass --socket "$sock" shutdown
+            wait'
