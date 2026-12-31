@@ -31,7 +31,7 @@ its rows ran on headless Sway, with no patch to Rune.
 | Exclusive keyboard | `KeyboardInteractivity::Exclusive` | Has it: `KeyPolicy::Exclusive` with `OverlayHandle::request_keys`. It gives the keys back if the event loop stalls for about 2 s; `release_keys_on_stall` turns that off. We leave it on | Step 2, done: typed text on Sway |
 | Resident window (ADR-0015) | `iced::daemon`; hiding destroys the surface | Has it: `App::windowless`, `OverlayHandle::show` and `hide` from any thread. Hiding destroys the surface here too. `after_presented` and `after_hidden` say when the compositor has done it, so the engine is answered then. A surface whose output is removed goes without `on_availability` saying so; `after_hidden` still runs, which is how the window hears | Step 2, done; show latency against PLAN.md §8 is not measured |
 | Click outside to close | A second, backdrop surface of our own | Has it: `OverlaySpec::outside` | Step 3; the step 2 window leaves clicks beside the card to what is under it |
-| GNOME, which has no layer-shell | `xdg_toplevel` through winit | Ordinary Rune windows. An overlay also falls back to a toplevel by itself; which of the two to use is open | t2 and t3, before step 4 |
+| GNOME, which has no layer-shell | `xdg_toplevel` through winit | **Overlay toplevel role** (`Backing::Toplevel`), chosen over a separate `WindowSpec` because it keeps the resident overlay lifecycle and avoids a second code path. Sets `org.tunaos.compass` via `rune::set_app_id`, uses `OverlayInput::All`, `WaylandSurface::Toplevel`, and a window of the card's size plus `2 * SHADOW_PADDING`, resized when a dmenu list asks for another size and shrunk to fit the smallest display (Rune does not say which one the window is on). It has no HUD, as Iced's toplevel has none, so the engine sends a notification instead. A close from the window manager dismisses it (`rune/patches/0003-overlay-hide-on-window-close-request.patch`); without an engine the process then ends without an error. The overlay has an `on_displays` hook, because Rune re-reads `rune::displays()` only while something asks to hear of changes. It forwards every `El::on_window_focus` change as `WindowFocusChanged`. Limits: `xdg_toplevel` has no protocol centring, stacking or click-through, so Mutter places it; requires `rune/patches/0001-overlay-wait-for-wayland-toplevel-configure.patch` so the overlay waits for the initial `xdg_surface.configure` before presenting and `rune/patches/0002-overlay-allow-wayland-toplevel-role.patch` so `WaylandSurface::Toplevel` skips layer-shell and XWayland even when `zwlr_layer_shell_v1` is advertised | t0 done; t2 (`rune-orca`) and t3 before step 4 |
 | Blur | `xdg_toplevel` only, through `compass-wayland-foreign` (ADR-0019) | Has it for layer surfaces and windows: `ext-background-effect-v1`, then KWin's older protocol. This closes a gap Iced has | Step 3 |
 | Shortcut inhibition while recording | Our own, on a shared connection | Has it for layer surfaces: `OverlayHandle::set_inhibit_shortcuts` | Step 3, the shortcut recorder |
 | Activation token for launched apps | Our own | Has it for layer surfaces: `OverlayHandle::activation_token` | Step 3 |
@@ -97,12 +97,20 @@ So the obvious layout would break the default build, the MSRV (1.89) and the Fla
 3. **One pinned revision, starting at `6e57ad77`.** Every Rune line names the same URL and full commit.
    Moving the pin is a pull request of its own.
 
-4. **Patches are files in this repository**, applied by a setup script to a checkout of the pinned revision that
-   `[patch]` points at, as [`runa/setup`](https://github.com/tuna-os/tuna-desktop/blob/4ef7496078c86b4244307755bda4df8e1a2733e2/runa/setup)
+4. **Patches are files in this repository**, applied by `rune/setup` to a checkout of the pinned revision that
+   `[patch]` points at (`rune/.rune`), as [`runa/setup`](https://github.com/tuna-os/tuna-desktop/blob/4ef7496078c86b4244307755bda4df8e1a2733e2/runa/setup)
    does. Each says what it is for and is also reported to Rune, which takes issues but no pull requests.
-   **Start with none.** Runa carries two: `rune-layer-popups.patch`, for menus larger than their bar, and
-   `rune-overlay-a11y.patch`, for Rune's own accessibility bridge. Compass draws its menus inside the card and
-   keeps its own bridge, so it needs neither. The likely first patch is CPU drawing for layer surfaces.
+   Runa carries two (`rune-layer-popups.patch` and `rune-overlay-a11y.patch`) that Compass does not need because
+   Compass draws its menus inside the card and keeps its own bridge. Compass currently carries:
+   - `rune/patches/0001-overlay-wait-for-wayland-toplevel-configure.patch`: gates `OverlayCore` drawing, prewarm
+     presentation, committed readiness, and `wp_presentation_feedback` retry on a Wayland `xdg_toplevel` until
+     `rune-window` receives and acknowledges `xdg_surface.configure` (`WindowExtWayland::wayland_wm_state_info()` is
+     `Some`), preventing Wayland protocol error 3 (`xdg_surface has never been configured`).
+   - `rune/patches/0002-overlay-allow-wayland-toplevel-role.patch`: adds `WaylandSurface::Toplevel` and skips
+     `start_layer` and `xwayland` in `OverlayCore::prepare` so `Backing::Toplevel` (`COMPASS_LAYER_SHELL=0` or
+     `Family::Gnome`) opens an undecorated `xdg_toplevel` even when `zwlr_layer_shell_v1` is advertised.
+   - `rune/patches/0003-overlay-hide-on-window-close-request.patch`: the overlay host ignored
+     `WindowEvent::CloseRequested`, so a window manager's close did nothing to a toplevel overlay. It now hides it.
 
 5. **Keep our accessibility tree.** `compass_ui::semantics` describes state, not widgets, so it does not care
    which toolkit draws, and the Orca gate covers it. Rune's `accessibility` and `a11y-tree` features are on by
@@ -145,7 +153,7 @@ of the three `unsafe` exceptions, go with it.
   the first-run flow as a form. It uses the configured font. It shows the HUD with its icon. It describes itself to a screen reader through the same AT-SPI tree as Iced:
   `compass` installs the tree for either front end, `LauncherApp` describes itself after every update, and the
   window passes the requests that come back from assistive technology (`accessibility::take_requests`) on as
-  `Message::Accessibility`. The window reports its focus when its exclusive surface is presented (`WindowFocusChanged(true)`), so the tree is active and the search field is focused. Rune reports no focus loss, so `false` is never sent and `LauncherApp`'s close-on-focus-loss handling, which the Rune launcher does not use (its backdrop closes it), stays idle. The Orca gate (`scripts/tier2/orca.sh`) now runs on Rune: the `rune-orca` job in `tier2.yaml` builds `compass-rune` and passes it as `COMPASS_BIN`, report-only (`continue-on-error`) until it has a week of green runs, as the Iced step is. It still has to pass there before step 4. That job runs Mutter, which has no layer shell, and `compass-rune` draws only a layer surface, so until the Rune window has a surface on GNOME (the open row of the table above) the gate is expected to fail at its first step, with the launcher's refusal in its log. The script starts the Rune window directly (`launcher-child`, not `start`), so that refusal is the deterministic startup failure: through the supervisor the engine would keep answering `ping` while the window fails, and the gate would only fail later at `show` without an AT-SPI check having run.
+  `Message::Accessibility`. The window reports its focus when its surface is presented (`WindowFocusChanged(true)`), so the tree is active and the search field is focused; on `Backing::Toplevel` only, `El::on_window_focus` also reports each later loss and gain so `LauncherApp`'s close-on-focus-loss handling hides it when configured (layer surfaces report no loss and close on backdrop press or Escape). The Orca gate (`scripts/tier2/orca.sh`) now runs on Rune: the `rune-orca` job in `tier2.yaml` builds `compass-rune` and passes it as `COMPASS_BIN`. Because `compass-rune` falls back to Rune's overlay `xdg_toplevel` on Mutter, the job reaches the AT-SPI checks and stays report-only (`continue-on-error`) until it has a week of green runs, as the Iced step is. It still has to pass there before step 4. The script starts the Rune window directly (`launcher-child`, not `start`) so any startup failure fails immediately rather than leaving a supervisor answering `ping`.
 
 ## What would change this
 

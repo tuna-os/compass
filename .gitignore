@@ -55,6 +55,8 @@ BACKUP/
 # Rust
 /target
 /rune/target
+/rune/.rune
+/rune/.rune.*
 
 /build-flatpak
 /.flatpak-builder

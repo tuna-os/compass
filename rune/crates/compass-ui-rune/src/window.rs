@@ -2,9 +2,15 @@
 //! connects it to [`LauncherApp`].
 //!
 //! Rune has no placement in the middle of an output. The overlay therefore
-//! covers the output, transparent except for the card in its centre. Only what
+//! ([`Backing::Layer`]) covers the output, transparent except for the card in its centre. Only what
 //! is marked takes the pointer ([`OverlayInput::Regions`]): the card, and,
 //! where the launcher closes on a click elsewhere, everything around it too.
+//!
+//! Without layer-shell the overlay is an ordinary window
+//! ([`Backing::Toplevel`]). It is sized to the card, follows it when a dmenu
+//! list asks for another size, is shrunk to fit a small monitor, and has no
+//! HUD, as the Iced launcher's toplevel has none. The window manager may close
+//! it, which dismisses the launcher.
 //!
 //! All state lives on Rune's event thread. The engine's commands and finished
 //! futures reach it from other threads, through [`OverlayHandle::update`].
@@ -21,10 +27,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use compass_core::AppIndex;
-use compass_ui::design::{Geometry, Palette, Rgb, panel_metric};
+use compass_ui::design::{GEOMETRY, Geometry, Palette, Rgb, SHADOW_PADDING, panel_metric};
 use compass_ui::keys::{Key, KeyEvent as LauncherKey, Named};
 use compass_ui::semantics::{Document, Field, FieldKind, Form, Item};
-use compass_ui::task::Effect;
+use compass_ui::task::{Effect, Size};
 use compass_ui::window::Id;
 use compass_ui::{
     AppFlags, EngineLink, LauncherApp, Message, PanelLine, PanelModel, Question, RootBody,
@@ -36,7 +42,8 @@ use rune::tok::{Family, TextStyle};
 use rune::{
     Align, App, AppHandle, AppSpec, Availability, Color, Cx, El, ExclusiveZone, KeyEvent,
     KeyPolicy, OverlayHandle, OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec,
-    PointerPress, ScrollSpec, Side, TextEdit, Tx, WaylandLayer, col, el, row, text, text_input,
+    PointerPress, ScrollSpec, Side, TextEdit, Tx, WaylandLayer, WaylandSurface, col, el, row, text,
+    text_input,
 };
 use rune::{SecretInput, secret_input};
 
@@ -158,6 +165,12 @@ pub trait Surface: Send {
     fn after_hidden(&self, then: OnHidden);
     /// Why the surface cannot be shown, when Rune knows.
     fn failure(&self) -> Option<String>;
+    /// Asks for a window of `size` points. Only a toplevel is asked: the
+    /// layer surface covers its output.
+    fn resize(&self, size: (f32, f32));
+    /// The size in points of the monitor to fit a toplevel to, when Rune
+    /// knows one.
+    fn monitor(&self) -> Option<(f32, f32)>;
     /// Ends the process.
     fn quit(&self);
     /// Puts `pill` up over the desktop, or changes what it says. It takes
@@ -195,6 +208,27 @@ impl Surface for Window {
 
     fn failure(&self) -> Option<String> {
         self.overlay.failure()
+    }
+
+    fn resize(&self, size: (f32, f32)) {
+        self.overlay.resize(size);
+    }
+
+    fn monitor(&self) -> Option<(f32, f32)> {
+        // Rune does not say which display an overlay is on, so take the
+        // smallest: a window that fits it fits them all.
+        #[allow(clippy::cast_possible_truncation)]
+        rune::displays()
+            .into_iter()
+            .filter(|display| display.scale > 0.0)
+            .map(|display| {
+                let (width, height) = display.size;
+                (
+                    (f64::from(width) / display.scale) as f32,
+                    (f64::from(height) / display.scale) as f32,
+                )
+            })
+            .min_by(|a, b| (a.0 * a.1).total_cmp(&(b.0 * b.1)))
     }
 
     fn quit(&self) {
@@ -274,6 +308,9 @@ pub struct Launcher {
     /// Why the surface went, if that ends the process. [`run`] reads it once
     /// the event loop, which owns the launcher, has returned.
     fatal: Arc<Mutex<Option<String>>>,
+    backing: Backing,
+    /// The size last asked of a toplevel.
+    window_size: (f32, f32),
 }
 
 impl std::fmt::Debug for Launcher {
@@ -318,8 +355,8 @@ impl Launcher {
         let onboarding = flags.onboarding.clone();
         let hidden = flags.start_hidden && flags.link.is_some();
         let (app, task) = app(flags);
-        // The launcher needs a layer shell, so there is always somewhere to
-        // put the HUD.
+        // The HUD is a layer surface too; `on_backing` turns it off where
+        // there is none.
         let mut app = app.with_hud(true);
         app.first_run(onboarding, hidden);
         let mut query = TextEdit::new("");
@@ -344,10 +381,24 @@ impl Launcher {
             reveal: false,
             clipboard: None,
             fatal: Arc::default(),
+            backing: Backing::Layer,
+            window_size: launcher_options(Backing::Toplevel).1,
         };
         launcher.run(task);
         launcher.hear_assistive_technology();
         launcher
+    }
+
+    /// The launcher as drawn on `backing`, which decides whether it has a
+    /// HUD, whether its window is sized, and what its view does about a
+    /// compositor that takes the keyboard away.
+    #[must_use]
+    pub fn on_backing(mut self, backing: Backing) -> Self {
+        self.backing = backing;
+        // Without layer-shell the pill would be a window of its own, which
+        // can take the focus the user's app should get back.
+        self.app = self.app.with_hud(backing == Backing::Layer);
+        self
     }
 
     /// Passes on what assistive technology asks of the window's tree, when
@@ -416,6 +467,15 @@ impl Launcher {
         self.run(task);
     }
 
+    /// Why [`run_on`] is to end in an error, once the surface has gone.
+    #[must_use]
+    pub fn failure(&self) -> Option<String> {
+        self.fatal
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     /// The state the window draws.
     #[must_use]
     pub const fn app(&self) -> &LauncherApp {
@@ -455,6 +515,11 @@ impl Launcher {
             let task = match step {
                 Step::Deliver(message) => self.app.update(message),
                 Step::Then(task) => task,
+                Step::Do(Effect::QueryMonitorSize(id)) if self.backing == Backing::Toplevel => {
+                    let monitor = self.surface.as_ref().and_then(|surface| surface.monitor());
+                    let monitor = monitor.map(|(width, height)| Size::new(width, height));
+                    self.app.update(Message::MonitorSized(id, monitor))
+                }
                 Step::Do(effect) => {
                     self.perform(effect);
                     continue;
@@ -620,7 +685,14 @@ impl Launcher {
 
     fn perform(&mut self, effect: Effect) {
         match effect {
-            Effect::OpenWindow { id, .. } => self.open(id),
+            // A hidden window keeps its last size, so each opening says it.
+            Effect::OpenWindow { id, size } => {
+                self.resize(size);
+                self.open(id);
+            }
+            Effect::ResizeWindow(id, size) if self.window.is_some_and(|shown| shown.id == id) => {
+                self.resize(size);
+            }
             Effect::OpenHud(id) => {
                 self.hud = Some((id, None));
                 self.follow_hud();
@@ -643,10 +715,33 @@ impl Launcher {
                     surface.quit();
                 }
             }
-            // The one field always has the keyboard, a full-screen overlay
-            // needs no sizing, and the rest belong to views and surfaces that
-            // are not ported.
+            // The one field always has the keyboard, and the rest belong to
+            // views and surfaces that are not ported.
             _ => {}
+        }
+    }
+
+    /// The widest and tallest card the surface holds: a toplevel shrunk to
+    /// fit its monitor, or by a dmenu list, bounds what is drawn in it.
+    fn card_bounds(&self) -> (f32, f32) {
+        match self.backing {
+            Backing::Layer => (f32::INFINITY, f32::INFINITY),
+            Backing::Toplevel => {
+                let padding = f32::from(2 * SHADOW_PADDING);
+                (self.window_size.0 - padding, self.window_size.1 - padding)
+            }
+        }
+    }
+
+    /// Sizes a toplevel. The layer surface covers its output whatever the
+    /// card's size.
+    fn resize(&mut self, size: Size) {
+        if self.backing != Backing::Toplevel {
+            return;
+        }
+        self.window_size = (size.width, size.height);
+        if let Some(surface) = &self.surface {
+            surface.resize(self.window_size);
         }
     }
 
@@ -719,9 +814,9 @@ impl Launcher {
             });
             launcher.watch(id);
             launcher.send(Message::Opened(id));
-            // The exclusive surface has the keyboard from its first frame.
-            // Only `false` hides on focus loss, and Rune reports no loss, so
-            // this just makes the AT-SPI tree active and focused.
+            // The surface has the keyboard from its first frame. On a layer
+            // surface Rune reports no loss, so `false` never arrives there; on
+            // a toplevel `on_window_focus` tracks focus changes as they arrive.
             launcher.send(Message::WindowFocusChanged(true));
             // Sent once, so `summon_painted_ms` is not logged here: the frame
             // is already presented, and `summon_draw_ms` includes its paint.
@@ -767,19 +862,28 @@ impl Launcher {
         let Some(shown) = self.window.take() else {
             return;
         };
-        let mut reason = None;
+        let mut failure = None;
         if let Some(surface) = &self.surface {
-            reason = surface.failure();
+            failure = surface.failure();
             surface.hide();
         }
-        let reason = reason.unwrap_or_else(|| "the launcher's surface was taken away".to_owned());
-        tracing::warn!(%reason, "the launcher's surface is gone");
+        // A toplevel that goes without Rune saying why was closed by the
+        // user, through the window manager.
+        let closed = self.backing == Backing::Toplevel && failure.is_none();
+        let reason = failure.unwrap_or_else(|| "the launcher's surface was taken away".to_owned());
+        if closed {
+            tracing::debug!("the launcher's window was closed");
+        } else {
+            tracing::warn!(%reason, "the launcher's surface is gone");
+        }
         if self.link.is_none() {
             // Nothing could show it again.
-            self.fatal
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get_or_insert(reason);
+            if !closed {
+                self.fatal
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .get_or_insert(reason);
+            }
             if let Some(surface) = &self.surface {
                 surface.quit();
             }
@@ -939,7 +1043,9 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
     };
     let (card_width, card_max_height) = app.card_size();
     #[allow(clippy::cast_precision_loss)]
-    let (card_width, card_max_height) = (card_width as f32, card_max_height as f32);
+    let (most_width, most_height) = launcher.card_bounds();
+    let card_width = (card_width as f32).min(most_width);
+    let card_max_height = (card_max_height as f32).min(most_height);
     let room = card_max_height
         - 2.0 * f32::from(geometry.card_padding)
         - f32::from(geometry.field_height)
@@ -1001,6 +1107,17 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
         .center()
         .child(card)
         .children(floating);
+    // A toplevel is not held by an exclusive grab, so the compositor tells
+    // the launcher when the user went elsewhere. Both the loss and the gain
+    // are passed on: `Toggle` has to know the window was focused again.
+    let around = if launcher.backing == Backing::Toplevel {
+        around.on_window_focus(|launcher: &mut Launcher, focused: bool, tx: &mut Tx| {
+            launcher.send(Message::WindowFocusChanged(focused));
+            launcher.finish(tx);
+        })
+    } else {
+        around
+    };
     if !app.closes_on_focus_loss() {
         return around;
     }
@@ -1759,7 +1876,7 @@ fn panel(launcher: &Launcher, model: PanelModel, palette: &Palette, geometry: &G
                 list = list.child(notice("No actions", palette, geometry));
             }
             shell.child(filter).child(
-                list.max_h(f32::from(geometry.card_max_height) / 2.0)
+                list.max_h(f32::from(geometry.card_max_height).min(launcher.card_bounds().1) / 2.0)
                     .scroll(ScrollSpec {
                         stick_bottom: false,
                     }),
@@ -1960,7 +2077,95 @@ pub(crate) fn color(rgb: Rgb) -> Color {
     }
 }
 
+/// What the launcher's overlay is drawn on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Backing {
+    /// A full-screen wlr-layer-shell surface, transparent but for the card.
+    #[default]
+    Layer,
+    /// The overlay's xdg toplevel fallback, for a compositor without
+    /// layer-shell (GNOME). The protocol gives a toplevel no position and no
+    /// pass-through, so it is a window just big enough for the card and its
+    /// shadow, and the compositor places it.
+    Toplevel,
+}
+
+/// The launcher overlay's options and size on `backing`.
+///
+/// A pure function so that a test can read what the compositor will be asked
+/// for. The layer surface sizes itself to the output, so its size is zero. A
+/// toplevel's size is the one it starts with: the state resizes it.
+#[must_use]
+pub fn launcher_options(backing: Backing) -> (OverlayOptions, (f32, f32)) {
+    match backing {
+        Backing::Layer => (
+            OverlayOptions {
+                placement: Some(OverlayPlacement::FullScreen),
+                keys: KeyPolicy::Exclusive,
+                input: OverlayInput::Regions,
+                ..OverlayOptions::default()
+            },
+            (0.0, 0.0),
+        ),
+        Backing::Toplevel => (
+            OverlayOptions {
+                placement: None,
+                keys: KeyPolicy::Exclusive,
+                input: OverlayInput::All,
+                ..OverlayOptions::default()
+            },
+            (
+                f32::from(GEOMETRY.card_width + 2 * SHADOW_PADDING),
+                f32::from(GEOMETRY.card_max_height + 2 * SHADOW_PADDING),
+            ),
+        ),
+    }
+}
+
+/// The Wayland surface role requested for `backing`.
+#[must_use]
+pub const fn wayland_surface(backing: Backing) -> WaylandSurface {
+    match backing {
+        Backing::Layer => WaylandSurface::Layer,
+        Backing::Toplevel => WaylandSurface::Toplevel,
+    }
+}
+
+/// The launcher's overlay on `backing`, as [`run_on`] asks Rune for it.
+fn overlay_spec(backing: Backing) -> OverlaySpec<Launcher> {
+    let (options, size) = launcher_options(backing);
+    let spec = OverlaySpec::new(NAMESPACE, size, view)
+        .options(options)
+        .wayland(wayland_surface(backing))
+        .wayland_layer(WaylandLayer::Top)
+        .exclusive_zone(ExclusiveZone::None)
+        .on_key(on_key)
+        .on_availability(|launcher, availability, _| {
+            if availability == Availability::Unavailable {
+                launcher.surface_lost();
+            }
+        });
+    match backing {
+        Backing::Layer => spec,
+        // Each opening fits the window to `rune::displays()`, which Rune
+        // reads again only while something asks to hear of changes. There is
+        // nothing to do on hearing of one.
+        Backing::Toplevel => spec.on_displays(|_, _, _, _| {}),
+    }
+}
+
 /// Runs the resident launcher on a layer surface until it is told to end.
+///
+/// See [`run_on`] for the errors.
+///
+/// # Errors
+///
+/// As [`run_on`].
+pub fn run(flags: AppFlags) -> Result<(), RunError> {
+    run_on(flags, Backing::Layer)
+}
+
+/// Runs the resident launcher on `backing` until it is told to end.
 ///
 /// # Errors
 ///
@@ -1968,7 +2173,7 @@ pub(crate) fn color(rgb: Rgb) -> Color {
 /// [`RunError::Stopped`] when it fails under a running launcher, as when the
 /// connection to the compositor is lost, or when a launcher without an engine
 /// loses its surface.
-pub fn run(flags: AppFlags) -> Result<(), RunError> {
+pub fn run_on(flags: AppFlags, backing: Backing) -> Result<(), RunError> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -1994,25 +2199,13 @@ pub fn run(flags: AppFlags) -> Result<(), RunError> {
     };
     let link = flags.link.clone();
     let start_hidden = flags.start_hidden;
-    let launcher = Launcher::new(flags, runtime.handle().clone(), post);
+    let launcher = Launcher::new(flags, runtime.handle().clone(), post).on_backing(backing);
     let fatal = Arc::clone(&launcher.fatal);
-    let overlay_spec = OverlaySpec::new(NAMESPACE, (0.0, 0.0), view)
-        .options(OverlayOptions {
-            placement: Some(OverlayPlacement::FullScreen),
-            keys: KeyPolicy::Exclusive,
-            input: OverlayInput::Regions,
-            ..OverlayOptions::default()
-        })
-        .wayland_layer(WaylandLayer::Top)
-        .exclusive_zone(ExclusiveZone::None)
-        .on_key(on_key)
-        .on_availability(|launcher, availability, _| {
-            if availability == Availability::Unavailable {
-                launcher.surface_lost();
-            }
-        });
+    let overlay_spec = overlay_spec(backing);
 
-    // The process's arguments are `compass`'s, not Rune's.
+    // The process's arguments are `compass`'s, not Rune's. Setting the app id
+    // lets Rune's toplevel fallback carry `org.tunaos.compass` on Wayland.
+    rune::set_app_id(compass_ui::APP_ID);
     let mut app = App::new(AppSpec::new("Compass", (1.0, 1.0), || (), |(), _| el()))
         .args([])
         .windowless();
@@ -2096,4 +2289,44 @@ fn follow_engine(link: &EngineLink, overlay: OverlayHandle<Launcher>) -> std::io
             overlay.update(|launcher, _| launcher.send(Message::EngineDisconnected));
         })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_layer_launcher_covers_the_output_and_passes_clicks_through() {
+        let (options, size) = launcher_options(Backing::Layer);
+        assert_eq!(options.placement, Some(OverlayPlacement::FullScreen));
+        assert_eq!(options.input, OverlayInput::Regions);
+        assert_eq!(options.keys, KeyPolicy::Exclusive);
+        assert_eq!(size, (0.0, 0.0));
+    }
+
+    #[test]
+    fn the_toplevel_launcher_is_a_card_sized_window_that_takes_every_click() {
+        let (options, (width, height)) = launcher_options(Backing::Toplevel);
+        assert_eq!(options.placement, None, "a toplevel cannot be placed");
+        assert_eq!(options.input, OverlayInput::All, "it cannot pass clicks");
+        assert_eq!(options.keys, KeyPolicy::Exclusive);
+        let padding = f32::from(2 * SHADOW_PADDING);
+        assert_eq!(width, f32::from(GEOMETRY.card_width) + padding);
+        assert_eq!(height, f32::from(GEOMETRY.card_max_height) + padding);
+        assert!(width > 0.0 && height > 0.0);
+    }
+
+    /// Rune re-reads its display list only while something asks to hear of
+    /// changes. Without that, a resident launcher fits its toplevel to the
+    /// monitors it started with.
+    #[test]
+    fn the_toplevel_launcher_keeps_runes_display_list_current() {
+        assert!(overlay_spec(Backing::Toplevel).on_displays.is_some());
+    }
+
+    #[test]
+    fn the_wayland_surface_role_follows_the_backing() {
+        assert_eq!(wayland_surface(Backing::Layer), WaylandSurface::Layer);
+        assert_eq!(wayland_surface(Backing::Toplevel), WaylandSurface::Toplevel);
+    }
 }

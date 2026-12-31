@@ -16,10 +16,9 @@
 # only ever passed is indistinguishable from one that checks nothing.
 #
 # COMPASS_FRONT_END=rune says the binary is `compass-rune` (rune/, ADR-0025).
-# It passes the same gates, and a fifth: when the output it is on is removed,
-# one toggle brings it back on another. Its control is another one: it draws no
-# toplevel yet, so with COMPASS_LAYER_SHELL=0 it must refuse to start and say
-# why.
+# It passes the same gates (including the COMPASS_LAYER_SHELL=0 xdg_toplevel
+# control directly on Sway's socket), and a fifth: when the output it is on is
+# removed, one toggle brings it back on another.
 #
 # Usage: [COMPASS_FRONT_END=iced|rune] scripts/wlroots/launcher-on-sway.sh [path/to/compass]
 # Needs: sway, grim, swaymsg, python3; wtype for gate 4. Sway renders with
@@ -129,13 +128,14 @@ quiet() { "$@" >/dev/null 2>&1; }
 shown() { [ "$(covered)" != "0.000" ]; }
 hidden() { [ "$(covered)" = "0.000" ]; }
 
-run_session() { # run_session <label> <expect layer: yes|no>
-  local label=$1 expect_layer=$2 socket="$work/$1.sock"
+run_session() { # run_session <label> <expect layer: yes|no> [wayland_display]
+  local label=$1 expect_layer=$2 ui_display=${3:-$WAYLAND_DISPLAY} socket="$work/$1.sock"
   RUST_LOG=${RUST_LOG:-info} "$COMPASS" --socket "$socket" serve --no-hotkey \
     >"$work/$label-engine.log" 2>&1 &
   local engine=$!; pids+=("$engine")
   wait_for "engine" quiet "$COMPASS" --socket "$socket" ping
-  COMPASS_NO_ONBOARDING=1 RUST_LOG=${RUST_LOG:-info} "$COMPASS" --socket "$socket" ui >"$work/$label-ui.log" 2>&1 &
+  COMPASS_NO_ONBOARDING=1 RUST_LOG=${RUST_LOG:-info} WAYLAND_DISPLAY="$ui_display" \
+    "$COMPASS" --socket "$socket" ui >"$work/$label-ui.log" 2>&1 &
   local ui=$!; pids+=("$ui")
 
   hidden || { echo "[$label] the output is not empty before the launcher" >&2; return 1; }
@@ -182,7 +182,9 @@ run_session() { # run_session <label> <expect layer: yes|no>
   wait_for "[$label] shown after second toggle" shown
   echo "[$label] gate 3: toggle hid and re-showed it"
 
-  if [ "$FRONT_END" = rune ]; then unplug_output "$label" "$socket"; fi
+  if [ "$FRONT_END" = rune ] && [ "$expect_layer" = yes ]; then
+    unplug_output "$label" "$socket"
+  fi
 
   "$COMPASS" --socket "$socket" shutdown >/dev/null 2>&1 || true
   kill "$ui" "$engine" 2>/dev/null || true
@@ -208,25 +210,17 @@ unplug_output() { # unplug_output <label> <socket>
   echo "[$label] gate 5: its output removed, one toggle brought it back"
 }
 
-refuses_without_layer_shell() {
-  local log="$work/no-layer-shell.log" status=0
-  # No engine listens on this socket: the launcher would run undriven.
-  COMPASS_LAYER_SHELL=0 COMPASS_NO_ONBOARDING=1 timeout "$WAIT_S" \
-    "$COMPASS" --socket "$work/none.sock" ui >"$log" 2>&1 || status=$?
-  [ "$status" = 1 ] && grep -q "needs a compositor with wlr-layer-shell" "$log" ||
-    { cat "$log" >&2; echo "without a layer shell: exit $status, not a clear refusal" >&2; return 1; }
-  echo "[no-layer-shell] refused to start, and said why"
-}
-
 run_session layer yes
 if [ "$FRONT_END" = rune ]; then
+  COMPASS_LAYER_SHELL=0 run_session toplevel no
   # Rune leaves out what its build cannot paint, with only this warning.
-  if grep "skipped unsupported primitive" "$work/layer-ui.log" >&2; then
-    echo "the Rune launcher did not draw all of its view" >&2
-    exit 1
-  fi
-  refuses_without_layer_shell
-  echo "PASS: the Rune launcher is a layer surface on Sway"
+  for log in "$work/layer-ui.log" "$work/toplevel-ui.log"; do
+    if grep "skipped unsupported primitive" "$log" >&2; then
+      echo "the Rune launcher did not draw all of its view" >&2
+      exit 1
+    fi
+  done
+  echo "PASS: the Rune launcher is a layer surface on Sway, and the control can tell the difference"
   exit 0
 fi
 COMPASS_LAYER_SHELL=0 run_session toplevel no

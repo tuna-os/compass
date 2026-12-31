@@ -7,7 +7,7 @@
 
 use std::process::ExitCode;
 
-use anyhow::bail;
+use compass_ui_rune::Backing;
 use compass_wayland::SurfaceKind;
 
 fn main() -> ExitCode {
@@ -15,15 +15,34 @@ fn main() -> ExitCode {
 }
 
 fn present(flags: compass_ui::AppFlags, surface: SurfaceKind) -> anyhow::Result<()> {
+    let backing = backing_for(surface);
     match surface {
         SurfaceKind::LayerShell => {
             tracing::info!("presenting the Rune launcher as a wlr-layer-shell surface");
-            compass_ui_rune::run(flags)?;
-            Ok(())
         }
-        SurfaceKind::XdgToplevel => bail!(
-            "the Rune launcher needs a compositor with wlr-layer-shell, and this session has none \
-             for it; GNOME is not supported yet. Use the default `compass` instead"
-        ),
+        SurfaceKind::XdgToplevel => {
+            tracing::info!("presenting the Rune launcher as an xdg toplevel");
+        }
+    }
+    compass_ui_rune::run_on(flags, backing)?;
+    Ok(())
+}
+
+/// What the launcher is drawn on for the surface the compositor offers.
+const fn backing_for(surface: SurfaceKind) -> Backing {
+    match surface {
+        SurfaceKind::LayerShell => Backing::Layer,
+        SurfaceKind::XdgToplevel => Backing::Toplevel,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_compositor_without_layer_shell_gets_the_toplevel_fallback() {
+        assert_eq!(backing_for(SurfaceKind::XdgToplevel), Backing::Toplevel);
+        assert_eq!(backing_for(SurfaceKind::LayerShell), Backing::Layer);
     }
 }

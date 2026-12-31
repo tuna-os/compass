@@ -8,8 +8,9 @@
 //! says so.
 //!
 //! As `compass-ui` does, this crate knows neither sockets nor compositors. The
-//! binary hands it the [`compass_ui::AppFlags`] it would hand Iced, and has
-//! checked that there is a layer shell to draw on.
+//! binary hands it the [`compass_ui::AppFlags`] it would hand Iced, and says
+//! whether to draw on a layer surface or on the overlay's toplevel fallback
+//! ([`Backing`]).
 
 #![deny(missing_docs)]
 
@@ -18,4 +19,4 @@ mod pictures;
 pub mod tasks;
 pub mod window;
 
-pub use window::run;
+pub use window::{Backing, launcher_options, run, run_on, wayland_surface};
