@@ -1303,6 +1303,7 @@ version = "0.0.0"
 dependencies = [
  "accesskit",
  "compass-core",
+ "compass-extension-api",
  "compass-platform",
  "compass-ui",
  "futures-util",

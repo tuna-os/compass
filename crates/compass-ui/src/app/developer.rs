@@ -130,6 +130,7 @@ impl LauncherApp {
         blocks.push(Block {
             text: developer_page::CREATED_HINT.to_owned(),
             heading: None,
+            ..Block::default()
         });
         PageSemantics {
             body: Body::Document(Document {
@@ -163,6 +164,7 @@ mod tests {
             Some(&Block {
                 text: "Extension successfully created".to_owned(),
                 heading: Some(1),
+                ..Block::default()
             })
         );
         assert!(

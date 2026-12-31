@@ -484,6 +484,7 @@ impl LauncherApp {
                 Some(crate::semantics::Block {
                     text: sample.clone(),
                     heading,
+                    ..Default::default()
                 })
             })
             .collect();
@@ -577,6 +578,7 @@ mod tests {
         let block = |text: &str, heading| Block {
             text: text.into(),
             heading,
+            ..Block::default()
         };
         assert_eq!(
             document.blocks,

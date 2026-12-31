@@ -251,6 +251,7 @@ fn a_store_intro_is_read_as_its_text_then_its_keys() {
         Some(&Block {
             text: "Welcome to the Raycast Extension Store".to_owned(),
             heading: Some(1),
+            ..Block::default()
         })
     );
     assert_eq!(

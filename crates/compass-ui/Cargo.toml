@@ -70,6 +70,7 @@ iced_layershell = { version = "0.19", default-features = false }
 
 [dev-dependencies]
 tempfile.workspace = true
+proptest.workspace = true
 insta.workspace = true
 # Renders `view()` headlessly, which nothing else in the workspace can do.
 # See `tests/view.rs` for why that gap mattered.

@@ -50,7 +50,6 @@ LEGACY_EXCEPTIONS = frozenset(
         "compass-sandbox",
         "compass-script",
         "compass-testkit",
-        "compass-ui",
         "compass-worker-host",
     }
 )
