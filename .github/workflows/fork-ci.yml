@@ -23,6 +23,7 @@ defaults:
 jobs:
   app:
     name: App (Blood, Linux x64)
+    needs: engine
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -84,6 +85,44 @@ jobs:
       - name: Blood tests
         run: bash scripts/test.sh
 
+      - name: Build the app
+        run: SWITCHBLADE_RUN_TESTS=0 bash scripts/build-linux.sh -o "$RUNNER_TEMP/app"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: compass-engine
+          path: ${{ runner.temp }}/engine-bin
+
+      - name: The engine's commands show up in the app's search
+        run: |
+          chmod +x "$RUNNER_TEMP/engine-bin/compass"
+          sudo apt-get install -y -q dbus
+          export HOME="$RUNNER_TEMP/bridge-home" XDG_RUNTIME_DIR="$RUNNER_TEMP/bridge-run"
+          mkdir -p "$HOME" "$XDG_RUNTIME_DIR" "$SWITCHBLADE_HOME/config/providers.d"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          dbus-run-session -- bash -euo pipefail -c '
+            engine="$RUNNER_TEMP/engine-bin/compass"
+            sock="$XDG_RUNTIME_DIR/engine.sock"
+            ctl="$XDG_RUNTIME_DIR/app.sock"
+            pack="$SWITCHBLADE_HOME/config/providers.d/compass.toml"
+            "$engine" --socket "$sock" serve --no-hotkey &
+            for i in $(seq 1 60); do
+              "$engine" --socket "$sock" ping 2>/dev/null && break
+              sleep 1
+            done
+            "$engine" --socket "$sock" cmd ls --switchblade-pack > "$pack"
+            "$RUNNER_TEMP/app" ext validate "$pack" --json
+            "$RUNNER_TEMP/app" --headless-daemon --socket "$ctl" &
+            for i in $(seq 1 60); do
+              "$RUNNER_TEMP/app" ctl --socket "$ctl" inspect >/dev/null 2>&1 && break
+              sleep 1
+            done
+            "$RUNNER_TEMP/app" ctl --socket "$ctl" search "clipboard history" | tee "$HOME/search.json"
+            grep -q "Clipboard History" "$HOME/search.json"
+            "$RUNNER_TEMP/app" ctl --socket "$ctl" quit
+            "$engine" --socket "$sock" shutdown
+            wait'
+
   engine:
     name: Engine (Rust)
     runs-on: ubuntu-24.04
@@ -99,8 +138,14 @@ jobs:
       - name: Install the xkbcommon headers
         run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev
 
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
       - name: Build the engine
         run: cargo build --locked -p compass
+
+      - name: Test the command pack
+        run: cargo test --locked -p compass --lib switchblade_pack
 
       # The plan keeps the engine as a helper behind the new app, so it has to
       # run and answer with no launcher window.
@@ -121,3 +166,9 @@ jobs:
             head -n 40 "$HOME/commands.json"
             target/debug/compass --socket "$sock" shutdown
             wait'
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: compass-engine
+          path: engine/target/debug/compass
+          retention-days: 3

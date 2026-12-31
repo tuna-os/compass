@@ -72,6 +72,7 @@ pub mod snippets;
 pub mod spike;
 pub mod stores;
 pub mod supervise;
+pub mod switchblade_pack;
 pub mod tray_host;
 pub mod tray_icon;
 pub mod typography;

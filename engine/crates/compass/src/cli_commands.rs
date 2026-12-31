@@ -93,7 +93,10 @@ pub async fn server(
 /// When the engine cannot be reached or refuses.
 pub async fn cmd(socket: &SocketPath, command: CmdCommand) -> Result<ExitCode> {
     match command {
-        CmdCommand::Ls { json } => {
+        CmdCommand::Ls {
+            json,
+            switchblade_pack,
+        } => {
             let commands = match ipc::send(socket, Request::ListCommands)
                 .await
                 .context("Failed to list commands")?
@@ -101,7 +104,13 @@ pub async fn cmd(socket: &SocketPath, command: CmdCommand) -> Result<ExitCode> {
                 Response::Commands { commands } => commands,
                 other => bail!("unexpected answer from the engine: {other:?}"),
             };
-            if json {
+            if switchblade_pack {
+                let program = std::env::current_exe().context("Failed to find compass")?;
+                print!(
+                    "{}",
+                    crate::switchblade_pack::render(&commands, &program.to_string_lossy())
+                );
+            } else if json {
                 println!("{}", serde_json::to_string_pretty(&commands)?);
             } else {
                 for command in &commands {

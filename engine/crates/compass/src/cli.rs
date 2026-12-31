@@ -462,6 +462,11 @@ pub enum CmdCommand {
         /// Output command list as json.
         #[arg(short, long)]
         json: bool,
+
+        /// Print the commands as a Switchblade command pack, to save under
+        /// `providers.d/`. Applications are left out.
+        #[arg(long, conflicts_with = "json")]
+        switchblade_pack: bool,
     },
     /// Launch a command.
     Launch {
@@ -1114,7 +1119,10 @@ mod tests {
         );
         assert_eq!(
             parse(&["compass", "command", "list", "-j"]).command,
-            Command::Cmd(CmdCommand::Ls { json: true })
+            Command::Cmd(CmdCommand::Ls {
+                json: true,
+                switchblade_pack: false
+            })
         );
         assert_eq!(
             parse(&[
