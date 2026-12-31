@@ -5,8 +5,9 @@
 # passed on the commit it would release, and only when it runs at all. While
 # main is red, or while no workflow starts, a merged security fix waits and
 # nothing says so: the AppImage, the Flatpak and the Homebrew formula all come
-# from a release. This check is the reminder. It reads commit titles and tags,
-# and it does not release anything.
+# from a release. This check is the reminder. It reads commit titles and
+# messages, tags, and the `security` label on merged pull requests and the
+# issues they closed, and it does not release anything.
 #
 # The script and its tests live in tuna-os/gtk-office-suite (tools/release),
 # where the check was accepted for every publishing repository
@@ -32,6 +33,11 @@ jobs:
     name: security fixes waiting for a release
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # --github-label reads merged pull requests and the issues they closed.
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
     steps:
       - uses: actions/checkout@v4.4.0
         with:
@@ -44,7 +50,7 @@ jobs:
         uses: actions/checkout@v4.4.0
         with:
           repository: tuna-os/gtk-office-suite
-          ref: b0bff11b87e0166f70fcdc1d56ae620f90258675
+          ref: c5ffc479983b078915b6ac277ca9d60d323642bd
           path: .release-check
           sparse-checkout: tools/release
           persist-credentials: false
@@ -55,14 +61,22 @@ jobs:
         # (RUSTSEC-, GHSA-, CVE-). A title that starts with `harden` counts
         # too: that is how the fixes from the private advisory route are
         # titled. An ignore added to deny.toml changes no shipped code and does
-        # not count.
+        # not count. A `Security-Fix: yes` line in the commit message counts,
+        # and so does a merged pull request that has the `security` label or
+        # closed an issue with it, whatever its title.
         #
         # Only commits that change what a release ships count, because
-        # nothing else makes Auto release cut one. The paths are those of
+        # nothing else makes Auto release cut one. The path filter is crates,
+        # src/typescript, extensions, figura, packaging (without
+        # packaging/homebrew), extra, Cargo.toml, Cargo.lock and
+        # rust-toolchain.toml. These are the paths of
         # SHIPPED_PREFIXES and SHIPPED_FILES in scripts/ci/release-due.py,
         # without the Homebrew formula; keep the two in step.
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           python3 .release-check/tools/release/check_unreleased_security_fixes.py \
+            --github-label security \
             --subject '^(fix\((security|sandbox)\)|harden[ (:]|(fix|deps)(\([a-z0-9-]+\))?: .*(RUSTSEC|GHSA|CVE)-[0-9a-z])' \
             --path crates --path src/typescript --path extensions --path figura \
             --path packaging --path extra \

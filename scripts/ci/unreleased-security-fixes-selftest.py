@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression test for the unreleased-security-fixes workflow's subject rule."""
+"""Regression test for the unreleased-security-fixes workflow's wiring."""
 
 from __future__ import annotations
 
@@ -24,6 +24,21 @@ class UnreleasedSecurityFixSubjectTests(unittest.TestCase):
 
         self.assertIsNotNone(pattern.search("harden extension open and authorize targets (#536)"))
         self.assertIsNone(pattern.search("hardening extension open and authorize targets (#536)"))
+
+class UnreleasedSecurityFixLabelTests(unittest.TestCase):
+    def test_labelled_fixes_are_counted_with_read_only_access(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+
+        self.assertIn("ref: c5ffc479983b078915b6ac277ca9d60d323642bd\n", workflow)
+        self.assertRegex(workflow, r"(?m)^\s+--github-label security\b")
+        self.assertIn(
+            "    permissions:\n"
+            "      contents: read\n"
+            "      pull-requests: read\n"
+            "      issues: read\n",
+            workflow,
+        )
+        self.assertRegex(workflow, r"(?m)^\s+GH_TOKEN: \$\{\{ github\.token \}\}$")
 
 
 if __name__ == "__main__":
