@@ -156,6 +156,33 @@ The earlier head-to-head ping measurement, over persistent sockets, is in
 [HEAD-TO-HEAD.md](./HEAD-TO-HEAD.md). Compass answered in 8.6–17.4 µs and upstream in 20.7–37.4 µs
 (median).
 
+## Summon on headless Mutter: commit 95a2553
+
+Compass only, from Tier 2 run 52859044736, the pull request run of
+[#679](https://github.com/tuna-os/compass/pull/679) (head `95a2553`, merged as `887d335b8`;
+artifacts `flatpak-probe-logs-gnome50` and `flatpak-probe-logs-gnome51`, `tier2-session.log`).
+**These are not GPU or GNOME Shell figures.**
+
+Machine: GitHub hosted `ubuntu-24.04` runner, a Fedora container, headless Mutter (50.7 and 51.2,
+"surfaceless renderer without GPU") without GNOME Shell, and the Flatpak bundle. The artifacts
+record no CPU, and the logs do not say which renderer the launcher used.
+
+Method: the loop in [`scripts/tier2/session.sh`](../../scripts/tier2/session.sh), 50 times `show`,
+1 s rest, `hide`, 0.3 s rest. Only the loop's summons are counted, not the ones before it or in the
+later `instance` pass. p50 and p95 are nearest-rank, as the script computes them.
+
+| GNOME (Fedora) | Figure | Samples | p50 | p95 |
+|---|---|---:|---:|---:|
+| 50 (44) | `summon_draw_ms` | 50 | 146 ms | 164 ms |
+| 50 (44) | `summon_painted_ms` | 50 | 181 ms | 191 ms |
+| 51 (45) | `summon_draw_ms` | 50 | 155 ms | 158 ms |
+| 51 (45) | `summon_painted_ms` | 50 | 175 ms | 181 ms |
+
+Both figures are timed inside the launcher from the engine's `Show`: `summon_draw_ms` to the first
+redraw request and `summon_painted_ms` to the redraw request after that one, so the first paint and
+present are inside it. Both are floors: neither is compositor presentation or photons, and neither
+includes the client. They are therefore not comparable with the screenshot timings under Sway below.
+
 ## Summon on Sway with llvmpipe: commit 70ddeef27
 
 Compass only, from the `perf.yaml` artifact
@@ -293,10 +320,11 @@ missing warning; the logs do not positively record that the scan was skipped.
   will come from.
 - **The same run on a GPU and on GNOME** (Mutter, portals, the Shell extension). Everything above
   used llvmpipe on wlroots. The VM tier boots GNOME but does not time upstream.
-- **Summon latency on a GPU and GNOME**, and **upstream's** on any machine. Compass's is timed on
-  Sway with llvmpipe by every run (`report.json`, `summon`); one run is quoted
-  [above](#summon-on-sway-with-llvmpipe-commit-70ddeef27), and the comparison for #657 under
-  [Summon before and after](#summon-before-and-after-2026-12-29-compass-only).
+- **Summon latency on a GPU and a full GNOME session**, and **upstream's** on any machine.
+  Compass's is recorded on [headless Mutter without a GPU](#summon-on-headless-mutter-commit-95a2553)
+  and timed on Sway with llvmpipe by every `perf.yaml` run (`report.json`, `summon`); one Sway run
+  is quoted [above](#summon-on-sway-with-llvmpipe-commit-70ddeef27), and the comparison for #657
+  under [Summon before and after](#summon-before-and-after-2026-12-29-compass-only).
 - **Peak memory with extensions running**, for both. Neither engine ran TypeScript extensions.
 - **Root search over IPC on the same index**. Unmodified upstream has no `rootQuery` endpoint;
   [HEAD-TO-HEAD.md](./HEAD-TO-HEAD.md) has the instrumented-build route.
