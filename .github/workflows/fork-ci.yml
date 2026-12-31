@@ -133,3 +133,53 @@ jobs:
             kill "$xvfb"
             "$engine" --socket "$sock" shutdown
             wait'
+
+  engine:
+    name: Engine (Rust)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the xkbcommon headers
+        run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Build the engine
+        run: cargo build --locked -p compass
+
+      - name: Test the command pack
+        run: cargo test --locked -p compass --lib switchblade_pack
+
+      # The plan keeps the engine as a helper behind the new app, so it has to
+      # run and answer with no launcher window.
+      - name: Engine answers without a window
+        run: |
+          export HOME="$RUNNER_TEMP/engine-home" XDG_RUNTIME_DIR="$RUNNER_TEMP/engine-run"
+          mkdir -p "$HOME" "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          dbus-run-session -- bash -euo pipefail -c '
+            sock="$XDG_RUNTIME_DIR/engine.sock"
+            target/debug/compass --socket "$sock" serve --no-hotkey &
+            for i in $(seq 1 60); do
+              target/debug/compass --socket "$sock" ping && break
+              sleep 1
+            done
+            target/debug/compass --socket "$sock" cmd ls --json > "$HOME/commands.json"
+            test -s "$HOME/commands.json"
+            head -n 40 "$HOME/commands.json"
+            target/debug/compass --socket "$sock" shutdown
+            wait'
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: compass-engine
+          path: engine/target/debug/compass
+          retention-days: 3
