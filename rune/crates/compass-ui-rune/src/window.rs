@@ -9,7 +9,8 @@
 //! Without layer-shell the overlay is an ordinary window
 //! ([`Backing::Toplevel`]). It is sized to the card, follows it when a dmenu
 //! list asks for another size, is shrunk to fit a small monitor, and has no
-//! HUD, as the Iced launcher's toplevel has none.
+//! HUD, as the Iced launcher's toplevel has none. The window manager may close
+//! it, which dismisses the launcher.
 //!
 //! All state lives on Rune's event thread. The engine's commands and finished
 //! futures reach it from other threads, through [`OverlayHandle::update`].
@@ -466,6 +467,15 @@ impl Launcher {
         self.run(task);
     }
 
+    /// Why [`run_on`] is to end in an error, once the surface has gone.
+    #[must_use]
+    pub fn failure(&self) -> Option<String> {
+        self.fatal
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     /// The state the window draws.
     #[must_use]
     pub const fn app(&self) -> &LauncherApp {
@@ -852,19 +862,28 @@ impl Launcher {
         let Some(shown) = self.window.take() else {
             return;
         };
-        let mut reason = None;
+        let mut failure = None;
         if let Some(surface) = &self.surface {
-            reason = surface.failure();
+            failure = surface.failure();
             surface.hide();
         }
-        let reason = reason.unwrap_or_else(|| "the launcher's surface was taken away".to_owned());
-        tracing::warn!(%reason, "the launcher's surface is gone");
+        // A toplevel that goes without Rune saying why was closed by the
+        // user, through the window manager.
+        let closed = self.backing == Backing::Toplevel && failure.is_none();
+        let reason = failure.unwrap_or_else(|| "the launcher's surface was taken away".to_owned());
+        if closed {
+            tracing::debug!("the launcher's window was closed");
+        } else {
+            tracing::warn!(%reason, "the launcher's surface is gone");
+        }
         if self.link.is_none() {
             // Nothing could show it again.
-            self.fatal
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get_or_insert(reason);
+            if !closed {
+                self.fatal
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .get_or_insert(reason);
+            }
             if let Some(surface) = &self.surface {
                 surface.quit();
             }
@@ -2112,6 +2131,29 @@ pub const fn wayland_surface(backing: Backing) -> WaylandSurface {
     }
 }
 
+/// The launcher's overlay on `backing`, as [`run_on`] asks Rune for it.
+fn overlay_spec(backing: Backing) -> OverlaySpec<Launcher> {
+    let (options, size) = launcher_options(backing);
+    let spec = OverlaySpec::new(NAMESPACE, size, view)
+        .options(options)
+        .wayland(wayland_surface(backing))
+        .wayland_layer(WaylandLayer::Top)
+        .exclusive_zone(ExclusiveZone::None)
+        .on_key(on_key)
+        .on_availability(|launcher, availability, _| {
+            if availability == Availability::Unavailable {
+                launcher.surface_lost();
+            }
+        });
+    match backing {
+        Backing::Layer => spec,
+        // Each opening fits the window to `rune::displays()`, which Rune
+        // reads again only while something asks to hear of changes. There is
+        // nothing to do on hearing of one.
+        Backing::Toplevel => spec.on_displays(|_, _, _, _| {}),
+    }
+}
+
 /// Runs the resident launcher on a layer surface until it is told to end.
 ///
 /// See [`run_on`] for the errors.
@@ -2159,18 +2201,7 @@ pub fn run_on(flags: AppFlags, backing: Backing) -> Result<(), RunError> {
     let start_hidden = flags.start_hidden;
     let launcher = Launcher::new(flags, runtime.handle().clone(), post).on_backing(backing);
     let fatal = Arc::clone(&launcher.fatal);
-    let (options, size) = launcher_options(backing);
-    let overlay_spec = OverlaySpec::new(NAMESPACE, size, view)
-        .options(options)
-        .wayland(wayland_surface(backing))
-        .wayland_layer(WaylandLayer::Top)
-        .exclusive_zone(ExclusiveZone::None)
-        .on_key(on_key)
-        .on_availability(|launcher, availability, _| {
-            if availability == Availability::Unavailable {
-                launcher.surface_lost();
-            }
-        });
+    let overlay_spec = overlay_spec(backing);
 
     // The process's arguments are `compass`'s, not Rune's. Setting the app id
     // lets Rune's toplevel fallback carry `org.tunaos.compass` on Wayland.
@@ -2283,6 +2314,14 @@ mod tests {
         assert_eq!(width, f32::from(GEOMETRY.card_width) + padding);
         assert_eq!(height, f32::from(GEOMETRY.card_max_height) + padding);
         assert!(width > 0.0 && height > 0.0);
+    }
+
+    /// Rune re-reads its display list only while something asks to hear of
+    /// changes. Without that, a resident launcher fits its toplevel to the
+    /// monitors it started with.
+    #[test]
+    fn the_toplevel_launcher_keeps_runes_display_list_current() {
+        assert!(overlay_spec(Backing::Toplevel).on_displays.is_some());
     }
 
     #[test]

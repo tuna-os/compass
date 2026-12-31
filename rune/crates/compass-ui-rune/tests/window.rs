@@ -741,3 +741,38 @@ fn the_action_panel_stays_inside_a_small_toplevel_window() {
     let [_, y, _, height] = rect(&world, PANEL);
     assert!(y >= 0.0 && y + height <= size.1, "{y} {height} in {size:?}");
 }
+
+/// Takes the window away as the window manager's close request does, once a
+/// frame of it is on screen.
+fn close_the_window(world: &mut World) {
+    world.compositor.catch_up(&mut world.runtime.state);
+    world.compositor.overlay().gone();
+    world.compositor.catch_up(&mut world.runtime.state);
+}
+
+#[test]
+fn a_closed_toplevel_is_hidden_and_one_toggle_brings_it_back() {
+    let mut world = World::driven_on(AppFlags::default(), true, Backing::Toplevel);
+    world.runtime.state.command(UiCommand::Show);
+    world.until("shown", |world| world.runtime.state.app().is_visible());
+    close_the_window(&mut world);
+    assert!(!world.runtime.state.app().is_visible());
+    world.runtime.state.command(UiCommand::Toggle);
+    world.until("shown", |world| world.runtime.state.app().is_visible());
+}
+
+#[test]
+fn closing_a_toplevel_launcher_with_no_engine_ends_it_without_an_error() {
+    let mut world = World::alone_on(AppFlags::default(), Backing::Toplevel);
+    close_the_window(&mut world);
+    assert!(world.compositor.overlay().quit);
+    assert_eq!(world.runtime.state.failure(), None);
+}
+
+#[test]
+fn a_layer_surface_that_goes_from_a_launcher_with_no_engine_is_an_error() {
+    let mut world = World::alone(AppFlags::default());
+    close_the_window(&mut world);
+    assert!(world.compositor.overlay().quit);
+    assert!(world.runtime.state.failure().is_some());
+}

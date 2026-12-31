@@ -147,8 +147,13 @@ impl World {
 
     /// A launcher with no engine.
     pub fn alone(flags: AppFlags) -> Self {
+        Self::alone_on(flags, Backing::Layer)
+    }
+
+    /// [`Self::alone`] on `backing`.
+    pub fn alone_on(flags: AppFlags, backing: Backing) -> Self {
         let (_sender, outcomes) = mpsc::unbounded_channel();
-        Self::new(flags, false, Backing::Layer, outcomes)
+        Self::new(flags, false, backing, outcomes)
     }
 
     fn new(
