@@ -40,7 +40,6 @@ if [ "${1:-}" != in-session ]; then
 fi
 
 cd "$HOME/compass-test-build"
-ctl="$XDG_RUNTIME_DIR/ctl.sock"
 appsock="$XDG_RUNTIME_DIR/compass/app.sock"
 failed=0
 shell_pid=
@@ -73,7 +72,10 @@ activate() {
     --method org.tunaos.compass.Shell.Windows.ActivateWindow "$(window_id "$1")" >/dev/null
 }
 ask() { printf '%s\n' "$1" | socat -t 10 - "UNIX-CONNECT:$appsock"; }
-app() { ./switchblade ctl --socket "$ctl" "$@"; }
+app() { timeout 20 ./switchblade ctl "$@"; }
+# The start script again, as someone running it a second time or from a shortcut would.
+again() { timeout 20 ./compass.sh "$1" >/dev/null 2>&1 || fail "compass.sh $1 did not return"; }
+instances() { for pid in $(pgrep -f switchblade); do [ "$(readlink "/proc/$pid/exe")" = "$PWD/switchblade" ] && echo "$pid"; done 2>/dev/null | wc -l; }
 inspect_has() { app inspect | grep -q "$1"; }
 
 start_shell() {
@@ -98,7 +100,7 @@ report() {
   echo "== windows"
   windows 2>&1 || true
   echo "== app log"
-  tail -n 30 /tmp/app.log 2>/dev/null || true
+  tail -n 30 compass.log 2>/dev/null || true
   echo "== engine log"
   find "$HOME" -name '*.log' -path '*compass*' -exec tail -n 30 {} + 2>/dev/null || true
   echo "== shell log"
@@ -123,7 +125,8 @@ echo "== after logging in again"
 stop_shell
 start_shell
 keys Escape
-./compass.sh --resident --allow-private --socket "$ctl" >/tmp/app.log 2>&1 &
+# Started the way README.txt says, with nothing added.
+timeout 60 ./compass.sh || fail "the start script starts Compass"
 check "GNOME runs the Compass extension" sh -c 'gnome-extensions info compass@tunaos.org | grep -q "State: ACTIVE"' || exit 1
 check "the app answers" app status || exit 1
 
@@ -137,7 +140,7 @@ check "the engine lists both real windows" both || true
 activate 'Compass test beta'
 check "GNOME has the second window in front" focused 'Compass test beta' || true
 
-./compass.sh --show >/dev/null 2>&1 || true
+again --show
 check "shown from the start script, Compass takes the keyboard" focused org.tunaos.compass || true
 open_view() {
   app mode root >/dev/null
@@ -152,17 +155,22 @@ keys Return
 check "choosing a window in the list switches to it" focused 'Compass test alpha' || true
 
 echo "== the keyboard shortcut's command"
+app hide >/dev/null 2>&1 || true
 activate 'Compass test beta'
 sleep 1
 keys x
-./compass.sh --toggle >/dev/null 2>&1 || true
+again --toggle
 sleep 2
 if focused org.tunaos.compass; then
   pass "--toggle, as a shortcut runs it, puts Compass in front"
 else
   fail "--toggle, as a shortcut runs it, puts Compass in front"
   windows
-  ./compass.sh --toggle >/dev/null 2>&1 || true
+fi
+if [ "$(instances)" = 1 ]; then
+  pass "there is still one Compass running"
+else
+  fail "there is still one Compass running ($(instances) are)"
 fi
 
 echo "== clipboard history"
@@ -176,29 +184,36 @@ sleep 2
 kept() { ask '{"op":"clips","after":0}' | jq -e '[.clips[].text] | contains(["first copied line", "second copied line"])'; }
 check "what is copied while Compass is hidden is kept" kept || ask '{"op":"clips","after":0}' || true
 
-rm -f "$HOME/alpha.txt"
-activate 'Compass test alpha'
-sleep 1
-./compass.sh --show >/dev/null 2>&1 || true
-sleep 2
-open_view "Clipboard"
-check "clipboard history shows both" inspect_has 'first copied line' || true
-inspect_has 'second copied line' || fail "clipboard history shows the newer line"
-keys first
-sleep 1
-keys Return
-sleep 3
-on_clipboard="$(timeout 5 wl-paste --no-newline 2>/dev/null || true)"
-if [ "$on_clipboard" = 'first copied line' ]; then
-  pass "choosing an entry puts it back on the clipboard"
-else
-  fail "choosing an entry puts it back on the clipboard (it holds: $on_clipboard)"
-fi
-if [ "$(cat "$HOME/alpha.txt" 2>/dev/null)" = 'first copied line' ]; then
-  pass "choosing an entry pastes it into the window you came from"
-else
-  fail "choosing an entry pastes it into the window you came from (it holds: $(cat "$HOME/alpha.txt" 2>/dev/null))"
-fi
+# Types $1 into clipboard history, opened over the first window, and presses Return.
+choose_clip() {
+  rm -f "$HOME/alpha.txt"
+  app hide >/dev/null 2>&1 || true
+  activate 'Compass test alpha'
+  sleep 1
+  again --show
+  sleep 2
+  open_view "Clipboard"
+  sleep 2
+  keys "$1"
+  sleep 1
+  keys Return
+  sleep 3
+}
+for word in first second; do
+  choose_clip "$word"
+  on_clipboard="$(timeout 5 wl-paste --no-newline 2>/dev/null || true)"
+  if [ "$on_clipboard" = "$word copied line" ]; then
+    pass "choosing the $word entry in history puts it back on the clipboard"
+  else
+    fail "choosing the $word entry in history puts it back on the clipboard (it holds: $on_clipboard)"
+  fi
+  pasted="$(cat "$HOME/alpha.txt" 2>/dev/null || true)"
+  if [ "$pasted" = "$word copied line" ]; then
+    pass "choosing the $word entry pastes it into the window you came from"
+  else
+    fail "choosing the $word entry pastes it into the window you came from (it holds: $pasted)"
+  fi
+done
 
 app quit >/dev/null 2>&1 || true
 ./compass.sh stop >/dev/null 2>&1 || true

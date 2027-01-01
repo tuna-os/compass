@@ -24,4 +24,4 @@ jobs:
           sudo podman run -d --name gnome --privileged --systemd=always \
             -v "$RUNNER_TEMP/pkg:/pkg:ro" -v "$PWD/.github/test-build:/check:ro" \
             ghcr.io/tuna-os/yellowfin:gnome /sbin/init systemd.unit=multi-user.target
-          sudo podman exec gnome bash /check/check-on-gnome.sh
+          sudo timeout 600 podman exec gnome bash /check/check-on-gnome.sh
