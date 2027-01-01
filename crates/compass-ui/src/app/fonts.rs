@@ -524,6 +524,37 @@ mod tests {
     }
 
     #[test]
+    fn a_font_previews_view_model_carries_its_family_and_every_line_in_order() {
+        let mut app = LauncherApp::with_index(compass_core::AppIndex::builder().build());
+        let _ = app.update(Message::FontSpecimenLoaded {
+            name: "Example".into(),
+            family: "Example Sans".into(),
+            result: Ok("# Large\n\nPlain\n\n**Heavy**\n\n*Leaning*\n\n---\n".into()),
+        });
+        let model = app.view_model().expect("a view");
+        let crate::ViewBody::Specimen {
+            title,
+            family,
+            lines,
+        } = model.body
+        else {
+            panic!("expected a specimen, got {:?}", model.body);
+        };
+        assert!(title.ends_with("Example"), "{title}");
+        assert_eq!(family, "Example Sans");
+        assert_eq!(
+            lines,
+            [
+                SpecimenLine::Heading("Large".into()),
+                SpecimenLine::Regular("Plain".into()),
+                SpecimenLine::Bold("Heavy".into()),
+                SpecimenLine::Italic("Leaning".into()),
+                SpecimenLine::Rule,
+            ]
+        );
+    }
+
+    #[test]
     fn the_fonts_are_a_grid_of_rows_as_the_tiles_are_laid_out() {
         let mut app = LauncherApp::with_index(compass_core::AppIndex::builder().build());
         let mut page = FontsPage::default();

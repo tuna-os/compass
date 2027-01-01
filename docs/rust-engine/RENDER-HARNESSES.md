@@ -397,9 +397,13 @@ leaving the supervisor answering `ping`.
 
 Below this rung are `rune/crates/compass-ui-rune/tests`: the show and hide
 decisions against a model, with a stand-in for the compositor that takes the
-surface away, and the card on Rune's runtime without a display.
-They cover the window and its search field only. No view of `compass-ui` has
-been ported, so nothing here says that one looks right on Rune.
+surface away, and the card on Rune's runtime without a display. There they
+cover the window and its keys, the action panel and questions, views drawn as
+rows, forms, settings and text (Markdown and keyboard scrolling), a font
+preview's family, sizes, weights and slant, and a theme's swatches and their
+colours. The font preview test needs DejaVu Sans, Liberation Sans or Droid Sans
+installed, and fails without one. They read the laid out elements, not pixels,
+so nothing here says that a view looks right on Rune.
 
 ## The install journeys — t2, wlroots and the Arch package, per PR
 

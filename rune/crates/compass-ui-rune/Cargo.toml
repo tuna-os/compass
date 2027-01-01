@@ -26,4 +26,5 @@ accesskit.workspace = true
 compass-extension-api.workspace = true
 compass-platform.workspace = true
 proptest.workspace = true
+tempfile.workspace = true
 tokio.workspace = true

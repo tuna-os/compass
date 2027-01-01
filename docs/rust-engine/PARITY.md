@@ -1200,6 +1200,13 @@ with, and a script they lack is not drawn. Masked images are rasterised by `comp
 fonts, so their text stays blank in both. `a_text_only_svg_icon_is_not_blank_plain_or_tinted` and
 `monospace_svg_text_is_monospaced` check the decoded image, not what a compositor shows.
 
+**Font preview and Set Theme in the Rune launcher** (ADR-0025). The specimen is drawn in its family
+(the launcher's font if Rune cannot take the name) with the Iced launcher's sizes, bold, italic and
+rules, and a theme file's row has its eight swatches. Unlike the Iced
+launcher, a theme's description stays under its name when subtitles are turned off.
+`rune/crates/compass-ui-rune/tests/window.rs` checks an installed family, sizes, weights and swatch
+colours on a headless runtime; no pixels or real compositor has been checked.
+
 **Keyboard scrolling in the Rune launcher** (ADR-0025). The reading keys move a text view and a
 settings page as in the Iced launcher and stop at both ends; Home and End stay the field's while it
 is being edited. `rune/crates/compass-ui-rune/tests/window.rs` proves this on a headless runtime, on a

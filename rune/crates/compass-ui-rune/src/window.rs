@@ -28,6 +28,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use compass_core::AppIndex;
 use compass_ui::design::{GEOMETRY, Geometry, Palette, Rgb, SHADOW_PADDING, panel_metric};
+use compass_ui::fonts_page::SpecimenLine;
 use compass_ui::keys::{Key, KeyEvent as LauncherKey, Named};
 use compass_ui::semantics::{Block, BlockKind, Document, Field, FieldKind, Form, Item, ListPlace};
 use compass_ui::task::{Effect, Size};
@@ -1271,6 +1272,11 @@ fn page(
             LIST,
         )),
         ViewBody::Document(shown) => Some(scrolls(document(shown, palette, geometry), LIST)),
+        ViewBody::Specimen {
+            title,
+            family,
+            lines,
+        } => Some(scrolls(specimen(title, &family, lines, palette), LIST)),
         ViewBody::Form(shown) => Some(scrolls(form(launcher, shown, palette, geometry), LIST)),
         ViewBody::Settings {
             sidebar,
@@ -1354,6 +1360,63 @@ fn page(
         .children(status)
         .children(main)
         .children(footer)
+}
+
+/// A font's preview: its samples, each drawn in the family.
+fn specimen(title: String, family: &str, lines: Vec<SpecimenLine>, palette: &Palette) -> El {
+    // Rune's pool of names being full leaves the launcher's font; a family it
+    // cannot find falls back to its sans.
+    let family = Family::try_intern(family);
+    let sample = |position: usize, words: String, size: f32, weight: f32, italic: bool| {
+        let mut style = face(size, weight).lh(size * 1.3);
+        if let Some(family) = family {
+            style.family = family;
+        }
+        if italic {
+            style = style.italic();
+        }
+        text(words)
+            .key(format!("specimen-{position}"))
+            .font(style)
+            .color(color(palette.text))
+            .wrap()
+            .w_full()
+    };
+    let mut body = col().w_full().padding(14.0).gap(8.0).child(
+        text(title)
+            .key("specimen-title")
+            .font(type_at(12.0))
+            .color(color(palette.muted)),
+    );
+    for (position, line) in lines.into_iter().enumerate() {
+        body = body.child(match line {
+            SpecimenLine::Heading(words) => sample(position, words, 28.0, 400.0, false),
+            SpecimenLine::Regular(words) => sample(position, words, 16.0, 400.0, false),
+            SpecimenLine::Bold(words) => sample(position, words, 16.0, 700.0, false),
+            SpecimenLine::Italic(words) => sample(position, words, 16.0, 400.0, true),
+            SpecimenLine::Rule => el()
+                .key(format!("specimen-{position}"))
+                .w_full()
+                .h(1.0)
+                .fill(color(palette.border)),
+        });
+    }
+    body
+}
+
+/// A theme's colours as round dots.
+fn swatch_dots(position: usize, swatches: [Rgb; 8]) -> El {
+    let mut dots = row().gap(4.0).center_y();
+    for (dot, swatch) in swatches.into_iter().enumerate() {
+        dots = dots.child(
+            el().key(format!("swatch-{position}-{dot}"))
+                .w(10.0)
+                .h(10.0)
+                .radius(5.0)
+                .fill(color(swatch)),
+        );
+    }
+    dots
 }
 
 /// How tall a tile's art is, its name under it.
@@ -1492,7 +1555,8 @@ fn view_rows(
         if art.accessory.is_some() {
             item.description = art.subtitle;
         }
-        rows = rows.child(plain_row(
+        let dots = art.swatches.map(|swatches| swatch_dots(position, swatches));
+        let shown = plain_row(
             position,
             item,
             art.accessory,
@@ -1500,7 +1564,8 @@ fn view_rows(
             is_selected,
             palette,
             geometry,
-        ));
+        );
+        rows = rows.child(shown.children(dots));
     }
     rows
 }

@@ -30,6 +30,7 @@ fontconfig = { version = "0.11", features = ["dlopen"] }
 fontdb = "0.23"
 futures-util = "0.3"
 proptest = "1"
+tempfile = "3"
 tokio = { version = "1", features = ["sync"] }
 ttf-parser = "0.25"
 tracing = "0.1"

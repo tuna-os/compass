@@ -5,7 +5,7 @@ mod support;
 use compass_extension_api::View;
 use compass_extension_api::view::Detail;
 use compass_ui::backend::{DmenuList, ExtensionStart, ExtensionViewState, ScriptOutputState};
-use compass_ui::design::{Appearance, GEOMETRY, SHADOW_PADDING};
+use compass_ui::design::{Appearance, GEOMETRY, Rgb, SHADOW_PADDING};
 use compass_ui::semantics::FieldKind;
 use compass_ui::{
     AppFlags, AppearanceLink, ClockSettings, Message, PanelModel, RootBody, UiCommand, UiOutcome,
@@ -15,6 +15,7 @@ use compass_ui_rune::window::{
     Backing, CARD, PANEL, PANEL_FIELD, PANEL_SELECTED, QUESTION, SEARCH_FIELD, SELECTED,
 };
 use rune::PointerButton;
+use rune::runtime::ElementInfo;
 use rune::{Key, KeyEvent, Mods};
 use support::{OUTPUT, World};
 
@@ -988,4 +989,150 @@ fn a_tab_in_code_is_drawn_as_spaces() {
     let world = reading_markdown("```\n\tone\nab\ttwo\n```\n");
     assert_eq!(shows(&world, "block-0"), "    one");
     assert_eq!(shows(&world, "block-1"), "ab  two");
+}
+
+/// The element with `key`.
+fn element(world: &World, key: &str) -> ElementInfo {
+    world
+        .runtime
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some(key) && !element.exiting)
+        .unwrap_or_else(|| panic!("no {key}"))
+}
+
+fn same_color(drawn: rune::Color, expected: Rgb) -> bool {
+    [
+        (drawn.r, expected.r),
+        (drawn.g, expected.g),
+        (drawn.b, expected.b),
+    ]
+    .into_iter()
+    .all(|(drawn, expected)| (drawn * 255.0 - f32::from(expected)).abs() < 0.5)
+}
+
+/// A family that is installed and is not Rune's sans, which is what a family
+/// it cannot find is drawn in.
+fn installed_family() -> &'static str {
+    let mut fonts = fontdb::Database::new();
+    fonts.load_system_fonts();
+    ["DejaVu Sans", "Liberation Sans", "Droid Sans"]
+        .into_iter()
+        .find(|name| {
+            fonts
+                .faces()
+                .any(|face| face.families.iter().any(|(family, _)| family == name))
+        })
+        .expect("this test needs DejaVu Sans, Liberation Sans or Droid Sans installed")
+}
+
+#[test]
+fn a_font_preview_draws_every_specimen_line_in_its_family_size_weight_and_slant() {
+    let family = installed_family();
+    let mut world = shown();
+    world.runtime.state.send(Message::FontSpecimenLoaded {
+        name: family.into(),
+        family: family.into(),
+        result: Ok("# Large\n\nPlain\n\n**Heavy**\n\n*Leaning*\n\n---\n\nAfter\n".into()),
+    });
+    world.redraw();
+    settle(&mut world);
+    let palette = world.runtime.state.app().card_palette();
+
+    let title = element(&world, "specimen-title");
+    assert!(title.text.as_deref().is_some_and(|t| t.ends_with(family)));
+    assert_eq!(
+        title.text_style.as_ref().map(|style| style.size),
+        Some(12.0)
+    );
+    assert!(
+        title
+            .text_color
+            .is_some_and(|c| same_color(c, palette.muted))
+    );
+
+    let expected = [
+        ("Large", (28.0, 400.0, false)),
+        ("Plain", (16.0, 400.0, false)),
+        ("Heavy", (16.0, 700.0, false)),
+        ("Leaning", (16.0, 400.0, true)),
+    ];
+    let mut below = title.rect[1] + title.rect[3];
+    for (position, (sample, style)) in expected.into_iter().enumerate() {
+        let line = element(&world, &format!("specimen-{position}"));
+        assert_eq!(line.text.as_deref(), Some(sample));
+        assert!(line.text_color.is_some_and(|c| same_color(c, palette.text)));
+        let drawn = line.text_style.expect("a text style");
+        assert_eq!((drawn.size, drawn.weight, drawn.italic), style, "{sample}");
+        assert_eq!(drawn.family.as_deref(), Some(family), "{sample}");
+        assert!(line.rect[1] >= below, "{sample} comes after the line above");
+        below = line.rect[1] + line.rect[3];
+    }
+    let rule = element(&world, "specimen-4");
+    assert!(rule.rect[1] >= below && rule.rect[3] == 1.0, "{rule:?}");
+    assert!(same_color(rule.fill, palette.border));
+    assert_eq!(shows(&world, "specimen-5"), "After");
+    assert!(element(&world, "results").scroll_axes[1], "it scrolls");
+}
+
+#[test]
+fn a_theme_with_swatches_draws_eight_round_dots_at_the_right_of_its_row() {
+    let themes = tempfile::tempdir().expect("a theme directory");
+    std::fs::write(
+        themes.path().join("paper-dots.toml"),
+        "[meta]\nname = \"Paper Dots\"\ndescription = \"Plain\"\nvariant = \"light\"\n",
+    )
+    .expect("a theme file");
+    let mut world = World::alone(AppFlags {
+        theme_dirs: vec![themes.path().to_path_buf()],
+        ..AppFlags::default()
+    });
+    press(&mut world, Key::Text("set theme".into()));
+    world.until("the theme command", |world| {
+        titles(world)
+            .first()
+            .is_some_and(|title| title.contains("Theme"))
+    });
+    press(&mut world, Key::Enter);
+    press(&mut world, Key::Text("paper dots".into()));
+    world.until("the theme", |world| {
+        matches!(
+            world.runtime.state.app().view_model(),
+            Some(ViewModel {
+                body: ViewBody::Rows { ref items, .. },
+                ..
+            }) if items.len() == 1
+        )
+    });
+    settle(&mut world);
+
+    let Some(ViewBody::Rows { art, .. }) = world
+        .runtime
+        .state
+        .app()
+        .view_model()
+        .map(|model| model.body)
+    else {
+        panic!("expected rows");
+    };
+    let swatches = art[0].swatches.expect("the theme's swatches");
+    let heading = art[0].heading.clone().expect("a section heading");
+    let row = rect(&world, SELECTED);
+    assert!(
+        world.runtime.elements().iter().any(|element| {
+            element.text.as_deref() == Some(heading.as_str()) && element.rect[1] < row[1]
+        }),
+        "{heading} is over the row"
+    );
+    let mut right_of = row[0] + row[2] / 2.0;
+    for (dot, swatch) in swatches.into_iter().enumerate() {
+        let element = element(&world, &format!("swatch-0-{dot}"));
+        assert!(same_color(element.fill, swatch), "{element:?}");
+        let [x, y, width, height] = element.rect;
+        assert_eq!((width, height, element.radius), (10.0, 10.0, 5.0));
+        assert!(x >= right_of && x + width <= row[0] + row[2], "{element:?}");
+        assert!(y >= row[1] && y + height <= row[1] + row[3]);
+        right_of = x + width;
+    }
+    assert!(row[0] + row[2] - right_of <= 20.0, "at the right edge");
 }
