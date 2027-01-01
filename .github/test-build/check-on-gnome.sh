@@ -114,6 +114,8 @@ start_shell() {
 }
 stop_shell() {
   pkill -f "keys.js --hold" || true
+  # A logout also ends the graphical session, and the portals with it.
+  systemctl --user stop ci-session.target xdg-desktop-portal xdg-desktop-portal-gnome xdg-desktop-portal-gtk || true
   kill "$shell_pid"
   wait "$shell_pid" 2>/dev/null || true
   sleep 2
@@ -125,6 +127,8 @@ report() {
   tail -n 30 compass.log 2>/dev/null || true
   echo "== engine log"
   find "$HOME" -name '*.log' -path '*compass*' -exec tail -n 30 {} + 2>/dev/null || true
+  echo "== portal log"
+  journalctl -b --no-pager -o cat 2>/dev/null | grep -i 'segv\|core-dump\|xdg-desktop-portal\|globalshortcuts' | tail -n 20 || true
   echo "== shell log"
   grep -iv 'debug' /tmp/shell.log | grep -i 'compass\|JS ERROR\|critical' | tail -n 30 || true
 }

@@ -293,6 +293,8 @@ static inline bool sb_hk_portal_create_session(const SbDBusApi *a, SbDBusConn *c
     SbDBusMsg *rep = a->conn_send_with_reply_and_block(conn, m, 1000, &err);
     a->msg_unref(m);
     if (!rep || a->error_is_set(&err)) {
+        fprintf(stderr, "switchblade: the desktop portal refused the shortcut: %s\n",
+                a->error_is_set(&err) && err.message ? err.message : "no reply");
         if (rep) a->msg_unref(rep);
         a->error_free(&err);
         return false;
@@ -504,6 +506,7 @@ static inline void *sb_hk_portal_thread(void *arg) {
         if (ev.owner_changed) {
             portal_owned = ev.has_owner;
             if (portal_owned) {
+                sb_hk_portal_register_app(a, conn); // A restarted portal has forgotten the id.
                 bound_gen = 0u;
                 rebind_at_ns = sb_hk_portal_mono_ns() + SB_HK_PORTAL_DEBOUNCE_NS;
             }
