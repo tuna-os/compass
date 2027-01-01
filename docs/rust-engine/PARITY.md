@@ -1230,8 +1230,12 @@ script's output and a settings page; no real compositor has been checked.
 **Markdown in the Rune launcher** (ADR-0025). Text views and detail panes draw headings by level,
 list items with their marker and indent, and code blocks in a monospace face on a filled box, and
 wrap long paragraphs. A code block in a list item is indented with it; an item that is empty or
-starts with a nested list has its marker on a line of its own. Still not drawn, unlike the Iced launcher: images, links, inline emphasis
-and inline code, tables beyond one line per row, and syntax highlighting. Block quotes and rules
+starts with a nested list has its marker on a line of its own. Paragraphs, headings and list items
+draw italic, bold, strikethrough, inline code (monospace, on a filled background) and links
+(underlined in the accent colour), and pressing a link does what it does in the Iced launcher. A
+link is not a Tab stop, so the keys stay the launcher's, and Rune's own link menu is off. Still not
+drawn, unlike the Iced launcher: images (their alternative text shows), tables beyond one line per
+row (inline styles and links in a row are drawn), and syntax highlighting. Block quotes and rules
 are not marked either. `rune/crates/compass-ui-rune/tests/window.rs` checks this on a headless
 runtime; no real compositor has been checked.
 

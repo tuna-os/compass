@@ -159,6 +159,46 @@ pub struct Block {
     pub heading: Option<usize>,
     /// What it is drawn as. The accessibility tree does not read it.
     pub kind: BlockKind,
+    /// [`Block::text`] cut where its styles and links change, when Markdown
+    /// gave it any; empty otherwise, and for code blocks. The accessibility
+    /// tree does not read it.
+    pub spans: Vec<Span>,
+}
+
+/// A run of a [`Block`]'s text drawn one way.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Span {
+    /// Its text.
+    pub text: String,
+    /// Italic.
+    pub emphasis: bool,
+    /// Bold.
+    pub strong: bool,
+    /// Struck through.
+    pub strikethrough: bool,
+    /// Inline code.
+    pub code: bool,
+    /// Where it links to, when it is a link.
+    pub link: Option<String>,
+}
+
+impl Span {
+    /// Whether it is drawn as the text around it.
+    fn is_plain(&self) -> bool {
+        !(self.emphasis || self.strong || self.strikethrough || self.code || self.link.is_some())
+    }
+
+    /// Whether `other` is drawn the same way.
+    fn looks_like(&self, other: &Self) -> bool {
+        (self.emphasis, self.strong, self.strikethrough, self.code)
+            == (
+                other.emphasis,
+                other.strong,
+                other.strikethrough,
+                other.code,
+            )
+            && self.link == other.link
+    }
 }
 
 /// What a [`Block`] is drawn as, besides a heading.
@@ -1051,6 +1091,10 @@ pub fn result_count(count: usize) -> String {
 struct Blocks {
     blocks: Vec<Block>,
     text: String,
+    /// `text` again, cut where its marks change; empty for a code line.
+    runs: Vec<Span>,
+    /// The marks open here, with no text of their own.
+    marks: Span,
     heading: Option<usize>,
     /// The open lists, each with its next number when it is numbered.
     lists: Vec<Option<u64>>,
@@ -1059,6 +1103,48 @@ struct Blocks {
 }
 
 impl Blocks {
+    /// Adds inline text, drawn as the open marks say and as code if `code`.
+    fn push(&mut self, chunk: &str, code: bool) {
+        self.text.push_str(chunk);
+        let run = Span {
+            code,
+            ..self.marks.clone()
+        };
+        match self.runs.last_mut() {
+            Some(last) if last.looks_like(&run) => last.text.push_str(chunk),
+            _ => self.runs.push(Span {
+                text: chunk.to_owned(),
+                ..run
+            }),
+        }
+    }
+
+    /// The runs of the block being gathered, trimmed as its text is; none
+    /// when all of it is plain.
+    fn take_spans(&mut self) -> Vec<Span> {
+        let start = self.text.len() - self.text.trim_start().len();
+        let end = self.text.trim_end().len();
+        let mut at = 0;
+        let spans: Vec<Span> = std::mem::take(&mut self.runs)
+            .into_iter()
+            .filter_map(|mut run| {
+                let length = run.text.len();
+                let from = start.saturating_sub(at).min(length);
+                let to = end.saturating_sub(at).min(length);
+                at += length;
+                (from < to).then(|| {
+                    run.text = run.text[from..to].to_owned();
+                    run
+                })
+            })
+            .collect();
+        if spans.iter().all(Span::is_plain) {
+            Vec::new()
+        } else {
+            spans
+        }
+    }
+
     /// Where the next block stands in the open lists; takes the marker.
     fn place(&mut self) -> Option<ListPlace> {
         let depth = self.lists.len().checked_sub(1)?;
@@ -1078,6 +1164,7 @@ impl Blocks {
                 text: String::new(),
                 heading: None,
                 kind: BlockKind::ListItem(place),
+                spans: Vec::new(),
             });
         }
     }
@@ -1086,14 +1173,16 @@ impl Blocks {
     fn flush(&mut self) {
         if !self.text.trim().is_empty() {
             let kind = self.place().map_or(BlockKind::Text, BlockKind::ListItem);
-            let trimmed = self.text.trim();
+            let spans = self.take_spans();
             self.blocks.push(Block {
-                text: trimmed.to_owned(),
+                text: self.text.trim().to_owned(),
                 heading: self.heading,
                 kind,
+                spans,
             });
         }
         self.text.clear();
+        self.runs.clear();
         self.heading = None;
     }
 
@@ -1117,6 +1206,7 @@ impl Blocks {
                     starts,
                     item,
                 },
+                spans: Vec::new(),
             });
         }
         self.text.clear();
@@ -1132,6 +1222,7 @@ pub fn markdown_blocks(markdown: &str) -> Vec<Block> {
     let mut code = false;
     let mut blanks = None;
     let mut metadata = false;
+    let (mut emphasis, mut strong, mut struck) = (0_u32, 0_u32, 0_u32);
     // The extensions iced's markdown widget parses with, so what is read is
     // what is drawn: a front-matter block is neither.
     let options = Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
@@ -1188,7 +1279,36 @@ pub fn markdown_blocks(markdown: &str) -> Vec<Block> {
             Event::End(
                 TagEnd::Heading(_) | TagEnd::Paragraph | TagEnd::TableRow | TagEnd::TableHead,
             ) => read.flush(),
-            Event::End(TagEnd::TableCell) => read.text.push(' '),
+            Event::End(TagEnd::TableCell) => read.push(" ", false),
+            // Marks of one kind nest (`*a *b* c*`), so each is counted.
+            Event::Start(Tag::Emphasis) => {
+                emphasis += 1;
+                read.marks.emphasis = true;
+            }
+            Event::End(TagEnd::Emphasis) => {
+                emphasis -= 1;
+                read.marks.emphasis = emphasis > 0;
+            }
+            Event::Start(Tag::Strong) => {
+                strong += 1;
+                read.marks.strong = true;
+            }
+            Event::End(TagEnd::Strong) => {
+                strong -= 1;
+                read.marks.strong = strong > 0;
+            }
+            Event::Start(Tag::Strikethrough) => {
+                struck += 1;
+                read.marks.strikethrough = true;
+            }
+            Event::End(TagEnd::Strikethrough) => {
+                struck -= 1;
+                read.marks.strikethrough = struck > 0;
+            }
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                read.marks.link = Some(dest_url.into_string());
+            }
+            Event::End(TagEnd::Link) => read.marks.link = None,
             // Code is read a line at a time, as it is laid out.
             Event::Text(chunk) if code => {
                 for line in chunk.split_inclusive('\n') {
@@ -1198,10 +1318,9 @@ pub fn markdown_blocks(markdown: &str) -> Vec<Block> {
                     }
                 }
             }
-            Event::Text(chunk) | Event::Code(chunk) | Event::InlineMath(chunk) => {
-                read.text.push_str(&chunk);
-            }
-            Event::SoftBreak | Event::HardBreak => read.text.push(' '),
+            Event::Text(chunk) | Event::InlineMath(chunk) => read.push(&chunk, false),
+            Event::Code(chunk) => read.push(&chunk, true),
+            Event::SoftBreak | Event::HardBreak => read.push(" ", false),
             _ => {}
         }
     }
@@ -1220,6 +1339,7 @@ pub fn text_blocks(text: &str) -> Vec<Block> {
             text: line.to_owned(),
             heading: None,
             kind: BlockKind::Text,
+            spans: Vec::new(),
         })
         .collect()
 }
@@ -1625,6 +1745,26 @@ mod tests {
         assert_eq!(entry[1].label(), Some("Ada"));
         assert_eq!(semantics.target(DOCUMENT), None);
         assert_eq!(FocusTracker::new().focus(&semantics), DOCUMENT);
+    }
+
+    #[test]
+    fn styles_and_links_leave_the_accessibility_tree_as_it_was() {
+        let tree = |markdown: &str| {
+            Semantics {
+                body: Body::Document(Document {
+                    blocks: markdown_blocks(markdown),
+                    ..document()
+                }),
+                ..Semantics::default()
+            }
+            .tree_update(DOCUMENT)
+        };
+        assert_eq!(
+            tree(
+                "# _A_ title\n\nSome **bold** `code`, ~~old~~ [docs](https://a.example).\n\n- *one*"
+            ),
+            tree("# A title\n\nSome bold code, old docs.\n\n- one"),
+        );
     }
 
     #[test]
