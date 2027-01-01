@@ -3,7 +3,21 @@
 # extension's screens open in the app, and window switching and clipboard history work through a
 # stand-in for the GNOME Shell extension. Run it inside dbus-run-session, with HOME,
 # XDG_RUNTIME_DIR, XDG_DATA_HOME and SWITCHBLADE_HOME set to scratch directories.
-set -euo pipefail
+set -Eeuo pipefail
+
+# Says which command failed, and how the app ended if it did.
+failed() {
+  echo "== Failed at line $1: $2"
+  [ -n "${app_pid:-}" ] || return 0
+  if kill -0 "$app_pid" 2>/dev/null; then
+    echo "the app is still running"
+  else
+    local status=0
+    wait "$app_pid" || status=$?
+    echo "the app exited with status $status"
+  fi
+}
+trap 'failed "$LINENO" "$BASH_COMMAND"' ERR
 
 bin="$RUNNER_TEMP/engine-bin"
 engine="$bin/compass"
@@ -110,12 +124,12 @@ grep -q '"title":"Browse Fonts"' "$HOME/search.json"
 
 # Opens the command titled $1 in the app and waits until the text $2 is on screen.
 draws() {
-  "$app" ctl --socket "$ctl" mode root >/dev/null
-  "$app" ctl --socket "$ctl" search "$1" >"$HOME/found.json"
+  "$app" ctl --socket "$ctl" mode root
+  "$app" ctl --socket "$ctl" search "$1" >"$HOME/found.json" || { cat "$HOME/found.json"; return 1; }
   local key
   key=$(jq -er --arg title "$1" '[.. | objects | select(.title? == $title) | .key][0]' "$HOME/found.json") ||
     { echo "no command titled $1:"; cat "$HOME/found.json"; return 1; }
-  "$app" ctl --socket "$ctl" show >/dev/null
+  "$app" ctl --socket "$ctl" show
   "$app" ctl --socket "$ctl" run "$key"
   for _ in $(seq 1 30); do
     "$app" ctl --socket "$ctl" inspect >"$HOME/inspect.json"
@@ -153,7 +167,9 @@ done
 cat "$HOME/clips.json"
 jq -e '[.clips[].text] | index("copied while the app was hidden") != null' "$HOME/clips.json"
 # The app catches up when it is next shown.
-"$app" ctl --socket "$ctl" hide >/dev/null
+"$app" ctl --socket "$ctl" hide
+sleep 1
+"$app" ctl --socket "$ctl" status
 draws "Clipboard" "copied while the app was hidden" clipboard
 
 "$app" ctl --socket "$ctl" quit
