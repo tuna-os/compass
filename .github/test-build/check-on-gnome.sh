@@ -20,6 +20,7 @@ if [ "${1:-}" != in-session ]; then
   compgen -G '/usr/share/vulkan/icd.d/*.json' >/dev/null || missing+=(mesa-vulkan-drivers)
   if [ "${#missing[@]}" -gt 0 ]; then
     echo "adding to the image: ${missing[*]}"
+    mkdir -p /var/cache/dnf /var/lib/dnf /var/log
     dnf -y -q install "${missing[@]}"
   fi
   useradd -m "$user"
