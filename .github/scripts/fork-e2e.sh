@@ -3,6 +3,8 @@
 # extension's screens open in the app, and window switching and clipboard history work through a
 # stand-in for the GNOME Shell extension. Run it inside dbus-run-session, with HOME,
 # XDG_RUNTIME_DIR, XDG_DATA_HOME and SWITCHBLADE_HOME set to scratch directories.
+# With PACKAGE_DIR set to an unpacked test build, it runs that build through its start script,
+# with extensions sandboxed, instead of the loose CI binaries.
 set -Eeuo pipefail
 
 # Says which command failed, and how the app ended if it did.
@@ -31,7 +33,14 @@ mkdir -p "$screens" "$ext" "$XDG_DATA_HOME/compass/support/hello"
 cp .github/fixtures/hello-extension/* "$ext/"
 
 # Nothing is started by hand: the app finds no engine, starts this one and writes its pack.
-export COMPASS_ENGINE_PROGRAM="$engine" COMPASS_EXTENSION_RUNTIME="$bin/runtime.js" COMPASS_EXTENSION_SANDBOX=off
+if [ -n "${PACKAGE_DIR:-}" ]; then
+  engine="$PACKAGE_DIR/engine/bin/compass"
+  app="$PACKAGE_DIR/switchblade"
+  start=("$PACKAGE_DIR/compass.sh")
+else
+  start=("$app")
+  export COMPASS_ENGINE_PROGRAM="$engine" COMPASS_EXTENSION_RUNTIME="$bin/runtime.js" COMPASS_EXTENSION_SANDBOX=off
+fi
 Xvfb :99 -screen 0 1920x1080x24 &
 xvfb=$!
 sleep 2
@@ -42,7 +51,7 @@ shell_pid=$!
 # --resident keeps the app running when hidden, as a normal launch does; with a --socket of its
 # own it would quit instead. --allow-private lets the check read clipboard rows back; all of it
 # here is made up.
-DISPLAY=:99 "$app" --background --resident --allow-private --socket "$ctl" &
+DISPLAY=:99 "${start[@]}" --background --resident --allow-private --socket "$ctl" &
 app_pid=$!
 
 echo "== The app starts the engine and lists its commands"

@@ -86,7 +86,13 @@ jobs:
         run: bash scripts/test.sh
 
       - name: Build the app
-        run: SWITCHBLADE_RUN_TESTS=0 bash scripts/build-linux.sh -o "$RUNNER_TEMP/app"
+        run: SWITCHBLADE_RUN_TESTS=0 bash scripts/build-linux.sh --release -o "$RUNNER_TEMP/app"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: compass-app
+          path: ${{ runner.temp }}/app
+          retention-days: 3
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -172,6 +178,125 @@ jobs:
           name: compass-engine
           path: ${{ runner.temp }}/out
           retention-days: 3
+
+  engine-release:
+    name: Engine (release, for the test build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the xkbcommon headers
+        run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev
+
+      - name: Build the engine and its helpers
+        run: cargo build --release --locked -p compass -p compass-client -p compass-sandbox -p compass-browser-host --bins
+
+      - name: Collect the binaries
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          for bin in compass compass-client compass-file-indexer compass-sandbox-exec compass-browser-host; do
+            cp "target/release/$bin" "$RUNNER_TEMP/out/"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: compass-engine-release
+          path: ${{ runner.temp }}/out
+          retention-days: 3
+
+  # The download for trying the new Compass on a computer. It is tested as unpacked, through its
+  # own start script, before it is uploaded.
+  package:
+    name: Test build
+    needs: [app, engine-release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: compass-app
+          path: ${{ runner.temp }}/app-bin
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: compass-engine
+          path: ${{ runner.temp }}/engine-bin
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: compass-engine-release
+          path: engine/target/release
+
+      - name: Assemble it
+        run: |
+          chmod +x engine/target/release/*
+          bash .github/test-build/package.sh "$RUNNER_TEMP/app-bin/app" "$RUNNER_TEMP/engine-bin/runtime.js" "$RUNNER_TEMP/dist"
+
+      - name: Run the end-to-end check on the unpacked build, extensions sandboxed
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y -q dbus xvfb socat gnome-keyring libxkbcommon-x11-0 libxkbcommon0 libwayland-client0 \
+            libxcb1 libx11-6 libfreetype6 libharfbuzz0b libfontconfig1 libcairo2 libpng16-16t64 libvulkan1
+          sudo apt-get install -y -q --no-install-recommends mesa-vulkan-drivers
+          chmod +x "$RUNNER_TEMP/engine-bin/mock_shell"
+          mkdir -p "$RUNNER_TEMP/unpacked" "$RUNNER_TEMP/screens"
+          tar -xzf "$RUNNER_TEMP/dist/compass-test-build.tar.gz" -C "$RUNNER_TEMP/unpacked"
+          export PACKAGE_DIR="$RUNNER_TEMP/unpacked/compass-test-build"
+          export HOME="$RUNNER_TEMP/bridge-home" XDG_RUNTIME_DIR="$RUNNER_TEMP/bridge-run"
+          export XDG_DATA_HOME="$HOME/.local/share" SWITCHBLADE_HOME="$RUNNER_TEMP/sb-home"
+          mkdir -p "$HOME" "$XDG_RUNTIME_DIR" "$SWITCHBLADE_HOME/config/providers.d"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          dbus-run-session -- bash .github/scripts/fork-e2e.sh
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: compass-test-build
+          path: ${{ runner.temp }}/dist/compass-test-build.tar.gz
+          retention-days: 30
+
+  tunaos:
+    name: Test build on TunaOS GNOME
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: compass-test-build
+          path: ${{ runner.temp }}/pkg
+
+      - name: Run it inside the TunaOS image
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          mkdir -p "$RUNNER_TEMP/screens"
+          docker run --rm \
+            -v "$RUNNER_TEMP/pkg:/pkg:ro" -v "$PWD/.github/test-build:/check:ro" -v "$RUNNER_TEMP/screens:/out" \
+            ghcr.io/tuna-os/yellowfin:gnome bash /check/check-on-image.sh
+
+      - name: Keep the screenshot
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: tunaos-screens
+          path: ${{ runner.temp }}/screens
+          if-no-files-found: ignore
+          retention-days: 7
 
   # Apart from the build, so a formatting slip does not hide what else fails.
   fmt:
