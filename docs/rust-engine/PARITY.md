@@ -1260,7 +1260,17 @@ scrolling sideways; and an image in a cell keeps its alternative text there. As 
 in both launchers, an image in a table cell is not asked for, so it is drawn (in Rune, on its own
 line under the table) only if the same address is also shown outside a list and a table.
 
-Still not drawn, unlike the Iced launcher: syntax highlighting.
+A fenced code block in a language the highlighter knows is coloured as in the Iced launcher, by
+the same highlighter and theme (Base16 Ocean), on the same near-black box in light and dark
+palettes alike, which is what that theme's colours are readable on (its comment grey is the
+faintest, below the 4.5:1 asked of body text, in both launchers). A block with no language, an
+unknown one, or nothing the theme colours is drawn plain on the palette's field fill; Iced puts
+those on the near-black box too. Where highlighting differs: Rune carries the highlighter's state
+from line to line, so a comment or string over several lines is coloured as one, where Iced's
+widget starts each line afresh; and the theme's bold and italic are not drawn. The highlighted
+box and its colours are decoded to Rune's linear light, which the rest of the Rune launcher's
+palette is not yet (it is drawn lighter than written).
+
 `rune/crates/compass-ui-rune/tests/window.rs` checks this on a headless runtime; no real compositor
 has been checked.
 

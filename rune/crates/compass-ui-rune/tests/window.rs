@@ -1878,3 +1878,61 @@ fn an_image_standing_alone_in_a_list_item_keeps_the_items_indent_and_marker() {
     assert!(marker[0] + marker[2] <= bar[0] + 0.5, "{marker:?} {bar:?}");
     assert_eq!(markers(&world, "1."), 1);
 }
+
+#[test]
+fn a_highlighted_code_block_draws_its_keywords_apart_from_its_names() {
+    use compass_ui::highlight::{FILL, highlight};
+
+    let code = "fn answer() {}";
+    let runs = highlight(&[code], "rust");
+    let colour_of = |word: &str| {
+        let run = runs[0].iter().find(|run| run.text.contains(word));
+        run.and_then(|run| run.color).expect("coloured")
+    };
+    let (keyword, name) = (colour_of("fn"), colour_of("answer"));
+    assert_ne!(keyword, name);
+    let glyphs = |world: &World, expected: Rgb| {
+        let [x, y, width, height] = rect(world, "block-0");
+        world
+            .runtime
+            .instances()
+            .iter()
+            .filter(|instance| {
+                let [left, top, w, h] = instance.rect;
+                (x..x + width).contains(&(left + w / 2.0))
+                    && (y..y + height).contains(&(top + h / 2.0))
+                    && {
+                        let [r, g, b, a] = instance.fill;
+                        same_color(rune::Color { r, g, b, a }, expected)
+                    }
+            })
+            .count()
+    };
+
+    // Iced's box, as Rune takes a colour: linear.
+    let filled = rune::Color::srgb_u8(FILL.r, FILL.g, FILL.b);
+    // In a list item and a quote as on its own.
+    for markdown in [
+        format!("```rust\n{code}\n```\n"),
+        format!("- ```rust\n  {code}\n  ```\n"),
+        format!("> ```rust\n> {code}\n> ```\n"),
+    ] {
+        let world = reading_markdown(&markdown);
+        assert_eq!(shows(&world, "block-0"), code, "{markdown}");
+        assert!(glyphs(&world, keyword) > 0, "{markdown}");
+        assert!(glyphs(&world, name) > 0, "{markdown}");
+        assert_eq!(element(&world, "code-0").fill, filled, "{markdown}");
+    }
+
+    let plain = reading_markdown(&format!("```nothing-known\n{code}\n```\n"));
+    assert_eq!(glyphs(&plain, keyword), 0);
+    assert_ne!(element(&plain, "code-0").fill, filled);
+}
+
+#[test]
+fn a_highlighted_block_keeps_its_blank_lines_indentation_and_tabs() {
+    let world = reading_markdown("```rust\nfn a() {\n\n\tlet b = 1;\n}\n```\n");
+    assert_eq!(shows(&world, "block-0"), "fn a() {");
+    assert_eq!(shows(&world, "block-1"), "\n    let b = 1;");
+    assert_eq!(shows(&world, "block-2"), "}");
+}
