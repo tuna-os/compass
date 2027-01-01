@@ -332,6 +332,31 @@ mod tests {
     }
 
     #[test]
+    fn themes_with_swatches_carry_them_to_their_rows_art() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("paper-art.toml"),
+            "[meta]\nname = \"Paper Art\"\ndescription = \"Plain\"\nvariant = \"light\"\n",
+        )
+        .unwrap();
+        let files = crate::theme::load_user_themes(&[dir.path().to_path_buf()]);
+        let mut app = LauncherApp::with_index(compass_core::AppIndex::builder().build());
+        app.page = Page::Themes(ThemesPage::new(Theme::System, files.clone()));
+        let Some(crate::ViewBody::Rows { items, art, .. }) =
+            app.view_model().map(|model| model.body)
+        else {
+            panic!("expected rows");
+        };
+        assert_eq!(items.len(), art.len());
+        for (item, art) in items.iter().zip(&art) {
+            let expected = (item.name == "Paper Art").then(|| files[0].swatches().copied());
+            assert_eq!(art.swatches, expected.flatten(), "{}", item.name);
+        }
+        assert!(art.iter().any(|art| art.swatches.is_some()));
+        assert!(art[0].heading.is_some(), "the current theme's section");
+    }
+
+    #[test]
     fn set_theme_previews_as_the_selection_moves_and_escape_puts_it_back() {
         let dir = tempfile::tempdir().unwrap();
         let backend = Arc::new(TestBackend::default());

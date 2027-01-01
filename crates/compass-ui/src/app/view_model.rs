@@ -9,6 +9,7 @@ use super::view_art::{RowArt, TileSection};
 use super::{LauncherApp, Page};
 use crate::clipboard_page::{self, DetailContent};
 use crate::file_preview::Content;
+use crate::fonts_page::SpecimenLine;
 use crate::message::Message;
 use crate::preferences_page::{FieldKey, FieldValue};
 use crate::semantics::{Body, Dialog, Document, FieldKind, FieldTarget, Form, Item, List};
@@ -36,6 +37,16 @@ pub enum ViewBody {
     },
     /// Text to read.
     Document(Document),
+    /// A font's preview. Its description is a document of the samples, which
+    /// says nothing of the font or their styles.
+    Specimen {
+        /// The line above the samples.
+        title: String,
+        /// The family they are drawn in.
+        family: String,
+        /// The samples and rules, in order.
+        lines: Vec<SpecimenLine>,
+    },
     /// A preference, argument or extension form. The keys that move through
     /// it and submit it are the state's.
     Form(Form),
@@ -107,7 +118,14 @@ impl LauncherApp {
                 items: list.items,
                 selected: list.selected,
             },
-            Body::Document(document) => ViewBody::Document(document),
+            Body::Document(document) => match &self.page {
+                Page::FontPreview(page) => ViewBody::Specimen {
+                    title: page.title(),
+                    family: page.family.clone(),
+                    lines: page.lines.clone(),
+                },
+                _ => ViewBody::Document(document),
+            },
             Body::Empty | Body::Pending => ViewBody::Empty,
             Body::Form(form) if matches!(self.page, Page::Preferences(_)) => ViewBody::Form(form),
             Body::Form(mut form) if matches!(self.page, Page::Extension(_)) => {

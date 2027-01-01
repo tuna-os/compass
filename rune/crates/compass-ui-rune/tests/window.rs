@@ -989,3 +989,95 @@ fn a_tab_in_code_is_drawn_as_spaces() {
     assert_eq!(shows(&world, "block-0"), "    one");
     assert_eq!(shows(&world, "block-1"), "ab  two");
 }
+
+#[test]
+fn a_font_preview_draws_every_specimen_line_in_its_size_weight_and_slant() {
+    let mut world = shown();
+    world.runtime.state.send(Message::FontSpecimenLoaded {
+        name: "Example Sans".into(),
+        family: "Example Sans".into(),
+        result: Ok("# Large\n\nPlain\n\n**Heavy**\n\n*Leaning*\n\n---\n\nAfter\n".into()),
+    });
+    world.redraw();
+    settle(&mut world);
+
+    let line = |key: &str| {
+        let element = world
+            .runtime
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(key) && !element.exiting)
+            .unwrap_or_else(|| panic!("no {key}"));
+        let style = element
+            .text_style
+            .map(|style| (style.size, style.weight, style.italic));
+        (element.text, style, element.rect)
+    };
+    let expected = [
+        ("Large", (28.0, 400.0, false)),
+        ("Plain", (16.0, 400.0, false)),
+        ("Heavy", (16.0, 700.0, false)),
+        ("Leaning", (16.0, 400.0, true)),
+    ];
+    let mut below = 0.0;
+    for (position, (sample, style)) in expected.into_iter().enumerate() {
+        let (text, drawn, rect) = line(&format!("specimen-{position}"));
+        assert_eq!(text.as_deref(), Some(sample));
+        assert_eq!(drawn, Some(style), "{sample}");
+        assert!(rect[1] >= below, "{sample} comes after the line above it");
+        below = rect[1] + rect[3];
+    }
+    let (_, _, rule) = line("specimen-4");
+    assert!(rule[1] >= below && rule[3] == 1.0, "a rule: {rule:?}");
+    assert_eq!(line("specimen-5").0.as_deref(), Some("After"));
+}
+
+#[test]
+fn a_theme_with_swatches_draws_eight_round_dots_at_the_right_of_its_row() {
+    let themes = tempfile::tempdir().expect("a theme directory");
+    std::fs::write(
+        themes.path().join("paper-dots.toml"),
+        "[meta]\nname = \"Paper Dots\"\ndescription = \"Plain\"\nvariant = \"light\"\n",
+    )
+    .expect("a theme file");
+    let mut world = World::alone(AppFlags {
+        theme_dirs: vec![themes.path().to_path_buf()],
+        ..AppFlags::default()
+    });
+    press(&mut world, Key::Text("set theme".into()));
+    world.until("the theme command", |world| {
+        titles(world)
+            .first()
+            .is_some_and(|title| title.contains("Theme"))
+    });
+    press(&mut world, Key::Enter);
+    press(&mut world, Key::Text("paper dots".into()));
+    world.until("the theme", |world| {
+        matches!(
+            world.runtime.state.app().view_model(),
+            Some(ViewModel {
+                body: ViewBody::Rows { ref items, .. },
+                ..
+            }) if items.len() == 1
+        )
+    });
+    settle(&mut world);
+
+    let row = rect(&world, SELECTED);
+    let mut right_of = row[0] + row[2] / 2.0;
+    for dot in 0..8 {
+        let key = format!("swatch-0-{dot}");
+        let element = world
+            .runtime
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(key.as_str()) && !element.exiting)
+            .unwrap_or_else(|| panic!("no {key}"));
+        let [x, y, width, height] = element.rect;
+        assert_eq!((width, height, element.radius), (10.0, 10.0, 5.0));
+        assert!(x >= right_of && x + width <= row[0] + row[2], "{element:?}");
+        assert!(y >= row[1] && y + height <= row[1] + row[3]);
+        right_of = x + width;
+    }
+    assert!(row[0] + row[2] - right_of <= 20.0, "at the right edge");
+}

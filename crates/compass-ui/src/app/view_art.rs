@@ -3,6 +3,7 @@
 
 use super::row_picture::RowPicture;
 use super::{LauncherApp, Page, RootIcon};
+use crate::design::Rgb;
 use crate::icons::Glyph;
 use crate::{apps_page, fonts_page, store_page};
 
@@ -18,6 +19,8 @@ pub struct RowArt {
     pub accessory: Option<String>,
     /// The second line, for a row with an accessory.
     pub subtitle: Option<String>,
+    /// The colour dots at a theme row's right edge.
+    pub swatches: Option<[Rgb; 8]>,
 }
 
 impl RowArt {
@@ -27,6 +30,7 @@ impl RowArt {
             heading: None,
             accessory: None,
             subtitle: None,
+            swatches: None,
         }
     }
 
@@ -238,6 +242,15 @@ impl LauncherApp {
                 art
             }
             Page::Store(page) => self.store_art(page),
+            Page::Themes(page) => page
+                .rows
+                .iter()
+                .map(|row| RowArt {
+                    heading: row.heading.map(str::to_owned),
+                    swatches: row.theme.swatches().copied(),
+                    ..RowArt::new(RootIcon::Initial)
+                })
+                .collect(),
             Page::Icons(page) => {
                 let names = compass_core::builtin_icon::names();
                 page.shown

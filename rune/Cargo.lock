@@ -1311,6 +1311,7 @@ dependencies = [
  "futures-util",
  "proptest",
  "rune",
+ "tempfile",
  "tokio",
  "tracing",
  "ttf-parser",
