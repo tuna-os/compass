@@ -39,8 +39,10 @@ sleep 2
 printf 'ci' | gnome-keyring-daemon --daemonize --unlock --components=secrets >/dev/null
 "$bin/mock_shell" >"$HOME/shell-calls.txt" &
 shell_pid=$!
-# --allow-private lets the check read clipboard rows back; all of it here is made up.
-DISPLAY=:99 "$app" --background --allow-private --socket "$ctl" &
+# --resident keeps the app running when hidden, as a normal launch does; with a --socket of its
+# own it would quit instead. --allow-private lets the check read clipboard rows back; all of it
+# here is made up.
+DISPLAY=:99 "$app" --background --resident --allow-private --socket "$ctl" &
 app_pid=$!
 
 echo "== The app starts the engine and lists its commands"
