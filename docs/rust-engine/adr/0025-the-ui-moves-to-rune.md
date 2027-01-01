@@ -139,7 +139,7 @@ Step 4 waits for all of these:
 - Still open: the Flatpak's `cargo-sources.json` must include Rune's git source after the Flatpak SDK carries Rust
   1.99 or later (see the SDK requirement above).
 - The Rune workspace's `rune-text-fonts` crate declares `MIT AND OFL-1.1`; OFL-1.1 permits bundling the font
-  software with other software, so `OFL-1.1` is allowed for that dependency.
+  software with other software, so `deny.toml` allows OFL-1.1 only as an exception for `rune-text-fonts`.
 
 Removing Iced afterwards also removes the patched `layershellev`, and should let `compass-wayland-foreign`, one
 of the three `unsafe` exceptions, go with it.

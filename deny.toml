@@ -16,9 +16,8 @@ all-features = true
 unmaintained = "all"
 yanked = "warn"
 #
-# Most ignored advisories are unmaintained notices. The vulnerabilities are
-# tracked separately: the BOM panic is worked around, and Rune's lockfile needs
-# a zbus update.
+# Most ignored advisories are unmaintained notices. The BOM panic is worked
+# around; vulnerabilities otherwise need a fix, not an ignore.
 ignore = [
   # ttf-parser: used directly by compass and by Iced's text stack (fontdb,
   # cosmic-text). Goes when Iced moves to skrifa.
@@ -52,9 +51,6 @@ ignore = [
   # held by crates/compass-ai/tests/properties.rs).
   # https://rustsec.org/advisories/RUSTSEC-2026-0733
   { id = "RUSTSEC-2026-0733", reason = "VULNERABILITY (panic on a leading BOM), worked around: compass-ai strips it before eventsource-stream 0.2.3, which has no fixed release; review by 2027-01-01" },
-  # Rune's lockfile still has zbus 5.19.2; 5.19.3 fixes the deadlock.
-  # https://rustsec.org/advisories/RUSTSEC-2026-0752
-  { id = "RUSTSEC-2026-0752", reason = "VULNERABILITY (service object-tree deadlock) in Rune's zbus 5.19.2 lock; update to 5.19.3 pending; review by 2027-04-01" },
 ]
 
 [bans]
@@ -84,8 +80,6 @@ allow = [
   "ISC",
   "MIT",
   "MPL-2.0",
-  # rune-text-fonts: OFL-1.1 permits bundling its font software with other software.
-  "OFL-1.1",
   "Unicode-3.0",
   # ksni is Unlicense only; elsewhere it is offered beside MIT.
   "Unlicense",
@@ -98,5 +92,7 @@ confidence-threshold = 0.8
 # public domain under its blessing, and the bundled libtomcrypt is WTFPL.
 # Both are GPL-3.0 compatible. Scoped to this one crate, not to the graph.
 exceptions = [
+  # rune-text-fonts bundles fonts under OFL-1.1, which permits bundling with other software.
+  { crate = "rune-text-fonts", allow = ["OFL-1.1"] },
   { crate = "sqlcipher-src", allow = ["blessing", "WTFPL"] },
 ]

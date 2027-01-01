@@ -74,11 +74,12 @@ jobs:
       - name: Prepare patched Rune checkout
         working-directory: rune
         run: ./setup
-      - uses: EmbarkStudios/cargo-deny-action@v2.1.1
+      - uses: taiki-e/install-action@83ac0ad63c0167e6f06796fab0fce28db1bf3db0 # v2.87.22
         with:
-          command: check ${{ matrix.checks }}
-          arguments: --all-features --config deny.toml
-          manifest-path: rune/Cargo.toml
+          tool: cargo-deny
+      - name: Check Rune dependencies
+        working-directory: rune
+        run: cargo deny --all-features --config ../deny.toml check ${{ matrix.checks }}
 
   npm-audit:
     name: npm audit (${{ matrix.dir }})
