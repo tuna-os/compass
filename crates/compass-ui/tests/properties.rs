@@ -1,8 +1,8 @@
 //! Properties of the toolkit-neutral description both front ends share.
 
 use compass_ui::semantics::{
-    Block, BlockKind, Body, ColumnAlign, Document, ElementKind, ListPlace, Semantics, Span, Table,
-    markdown_blocks, markdown_document,
+    Block, BlockKind, Body, ColumnAlign, Document, ElementKind, ListPlace, MAX_QUOTE_DEPTH,
+    Semantics, Span, Table, markdown_blocks, markdown_document,
 };
 use proptest::prelude::*;
 
@@ -706,6 +706,43 @@ fn a_quote_and_an_image_record_the_lists_open_round_them() {
     let (_, images, _) = markdown_document("![](a)\n\n- x\n\n  - ![](b)\n");
     let lists: Vec<_> = images.iter().map(|image| image.list).collect();
     assert_eq!(lists, [None, Some(1)]);
+}
+
+/// Quotes are recorded to [`MAX_QUOTE_DEPTH`] however deep the text nests
+/// them, and what follows them is outside them again.
+#[test]
+fn quotes_are_recorded_to_a_limited_depth_and_end_where_they_did() {
+    for depth in [MAX_QUOTE_DEPTH - 1, MAX_QUOTE_DEPTH, MAX_QUOTE_DEPTH + 5] {
+        for marker in [">", "> - "] {
+            let markdown = format!("{} deep\n\nafter", marker.repeat(depth));
+            let blocks = markdown_blocks(&markdown);
+            let said = |text: &str| {
+                let block = blocks.iter().find(|block| block.text == text);
+                block.expect("the text is kept").quotes.len()
+            };
+            assert_eq!(said("deep"), depth.min(MAX_QUOTE_DEPTH), "{markdown:?}");
+            assert_eq!(said("after"), 0, "{markdown:?}");
+        }
+    }
+}
+
+/// An image opens its list item when none of the item's text comes before it.
+#[test]
+fn an_image_records_whether_it_opens_its_item() {
+    for (markdown, opens) in [
+        ("- ![](a)", vec![true]),
+        ("- ![](a)\n\n  text", vec![true]),
+        ("- > ![](a)\n\n  ***", vec![true]),
+        ("- ![](a) ![](b)", vec![true, true]),
+        ("- ![alt](a) ![](b)", vec![true, false]),
+        ("- text ![](a)", vec![false]),
+        ("- text\n\n  ![](a)", vec![false]),
+        ("![](a)", vec![false]),
+    ] {
+        let (_, images, _) = markdown_document(markdown);
+        let recorded: Vec<_> = images.iter().map(|image| image.opens_item).collect();
+        assert_eq!(recorded, opens, "{markdown:?}");
+    }
 }
 
 /// A rule or a table that opens a list item names the block that took the

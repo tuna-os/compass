@@ -1653,6 +1653,8 @@ struct Drawn {
     quotes: Vec<Quote>,
     /// How deep the list it is in is nested.
     list: Option<usize>,
+    /// As [`DocumentImage::opens_item`].
+    opens_item: bool,
     element: El,
 }
 
@@ -1678,6 +1680,7 @@ fn pictured(
         at: image.at.clone(),
         quotes: image.quotes.clone(),
         list: image.list,
+        opens_item: image.opens_item,
         element,
     })
 }
@@ -1908,28 +1911,13 @@ fn marker_of(block: &mut Block) -> Option<&mut String> {
     }
 }
 
-/// For each rule or table of `shown`, the marker it takes from the block that
-/// has it when it opens a list item, and the blocks that gave one up: one of
-/// those left with nothing is not drawn again.
-fn take_markers(shown: &mut Document) -> (Vec<String>, Vec<usize>) {
-    let mut emptied = Vec::new();
-    let markers = shown
-        .elements
-        .iter()
-        .map(|element| {
-            let Some(position) = element.marker_of else {
-                return String::new();
-            };
-            emptied.push(position);
-            shown
-                .blocks
-                .get_mut(position)
-                .and_then(marker_of)
-                .map(std::mem::take)
-                .unwrap_or_default()
-        })
-        .collect();
-    (markers, emptied)
+/// The marker of the item `block` opens, for the first part of the item that
+/// is drawn: empty once one has taken it.
+fn take_marker(block: Option<&mut Block>) -> String {
+    block
+        .and_then(marker_of)
+        .map(std::mem::take)
+        .unwrap_or_default()
 }
 
 /// A code block's lines, `first` and then the `rest` with their positions, in
@@ -1959,46 +1947,52 @@ fn code_box(
 /// Text to read with its images, rules and tables, a store page's
 /// screenshots, then the facts listed with it.
 fn document(
-    mut shown: Document,
+    shown: Document,
     art: &DocumentArt,
     pictures: &Pictures,
     palette: &Palette,
     geometry: &Geometry,
 ) -> El {
     let plain = type_at(f32::from(geometry.title_size));
-    // An image on its own, in its place in a list.
-    let alone = |image: Drawn, position: usize, marker: String| Part {
-        quotes: image.quotes,
-        place: image.list.map(|depth| ListPlace { marker, depth }),
-        style: plain,
-        position,
-        content: col().w_full().items_start().child(image.element),
+    // An image on its own, in its place in a list, with the marker of the
+    // item it opens.
+    let alone = |image: Drawn, position: usize, block: Option<&mut Block>| {
+        let marker = if image.opens_item {
+            take_marker(block)
+        } else {
+            String::new()
+        };
+        Part {
+            quotes: image.quotes,
+            place: image.list.map(|depth| ListPlace { marker, depth }),
+            style: plain,
+            position,
+            content: col().w_full().items_start().child(image.element),
+        }
     };
-    let (markers, emptied) = take_markers(&mut shown);
 
     let mut parts: Vec<Part> = Vec::new();
     let end = shown.blocks.len();
     let mut images = shown.images.iter().enumerate().peekable();
-    let mut elements = shown
-        .elements
-        .into_iter()
-        .zip(markers)
-        .enumerate()
-        .peekable();
+    let mut elements = shown.elements.into_iter().enumerate().peekable();
     let mut blocks = shown.blocks.into_iter().enumerate().peekable();
     loop {
         let next = blocks.peek().map_or(end, |(position, _)| *position);
-        if let Some((number, (element, marker))) =
-            elements.next_if(|(_, (element, _))| element.block <= next)
-        {
+        if let Some((number, element)) = elements.next_if(|(_, element)| element.block <= next) {
             while let Some((at, image)) =
                 images.next_if(|(at, image)| *at < element.images.start && image.block <= next)
             {
-                parts.extend(
-                    pictured(at, image, art, pictures)
-                        .map(|image| alone(image, next, String::new())),
-                );
+                if let Some(image) = pictured(at, image, art, pictures) {
+                    let block = blocks.peek_mut().map(|(_, block)| block);
+                    parts.push(alone(image, next, block));
+                }
             }
+            // Whichever block has the marker of the item this opens is the
+            // next one, or a table's first.
+            let marker = match element.marker_of {
+                Some(_) => take_marker(blocks.peek_mut().map(|(_, block)| block)),
+                None => String::new(),
+            };
             let drawn = match element.kind {
                 ElementKind::Rule => el()
                     .key(format!("rule-{number}"))
@@ -2023,8 +2017,7 @@ fn document(
             // The images in a table's cells go under it.
             while let Some((at, image)) = images.next_if(|(at, _)| *at < element.images.end) {
                 parts.extend(
-                    pictured(at, image, art, pictures)
-                        .map(|image| alone(image, next, String::new())),
+                    pictured(at, image, art, pictures).map(|image| alone(image, next, None)),
                 );
             }
             continue;
@@ -2038,36 +2031,39 @@ fn document(
             BlockKind::Code { item, .. } => item.as_ref().map(|place| place.depth),
             BlockKind::Text => None,
         };
-        let wordless = block.text.is_empty();
-        let mut here = Vec::new();
-        let mut moved = false;
+        let mut here: Vec<Drawn> = Vec::new();
         while let Some((at, image)) = images.next_if(|(_, image)| image.block <= position) {
             match pictured(at, image, art, pictures) {
                 // One with no words, outside the quotes or the list item the
-                // block is in: an item that only quotes an image is marked
-                // beside it.
+                // block is in.
                 Some(image)
                     if image.at.is_empty() && (image.quotes != quotes || image.list != depth) =>
                 {
-                    let marker = match marker_of(&mut block) {
-                        Some(marker) if wordless && image.list == depth => std::mem::take(marker),
-                        _ => String::new(),
-                    };
-                    moved |= !marker.is_empty();
-                    parts.push(alone(image, position, marker));
+                    // Those before it with no words before them stay before.
+                    let earlier = here.iter().take_while(|image| image.at == (0..0)).count();
+                    for earlier in here.drain(..earlier) {
+                        parts.push(alone(earlier, position, Some(&mut block)));
+                    }
+                    parts.push(alone(image, position, Some(&mut block)));
                 }
                 image => here.extend(image),
             }
         }
-        if wordless && here.is_empty() && (moved || emptied.contains(&position)) {
+        // A block that only marked an item whose marker is now beside another
+        // part of it.
+        if block.text.is_empty()
+            && here.is_empty()
+            && marker_of(&mut block).is_some_and(|marker| marker.is_empty())
+        {
             continue;
         }
+        // A code block has no images of its own: these come before it.
+        if matches!(block.kind, BlockKind::Code { .. }) {
+            for image in here.drain(..) {
+                parts.push(alone(image, position, Some(&mut block)));
+            }
+        }
         let (place, style, content) = if let BlockKind::Code { drawn, item, .. } = &block.kind {
-            // A code block has no images of its own: these come before it.
-            parts.extend(
-                here.into_iter()
-                    .map(|image| alone(image, position, String::new())),
-            );
             // The lines of a code block share one box.
             let mut rest = Vec::new();
             while let Some((next, block)) = blocks
@@ -2097,9 +2093,7 @@ fn document(
     }
     // Images after the last block, then the screenshots.
     for (at, image) in images {
-        parts.extend(
-            pictured(at, image, art, pictures).map(|image| alone(image, end, String::new())),
-        );
+        parts.extend(pictured(at, image, art, pictures).map(|image| alone(image, end, None)));
     }
     let mut column = col()
         .w_full()

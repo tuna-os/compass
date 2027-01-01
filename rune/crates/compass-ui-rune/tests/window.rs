@@ -9,7 +9,7 @@ use compass_ui::backend::{
     ScriptOutputState, StoreDetail, StoreRow,
 };
 use compass_ui::design::{Appearance, GEOMETRY, Rgb, SHADOW_PADDING};
-use compass_ui::semantics::FieldKind;
+use compass_ui::semantics::{FieldKind, MAX_QUOTE_DEPTH};
 use compass_ui::{
     AppFlags, AppearanceLink, ClockSettings, Message, PanelModel, RootBody, UiCommand, UiOutcome,
     ViewBody, ViewModel,
@@ -1351,6 +1351,78 @@ fn a_translucent_card_asks_for_its_own_rectangle_and_an_opaque_one_for_none() {
 }
 
 const LOGO: &str = "http://127.0.0.1:1/logo.png";
+
+#[test]
+fn whatever_an_image_opens_in_an_item_it_has_the_marker_beside_it_once_it_is_drawn() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = png(&dir, "logo.png", 40, 20);
+    let quoted = format!("> ![]({LOGO})");
+    let plain = format!("![]({LOGO})");
+    // Each item's image, what follows it, and the key of what follows.
+    for (first, rest, key) in [
+        (&quoted, "text", "block-0"),
+        (&quoted, "***", "rule-0"),
+        (&plain, "***", "rule-0"),
+        (&plain, "| a |\n   |---|\n   | b |", "table-0"),
+        (&plain, "> q", "quote-bar-0"),
+        (&plain, "```\n   code\n   ```", "code-0"),
+        (&plain, "> ![]({LOGO})\n\n   text", "image-1"),
+    ] {
+        let rest = rest.replace("{LOGO}", LOGO);
+        // Shown outside the list too, so that it is asked for.
+        let markdown = format!("1. {first}\n\n   {rest}\n\nend\n\n![]({LOGO})\n");
+        let mut world = reading_markdown(&markdown);
+        // Not fetched yet: the marker is beside what is drawn.
+        let marker = marker_rect(&world, "1.");
+        if key != "image-1" {
+            assert!(
+                beside(marker, rect(&world, key)) || key == "code-0",
+                "{markdown:?}"
+            );
+        }
+        let image = arrive(&mut world, LOGO, path.clone(), "image-0");
+        let marker = marker_rect(&world, "1.");
+        assert!(beside(marker, image), "{markdown:?} {marker:?} {image:?}");
+        assert_eq!(markers(&world, "1."), 1, "{markdown:?}");
+        assert!(rect(&world, key)[1] >= image[1] + image[3], "{markdown:?}");
+    }
+}
+
+#[test]
+fn a_quote_nested_without_end_is_drawn_to_a_depth_and_keeps_its_text() {
+    // The stack of the launcher's main thread, not a test thread's quarter of
+    // it: Iced's parser, which the shared state runs, recurses on depth too.
+    std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(draw_very_deep_quotes)
+        .expect("a thread")
+        .join()
+        .expect("the quotes are drawn");
+}
+
+fn draw_very_deep_quotes() {
+    for markdown in [
+        format!("{} deep", ">".repeat(20_000)),
+        format!("{}deep", "> - ".repeat(2_000)),
+    ] {
+        let world = reading_markdown(&markdown);
+        let shown = world.runtime.elements();
+        assert!(
+            shown
+                .iter()
+                .any(|element| element.text.as_deref() == Some("deep")),
+            "the deepest text is drawn"
+        );
+        let bars = shown
+            .iter()
+            .filter(|element| {
+                let key = element.key.as_deref();
+                key.is_some_and(|key| key.starts_with("quote-bar-"))
+            })
+            .count();
+        assert_eq!(bars, MAX_QUOTE_DEPTH);
+    }
+}
 
 /// A PNG file of `width` by `height` in `dir`.
 fn png(dir: &tempfile::TempDir, name: &str, width: u32, height: u32) -> std::path::PathBuf {

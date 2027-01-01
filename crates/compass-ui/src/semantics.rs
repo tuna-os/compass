@@ -229,7 +229,17 @@ pub struct DocumentImage {
     pub quotes: Vec<Quote>,
     /// How many lists the list it is in is nested inside, when it is in one.
     pub list: Option<usize>,
+    /// Whether nothing of its list item comes before it but other images,
+    /// rules and tables, so the item's marker goes beside it if it is the
+    /// first of them drawn.
+    pub opens_item: bool,
 }
+
+/// How many nested block quotes are recorded; what is quoted more deeply
+/// counts as in the last of them. The text chooses the depth and a front end
+/// nests its drawing as deep, so without a limit a line of `>` overflows its
+/// stack.
+pub const MAX_QUOTE_DEPTH: usize = 16;
 
 /// A block quote something is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1200,6 +1210,8 @@ struct Blocks {
     /// The open quotes, and how many have been opened.
     quotes: Vec<Quote>,
     quoted: usize,
+    /// How many open quotes are past [`MAX_QUOTE_DEPTH`] and not recorded.
+    deeper_quotes: usize,
     /// The quotes `text` and `marker` started in.
     text_quotes: Vec<Quote>,
     marker_quotes: Vec<Quote>,
@@ -1488,12 +1500,18 @@ pub fn markdown_document(markdown: &str) -> (Vec<Block>, Vec<DocumentImage>, Vec
             }
             // Neither end flushes: a quote's own blocks do, and text a tight
             // item has either side of an empty one stays one block.
+            Event::Start(Tag::BlockQuote(_)) if read.quotes.len() >= MAX_QUOTE_DEPTH => {
+                read.deeper_quotes += 1;
+            }
             Event::Start(Tag::BlockQuote(_)) => {
                 read.quotes.push(Quote {
                     number: read.quoted,
                     lists: read.lists.len(),
                 });
                 read.quoted += 1;
+            }
+            Event::End(TagEnd::BlockQuote(_)) if read.deeper_quotes > 0 => {
+                read.deeper_quotes -= 1;
             }
             Event::End(TagEnd::BlockQuote(_)) => {
                 read.quotes.pop();
@@ -1554,6 +1572,7 @@ pub fn markdown_document(markdown: &str) -> (Vec<Block>, Vec<DocumentImage>, Vec
                         link: read.marks.link.clone(),
                         quotes: read.quotes.clone(),
                         list: read.lists.len().checked_sub(1),
+                        opens_item: read.marker.is_some() && read.text.trim().is_empty(),
                     });
                 }
                 pictured += 1;
