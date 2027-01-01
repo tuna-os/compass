@@ -312,7 +312,7 @@ test "double-tap custom hotkeys: recording, conflicts, dispatch, and platform sy
         // Summon's double-tap modifier is refused for a custom hotkey.
         dt_tap_twice(mut st, mut vs, host, MOD_CMD, 1000 * ms)
         assert st.overlay.actions.recording()
-        assert st.overlay.actions.rec.note == "Reserved for Summon Switchblade"
+        assert st.overlay.actions.rec.note == "Reserved for Summon Compass"
         assert OverrideStore.get_hotkey(st.overrides, "cmd:clipboard") is .None
 
         // Binding a free double-tap modifier saves and closes the recorder.

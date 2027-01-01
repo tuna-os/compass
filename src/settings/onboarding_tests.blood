@@ -17,7 +17,7 @@ test "macOS walks four steps, Linux skips Permissions, and the footer names each
     assert onb_primary_label(OnbStep.Deploy, OnbPagePos.Step, false) == "Continue"
     assert onb_primary_label(OnbStep.Permissions, OnbPagePos.Step, false) == "Skip for Now"
     assert onb_primary_label(OnbStep.Permissions, OnbPagePos.Step, true) == "Continue"
-    assert onb_primary_label(OnbStep.Personalize, OnbPagePos.Final, false) == "Open Switchblade"
+    assert onb_primary_label(OnbStep.Personalize, OnbPagePos.Final, false) == "Open Compass"
 }
 
 test "only a brand-new interactive install opens the walkthrough by itself" {
@@ -119,7 +119,7 @@ test "finishing from the last page lands on Root with a calm confirmation, on Li
             assert st.onboarding.ix == 2 && st.onb_step() is OnbStep.Personalize
             app_onboarding_next(mut st, mut vs, host, 1000)
             assert st.mode is ViewMode.Root && st.overrides.onboarding_done
-            assert st.overlay.toast == "All set — Alt+Space opens Switchblade"
+            assert st.overlay.toast == "All set — Alt+Space opens Compass"
 
             // When no global shortcut could be registered, never claim one is bound.
             let unbound = test_launcher(ViewMode.Root, true)

@@ -281,7 +281,7 @@ test "opencode client list gather, 3xx redirects, 401 retry, 404 recreate, and S
         let (lid, _, _) = oct_send(l0, "archived=false")
         let l1 = oc_net_on_http(mut s, lid, oct_resp(lid, 400, "", ""), env, 1)
         let (lfb, _, _) = oct_send(l1, "/api/session?limit=24")
-        let list_json = "{\"data\":[{\"id\":\"ses_idle\",\"title\":\"Idle\",\"time\":{\"updated\":300},\"directory\":\"/a/repo\"},{\"id\":\"ses_busy\",\"title\":\"\",\"time\":{\"updated\":100},\"location\":{\"directory\":\"/a/b\"}},{\"id\":\"ses_arch\",\"time\":{\"archived\":1,\"updated\":999}},{\"id\":\"ses_sub\",\"parentID\":\"ses_idle\"},{\"id\":\"ses_switchblade_quick_eph\",\"title\":\"Switchblade Chat\"},{\"id\":\"ses_switchblade_quick_grad\",\"title\":\"Kept\",\"time\":{\"updated\":200}}]}"
+        let list_json = "{\"data\":[{\"id\":\"ses_idle\",\"title\":\"Idle\",\"time\":{\"updated\":300},\"directory\":\"/a/repo\"},{\"id\":\"ses_busy\",\"title\":\"\",\"time\":{\"updated\":100},\"location\":{\"directory\":\"/a/b\"}},{\"id\":\"ses_arch\",\"time\":{\"archived\":1,\"updated\":999}},{\"id\":\"ses_sub\",\"parentID\":\"ses_idle\"},{\"id\":\"ses_switchblade_quick_eph\",\"title\":\"Compass Chat\"},{\"id\":\"ses_switchblade_quick_grad\",\"title\":\"Kept\",\"time\":{\"updated\":200}}]}"
         let l2 = oc_net_on_http(mut s, lfb, oct_resp(lfb, 200, list_json, ""), env, 2)
         let (aid, _, _) = oct_send(l2, "/api/session/active")
         let l3 = oc_net_on_http(mut s, aid, oct_resp(aid, 200, "{\"data\":{\"ses_busy\":true}}", ""), env, 3)

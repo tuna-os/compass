@@ -32,6 +32,7 @@ priv fn setting_is_qualifier(t: str) -> bool {
         || t == "preference"
         || t == "preferences"
         || t == "switchblade"
+        || t == "compass"
 }
 
 @budget(max_heap_allocs: 0)
@@ -50,7 +51,7 @@ priv fn setting_parse_query(terms: Vec<str>) -> SettingQueryInfo {
         let t = terms[i]
         if setting_is_qualifier(t) {
             qual_n = qual_n + 1
-            if t == "switchblade" { has_sb = true }
+            if t == "switchblade" || t == "compass" { has_sb = true }
         } else {
             if spec_n == 0 { first_spec_ix = i }
             spec_n = spec_n + 1
@@ -61,7 +62,7 @@ priv fn setting_parse_query(terms: Vec<str>) -> SettingQueryInfo {
     if qual_n > 0 && spec_n > 0 {
         for t in terms {
             if setting_is_qualifier(t) {
-                let pct: i64 = if t == "switchblade" { 75 } else if has_sb { 60 } else { 49 }
+                let pct: i64 = if t == "switchblade" || t == "compass" { 75 } else if has_sb { 60 } else { 49 }
                 qual_lex = qual_lex + (setting_exact_cb(t.len()) * pct) / 100
             }
         }
@@ -166,7 +167,7 @@ priv fn row_from_setting_rc(r: SettingRow, platform: Platform, pinned: bool, rc:
     DisplayRow {
         kind: DisplayRowKind.Pane,
         title: r.title_for(platform).clone(),
-        subtitle: "Switchblade Settings › ${r.section().title()}",
+        subtitle: "Compass Settings › ${r.section().title()}",
         kind_label: "App Setting",
         copy_text: "",
         uri_key: "setting:${r.slug()}",

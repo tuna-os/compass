@@ -348,7 +348,7 @@ priv fn app_recorder_summon_note(mut st: LauncherState) {
     if st.overlay.actions.rec.is_summon() {
         app_set_recorder_note(mut st, "Already your summon shortcut")
     } else {
-        app_set_recorder_note(mut st, "Reserved for Summon Switchblade")
+        app_set_recorder_note(mut st, "Reserved for Summon Compass")
     }
 }
 

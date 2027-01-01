@@ -41,7 +41,7 @@ priv fn app_ai_launch(mut st: LauncherState, mut vs: LauncherViewState, host: Ho
 priv fn app_ai_await_selection(mut st: LauncherState, host: HostHandle, cmd: ExtCmd, arg: str, seq: u64, now_ns: u64) needs { AppServices, std.sys.Clock } {
     if seq == 0 {
         host_log(mut st.logs, "ai-selection stage=start result=unavailable")
-        app_ai_notify(mut st, host, "Can't start selection capture — reopen Switchblade", AI_TOAST_ERR_MS, now_ns)
+        app_ai_notify(mut st, host, "Can't start selection capture — reopen Compass", AI_TOAST_ERR_MS, now_ns)
         return ()
     }
     let pending = AiPendingRun {

@@ -93,7 +93,7 @@ pub enum OnbPagePos {
 /// The footer's primary action: `Open Switchblade` on the last page, `Skip for Now` while
 /// Accessibility is still off, else `Continue`.
 priv fn onb_primary_label(step: OnbStep, pos: OnbPagePos, ax_trusted: bool) -> str {
-    if pos is OnbPagePos.Final { "Open Switchblade" } else if step is OnbStep.Permissions && !ax_trusted { "Skip for Now" } else { "Continue" }
+    if pos is OnbPagePos.Final { "Open Compass" } else if step is OnbStep.Permissions && !ax_trusted { "Skip for Now" } else { "Continue" }
 }
 
 @derive(Copy)
@@ -232,7 +232,7 @@ priv fn app_onboarding_finish(mut st: LauncherState, mut vs: LauncherViewState, 
         let msg = if !st.panel.active_hotkey_registered {
             if st.platform.is_linux() { "All set — bind switchblade --toggle to open" } else { "All set" }
         } else {
-            "All set — ${summon_hotkey_settings_label(st)} opens Switchblade"
+            "All set — ${summon_hotkey_settings_label(st)} opens Compass"
         }
         app_set_toast(mut st, msg, now_ns)
     }

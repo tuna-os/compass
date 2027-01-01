@@ -529,7 +529,7 @@ priv fn occ_send_create(mut s: OcNetState, ask: OcAskSpec, is_retry_404: bool, e
     // uses its own working directory instead of rejecting prompts with LocationNotFoundError.
     let is_local = oc_resolve_endpoint_cached(s.auth, env).trust_local
     let loc = if is_local && ask.dir.len() > 0 { ",\"location\":{\"directory\":${jstr(ask.dir)}}" } else { "" }
-    let body = "{\"title\":\"Switchblade Chat\"$loc${ask.create_extra}}"
+    let body = "{\"title\":\"Compass Chat\"$loc${ask.create_extra}}"
     let _ = occ_send(mut s, env, false, "POST", "/api/session", body, 2500, 0, "application/json", OcOpKind.CreateSession { ask: ask.clone(), is_retry_404 }, mut out)
 }
 

@@ -8,8 +8,8 @@ Package {
     // Embedded Windows PE icon (group 1) and VERSIONINFO; Blood requires `icon` inside `src/`.
     windows: Windows {
         icon: "switchblade.ico"
-        product: "Switchblade"
-        description: "Switchblade"
+        product: "Compass"
+        description: "Compass"
         company: "Anomaly"
         copyright: "Copyright (c) 2026 Anomaly"
     }

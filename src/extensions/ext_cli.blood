@@ -80,7 +80,7 @@ priv fn ext_scaffold_manifest(slug: str) -> str {
 priv fn ext_scaffold_package(slug: str) -> str {
     let title = ext_slug_to_title(slug)
     let pkg = ext_slug_to_package_name(slug)
-    "/// $title plugin for Switchblade.\nPackage {\n    name: \"$pkg\"\n    caps: []\n    deps: [Dep { name: \"plugin\" }]\n}\n"
+    "/// $title plugin for Compass.\nPackage {\n    name: \"$pkg\"\n    caps: []\n    deps: [Dep { name: \"plugin\" }]\n}\n"
 }
 
 /// Render the starter `plugin.blood` for `switchblade ext new <slug>`.
@@ -88,7 +88,7 @@ priv fn ext_scaffold_plugin(slug: str) -> str {
     let title = ext_slug_to_title(slug)
     let ns = ext_slug_to_namespace(slug)
     let buf = std.bytes.Bytes.with_capacity(1400)
-    buf.push_str("/// $title plugin for Switchblade.\n")
+    buf.push_str("/// $title plugin for Compass.\n")
     buf.push_str("namespace $ns\n\n")
     buf.push_str("pub struct State {\n")
     buf.push_str("    pub error: str = \"\"\n")
@@ -96,7 +96,7 @@ priv fn ext_scaffold_plugin(slug: str) -> str {
     buf.push_str("pub fn on(mut s: State, ev: plugin.Event) needs { plugin.Clipboard, plugin.Notify } {\n")
     buf.push_str("    match ev {\n")
     buf.push_str("        .Action { id, item_id } if id == \"copy\" => {\n")
-    buf.push_str("            let text = if item_id == \"second\" { \"Built with Switchblade\" } else { \"Hello from $title\" }\n")
+    buf.push_str("            let text = if item_id == \"second\" { \"Built with Compass\" } else { \"Hello from $title\" }\n")
     buf.push_str("            match try plugin.Clipboard.copy(text) {\n")
     buf.push_str("                .Ok(_) => { plugin.Notify.toast(\"Copied\"); s.error = \"\" }\n")
     buf.push_str("                .Err(err) => s.error = err.message(\"Failed to copy text\"),\n")
@@ -614,7 +614,7 @@ priv fn ext_cli_install(sub_args: Vec<str>, home: str) -> u8 needs { AppServices
         return 2
     }
     if home.len() == 0 {
-        let _ = std.os.eprint("error: could not determine Switchblade home directory\n") ?? ()
+        let _ = std.os.eprint("error: could not determine Compass home directory\n") ?? ()
         return 1
     }
     if source.starts_with("github:") {
@@ -684,7 +684,7 @@ priv fn ext_cli_remove(sub_args: Vec<str>, home: str) -> u8 needs { AppServices,
         return 2
     }
     if home.len() == 0 {
-        let _ = std.os.eprint("error: could not determine Switchblade home directory\n") ?? ()
+        let _ = std.os.eprint("error: could not determine Compass home directory\n") ?? ()
         return 1
     }
     let ext_root = trim_trailing_slash(host_extensions_dir(home))

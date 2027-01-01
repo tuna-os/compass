@@ -285,7 +285,7 @@ pub fn HostDrainOp.drain(op: HostDrainOp, host: u64) -> Vec<str> needs { switchb
 /// Open the floating launcher panel, hidden when `start_hidden` or offscreen when `headless_daemon`,
 /// as a non-activating panel that still takes key (the app the user came from stays active), and attach Switchblade's desktop lifecycle (placement, blur guards, AX, headless CLI, thumbs) to it.
 pub fn host_open_panel(w: u64, h: u64, radius_q4: u64, launch: PanelLaunch) -> Option<HostHandle> needs { ui.WindowHost, switchblade_host.DesktopHost } {
-    let title = std.bytes.of_str("Switchblade")
+    let title = std.bytes.of_str("Compass")
     // Capture the foreground target before the first Win32 ShowWindow as well as on later summons.
     let show_after_attach = std.os.windows() && !launch.start_hidden && !launch.headless_daemon
     let mode: ui.SurfaceMode = if launch.headless_daemon {

@@ -250,7 +250,7 @@ test "migration_parse keeps supported snippet placeholders, ignores code braces,
     assert many.len() == 1 && mig_t_warn_has(many[0], "more warnings omitted")
 }
 
-test "migration_parse flags keywords that Switchblade TSV stores refuse" {
+test "migration_parse flags keywords that Compass TSV stores refuse" {
     let items = migration_parse("""
     [
       {"name": "HashSnip", "text": "ok", "keyword": "#todo"},

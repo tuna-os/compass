@@ -31,14 +31,14 @@ test "oc_list_rows_to_sessions maps list rows and OcEvent.SessionSnapshot filter
     assert listed[1].status == OcStatus.Busy
 
     let snap_rows: Vec<OpenCodeSession> = [
-        OpenCodeSession { id: "ses_switchblade_quick_1", title: "Switchblade Chat", dir_name: "switchblade", updated_ms: 1000, status: OcStatus.Idle },
+        OpenCodeSession { id: "ses_switchblade_quick_1", title: "Compass Chat", dir_name: "switchblade", updated_ms: 1000, status: OcStatus.Idle },
         OpenCodeSession { id: "ses_switchblade_quick_2", title: "", dir_name: "switchblade", updated_ms: 1000, status: OcStatus.Idle },
         OpenCodeSession { id: "ses_keep", title: "Refactor Metal shader pass", dir_name: "switchblade", updated_ms: 1000, status: OcStatus.Idle },
     ]
     let sessions: Vec<OpenCodeSession> = []
     assert oc_sessions_apply_event(mut sessions, OcEvent.SessionSnapshot { rows: snap_rows, reset: true })
     assert sessions.len() == 1 && sessions[0].id == "ses_keep"
-    assert oc_is_ephemeral_quick_session("ses_switchblade_quick_1", "Switchblade Chat")
+    assert oc_is_ephemeral_quick_session("ses_switchblade_quick_1", "Compass Chat")
     assert oc_is_ephemeral_quick_session("ses_switchblade_quick_2", "")
     assert !oc_is_ephemeral_quick_session("ses_switchblade_quick_1", "Trace 120 Hz Metal frame pacing")
 
@@ -248,13 +248,13 @@ test "Quick-Steer adoption, row actions, keyboard chords, and layout snapshots p
 
 test "graduated Quick Chat stays visible in session switcher while untitled ephemeral slots remain hidden" {
     let hidden_rows: Vec<OpenCodeSession> = [
-        OpenCodeSession { id: "ses_switchblade_quick_1", title: "Switchblade Chat", dir_name: "switchblade", updated_ms: 1000, status: OcStatus.Idle },
+        OpenCodeSession { id: "ses_switchblade_quick_1", title: "Compass Chat", dir_name: "switchblade", updated_ms: 1000, status: OcStatus.Idle },
         OpenCodeSession { id: "ses_switchblade_quick_2", title: "", dir_name: "switchblade", updated_ms: 1000, status: OcStatus.Idle },
     ]
     let hidden_sessions: Vec<OpenCodeSession> = []
     assert oc_sessions_apply_event(mut hidden_sessions, OcEvent.SessionSnapshot { rows: hidden_rows, reset: true })
     assert hidden_sessions.len() == 0
-    assert oc_is_ephemeral_quick_session("ses_switchblade_quick_1", "Switchblade Chat")
+    assert oc_is_ephemeral_quick_session("ses_switchblade_quick_1", "Compass Chat")
     assert oc_is_ephemeral_quick_session("ses_switchblade_quick_2", "")
     let grad_rows: Vec<OpenCodeSession> = [
         OpenCodeSession { id: "ses_switchblade_quick_1", title: "Trace 120 Hz Metal frame pacing", dir_name: "switchblade", updated_ms: 9500, status: OcStatus.Busy },

@@ -29,7 +29,7 @@ test "the Mac launcher keeps its optical anchor across summons, resizes, drags a
     }
 }
 
-test "Reset Switchblade Window Position resets the panel, keeps it visible, and reports status" {
+test "Reset Compass Window Position resets the panel, keeps it visible, and reports status" {
     provide { std.sys.Host, OnbPanelSpyStore, AppTest } {
         let host = HostHandle { raw: 0 }
         let vs = LauncherViewState.new()

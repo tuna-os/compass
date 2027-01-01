@@ -144,12 +144,12 @@ priv fn render_contacts_view(
         ContactsStatus.Loading => view_emit_empty_state(mut vs, EmptyState { symbol: "person.crop.circle", headline: "Loading contacts…", message: if win { "Reading your Windows Contacts folder" } else { "Reading cards from Contacts" } }, full_clip),
         ContactsStatus.NeedsPermission => view_emit_permission_primer(mut vs, PermissionPrimer {
             symbol: "person.crop.circle", headline: "Allow Contacts Access",
-            detail: "Switchblade searches your contacts and shows upcoming birthdays locally.", button: button.clone(),
+            detail: "Compass searches your contacts and shows upcoming birthdays locally.", button: button.clone(),
         }, full_clip)
         ContactsStatus.Denied => view_emit_permission_primer(mut vs, PermissionPrimer {
             symbol: "person.crop.circle", headline: "Contacts Access Denied",
             detail: if win { "Windows could not read your Contacts folder. Check the folder's access, then refresh." }
-                else { "Enable Switchblade in Privacy & Security → Contacts, then return here." }, button: button.clone(),
+                else { "Enable Compass in Privacy & Security → Contacts, then return here." }, button: button.clone(),
         }, full_clip)
         ContactsStatus.Restricted => view_emit_empty_state(mut vs, EmptyState {
             symbol: "lock", headline: "Contacts Access Restricted",
@@ -158,7 +158,7 @@ priv fn render_contacts_view(
         ContactsStatus.Error => view_emit_permission_primer(mut vs, PermissionPrimer {
             symbol: "person.crop.circle", headline: "Couldn’t Load Contacts",
             detail: if win { "Check that you can open your Contacts folder in File Explorer." }
-                else { "Check Switchblade’s access in System Settings › Privacy & Security › Contacts." }, button: button.clone(),
+                else { "Check Compass’s access in System Settings › Privacy & Security › Contacts." }, button: button.clone(),
         }, full_clip)
         ContactsStatus.Ready => {
             if cnt == 0 {
@@ -170,7 +170,7 @@ priv fn render_contacts_view(
                     }
                     view_emit_empty_state(mut vs, EmptyState { symbol: "person.crop.circle", headline: "No matching contacts", message: msg }, full_clip)
                 } else if cs.limited {
-                    view_emit_empty_state(mut vs, EmptyState { symbol: "person.crop.circle", headline: "No shared contacts", message: "Only contacts you share with Switchblade appear here" }, full_clip)
+                    view_emit_empty_state(mut vs, EmptyState { symbol: "person.crop.circle", headline: "No shared contacts", message: "Only contacts you share with Compass appear here" }, full_clip)
                 } else if cs.truncated {
                     view_emit_empty_state(mut vs, EmptyState { symbol: "person.crop.circle", headline: "No contacts loaded", message: "Contacts hit the load limit before any card could be shown" }, full_clip)
                 } else {

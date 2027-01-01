@@ -179,7 +179,7 @@ static inline void os_lin_restart_notify_timeout(const char *spec) {
     if (!gui2_linux_has_cmd("notify-send")) return;
     char *argv[] = {
         (char *)"notify-send",
-        (char *)"--app-name=Switchblade",
+        (char *)"--app-name=Compass",
         (char *)"--",
         (char *)"Restart timed out",
         body,

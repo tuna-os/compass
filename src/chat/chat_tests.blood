@@ -384,7 +384,7 @@ test "chat view hit-testing covers chip dismiss, code-fence copy, and latest pil
 
 test "chat graduation title derives trimmed single line capped at 40 bytes" {
     let empty_turns: Vec<ChatTurn> = []
-    assert app_chat_title_from(empty_turns) == "Switchblade Chat"
+    assert app_chat_title_from(empty_turns) == "Compass Chat"
     let short_turns: Vec<ChatTurn> = [ChatTurn { user_prompt: "  Fix timer crash\nsecond line" }]
     assert app_chat_title_from(short_turns) == "Fix timer crash"
     let long_turns: Vec<ChatTurn> = [ChatTurn { user_prompt: "Explain why EXC_BAD_ACCESS happens in AppDelegate tick after closing NSWindow" }]

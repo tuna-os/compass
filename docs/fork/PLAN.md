@@ -55,9 +55,12 @@ Not done yet:
 
 ## To carry over, in order
 
-1. **Identity and updates.** Name, app id `org.tunaos.compass`, icon. Turn off
-   Switchblade's updater and release service before we package a build (local
-   builds already do not update themselves).
+1. **Identity and updates.** Done: the app calls itself Compass, its Linux
+   window is `org.tunaos.compass` with a compass mark, and the updater is off
+   (`SWITCHBLADE_UPDATES` in `src/build_info.blood`). Still named after
+   Switchblade until packaging and the data move: the `switchblade` command, the
+   `~/.config/switchblade` folders, `switchblade://` links, the macOS and Windows
+   art, and the "What's New" notes.
 2. **Engine link.** Done, as above.
 3. **GNOME.** Clipboard history while hidden and window switching, through the
    engine and the GNOME Shell extension.

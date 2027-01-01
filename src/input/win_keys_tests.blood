@@ -483,7 +483,7 @@ test "Windows detects and replaces conflicts between main Enter and keypad Enter
         wst.panel.active_hotkey_registered = true
         app_open_hotkey_recorder(mut wst, host, "cmd:timers", "Timers & Countdowns")
         hk_key(mut wst, mut vs, host, KEY_RETURN, KEYCODE_KEYPAD_ENTER.to_i32(), MOD_CMD, 60)
-        assert wst.overlay.actions.rec.note == "Reserved for Summon Switchblade"
+        assert wst.overlay.actions.rec.note == "Reserved for Summon Compass"
         app_recorder_close(mut wst, host)
 
         wst.panel.active_summon_hotkey = SummonHotkey.OptSpace

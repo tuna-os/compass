@@ -172,7 +172,7 @@ priv fn rit_payload(vs: LauncherViewState, ic: ui.IconRun) -> str {
     txt[off..(off + ic.byte_len.to_u64())].clone()
 }
 
-test "Switchblade Settings and its deep links draw the standard command tile, never the app icon" {
+test "Compass Settings and its deep links draw the standard command tile, never the app icon" {
     let st = test_launcher(ViewMode.Root, true)
     st.panel.app_icon_paths = ["v", "vel", "vb", "velb"]
     st.overrides.app_icon = "velvet"

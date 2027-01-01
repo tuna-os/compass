@@ -404,7 +404,7 @@ test "inactive Hyper displays ordinary modifiers, summon is protected and stale 
             rec_key(mut st, mut vs, host, 's', 1, MOD_ALT, 11)
             assert st.overlay.actions.rec.pending is .Some
             rec_key(mut st, mut vs, host, ' ', 49, MOD_ALT, 12)
-            assert st.overlay.actions.rec.note == "Reserved for Summon Switchblade" && st.overlay.actions.rec.pending is .None
+            assert st.overlay.actions.rec.note == "Reserved for Summon Compass" && st.overlay.actions.rec.pending is .None
             rec_key(mut st, mut vs, host, 's', 1, MOD_ALT, 13)
             rec_key(mut st, mut vs, host, 'q', 12, MOD_CMD, 14)
             assert st.overlay.actions.rec.pending is .None && st.overlay.actions.rec.note.contains("reserved")

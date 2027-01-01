@@ -30,7 +30,7 @@ test "storage size labels round whole KB and MB directly without double rounding
     assert storage_digits(99_950, .Row) == "100 KB"
 }
 
-test "app_path_is_protected_for_uninstall blocks /System, /usr, non-apps, and Switchblade itself" {
+test "app_path_is_protected_for_uninstall blocks /System, /usr, non-apps, and Compass itself" {
     assert !app_path_is_protected_for_uninstall("/Applications/Figma.app", "Figma")
     assert !app_path_is_protected_for_uninstall("/Users/demo/Applications/Custom.app", "Custom")
     assert app_path_is_protected_for_uninstall("/System/Applications/Safari.app", "Safari")

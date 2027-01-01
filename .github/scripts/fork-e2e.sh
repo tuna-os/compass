@@ -100,6 +100,7 @@ test "$(cat "$ext/greeted.txt")" = 'hi Ada'
 echo "== The app finds the engine's commands"
 "$app" ctl --socket "$ctl" search "browse fonts" | tee "$HOME/search.json"
 grep -q '"title":"Browse Fonts"' "$HOME/search.json"
+"$app" ctl --socket "$ctl" search "quit compass" | grep -q '"title":"Quit Compass"'
 
 # Opens the command titled $1 in the app and waits until the text $2 is on screen.
 draws() {

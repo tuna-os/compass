@@ -125,7 +125,7 @@ priv fn view_emit_ax_subline(mut vs: LauncherViewState, r: ui.Rect, y: f32, copi
         view_emit_icon(mut vs, ui.Rect { x: x0 + wa + 4.0, y: y + 2.5, w: 15.0, h: 15.0 }, clip, copied, ICON_EMOJI | RUN_OV, 0, 13.0, IconTint.Native)
         view_ink_text(mut vs, ui.Rect { x: x0 + wa + 23.0, y, w: wb + 4.0, h: 20.0 }, clip, tail, TYPE_UI, 0, RUN_OV, Ink.Quiet, State.Rest)
     } else {
-        view_card_line(mut vs, r, y, "Copied · Enable Switchblade in Privacy → Accessibility", TYPE_UI, 0, Ink.Quiet, State.Rest, clip)
+        view_card_line(mut vs, r, y, "Copied · Enable Compass in Privacy → Accessibility", TYPE_UI, 0, Ink.Quiet, State.Rest, clip)
     }
 }
 
@@ -179,7 +179,7 @@ priv fn view_emit_panel_card(mut vs: LauncherViewState, card: PanelCard, open_wi
             view_emit_card_badge(mut vs, r, "accessibility", full_clip)
             view_card_line(mut vs, r, r.y + 54.0, if window_mgmt { "Allow Accessibility for Windows" } else { "Allow Accessibility to Paste" }, TYPE_HEADLINE, 2, Ink.Title, State.Rest, full_clip)
             if window_mgmt {
-                view_card_line(mut vs, r, r.y + 80.0, "Enable Switchblade in Privacy → Accessibility", TYPE_UI, 0, Ink.Quiet, State.Rest, full_clip)
+                view_card_line(mut vs, r, r.y + 80.0, "Enable Compass in Privacy → Accessibility", TYPE_UI, 0, Ink.Quiet, State.Rest, full_clip)
             } else {
                 view_emit_ax_subline(mut vs, r, r.y + 80.0, copied, emoji, full_clip)
             }

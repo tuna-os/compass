@@ -532,7 +532,7 @@ test "opencode client delete, unrestrict, graduate, prompt, permission reply, an
         s.sse_dec.streaming = true
         let gsid = "ses_switchblade_main"
         s.created_sids.push(gsid.clone())
-        let g0 = oc_net_graduate(mut s, gsid, "Switchblade Chat", "/work/app", env)
+        let g0 = oc_net_graduate(mut s, gsid, "Compass Chat", "/work/app", env)
         assert oc_net_delete(mut s, gsid, env).len() == 0
         let (gi, _, _) = oct_send(g0, "/interrupt")
         let g1 = oc_net_on_http(mut s, gi, oct_resp(gi, 200, "{}", ""), env, 5_000_000_000)
@@ -594,7 +594,7 @@ test "opencode graduation failure rolls back and never launches" {
 
         // GradPatch 500: rollback graduated state and emit GraduateFailed, no LaunchOpenCode.
         s.sse_dec.streaming = true
-        let g0 = oc_net_graduate(mut s, gsid, "Switchblade Chat", "/work/app", env)
+        let g0 = oc_net_graduate(mut s, gsid, "Compass Chat", "/work/app", env)
         let (gi, _, _) = oct_send(g0, "/interrupt")
         let g1 = oc_net_on_http(mut s, gi, oct_resp(gi, 200, "{}", ""), env, 10)
         let (gp, _, _) = oct_send(g1, "/api/session/$gsid")
@@ -608,7 +608,7 @@ test "opencode graduation failure rolls back and never launches" {
 
         // GradMove 500: same rollback and GraduateFailed, no LaunchOpenCode.
         s.sse_dec.streaming = true
-        let h0 = oc_net_graduate(mut s, gsid, "Switchblade Chat", "/work/app", env)
+        let h0 = oc_net_graduate(mut s, gsid, "Compass Chat", "/work/app", env)
         let (hi, _, _) = oct_send(h0, "/interrupt")
         let h1 = oc_net_on_http(mut s, hi, oct_resp(hi, 200, "{}", ""), env, 20)
         let (hp, _, _) = oct_send(h1, "/api/session/$gsid")

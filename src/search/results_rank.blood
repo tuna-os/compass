@@ -245,7 +245,7 @@ priv fn res_app_prior_cb(cls: MatchClass, single_term: bool, alias_tier: u64) ->
 @budget(max_heap_allocs: 0)
 priv fn res_cmd_prior_cb(action: SystemAction, q_low: str) -> i64 {
     let own = action is SystemAction.OpenSettings && q_low.len() >= 3 && "settings".starts_with(q_low)
-    if own { 1150 + "Switchblade ".len().to_i64() * 8 } else { 1150 }
+    if own { 1150 + "Compass ".len().to_i64() * 8 } else { 1150 }
 }
 
 priv fn res_score_app(a: AppRecord, terms: Vec<str>, explicit_file: bool) -> MatchReceipt {

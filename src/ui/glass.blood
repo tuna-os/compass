@@ -706,5 +706,5 @@ pub fn GlassConfig.copy_summary(g: GlassConfig) -> str {
         BackdropDomain.Universal => "Universal",
         BackdropDomain.AmbientDark => "AmbientDark",
     }
-    "Switchblade Glass [$name · $dom Y_hi=${glass_fmt_f32(env.y_hi)}]: backdrop=$backdrop style=$sty opacity=${glass_fmt_f32(g.glass_opacity)} frost=${glass_fmt_f32(g.backdrop_frost)} tint=${glass_fmt_f32(g.native_tint)} shadow=${glass_fmt_f32(g.shadow_opacity)} fill=${glass_fmt_f32(g.fill_alpha)} rim=${glass_fmt_f32(g.rim_alpha)} glow=${glass_fmt_f32(g.edge_glow)} band=${glass_fmt_f32(g.edge_band_px)}px focus=${glass_fmt_f32(g.rim_focus)} wash=${glass_fmt_f32(g.inner_wash)} pillFill=${glass_fmt_f32(g.pill_fill)} pillRim=${glass_fmt_f32(g.pill_rim)}"
+    "Compass Glass [$name · $dom Y_hi=${glass_fmt_f32(env.y_hi)}]: backdrop=$backdrop style=$sty opacity=${glass_fmt_f32(g.glass_opacity)} frost=${glass_fmt_f32(g.backdrop_frost)} tint=${glass_fmt_f32(g.native_tint)} shadow=${glass_fmt_f32(g.shadow_opacity)} fill=${glass_fmt_f32(g.fill_alpha)} rim=${glass_fmt_f32(g.rim_alpha)} glow=${glass_fmt_f32(g.edge_glow)} band=${glass_fmt_f32(g.edge_band_px)}px focus=${glass_fmt_f32(g.rim_focus)} wash=${glass_fmt_f32(g.inner_wash)} pillFill=${glass_fmt_f32(g.pill_fill)} pillRim=${glass_fmt_f32(g.pill_rim)}"
 }

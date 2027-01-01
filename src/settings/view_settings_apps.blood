@@ -50,7 +50,7 @@ priv fn render_settings_apps_page(mut vs: LauncherViewState, glass: GlassConfig,
     if hidden_n > 0 { view_text(mut vs, settings_match_count_rect(), clip, apps_hidden_label(hidden_n), size: TYPE_MICRO, align: 2, ink: Ink.Faint) }
     let n = items.len()
     if n == 0 {
-        let (headline, message) = if query.len() > 0 { ("No matching applications", "Try another name or an alias") } else { ("No applications yet", "They appear here once Switchblade has found them") }
+        let (headline, message) = if query.len() > 0 { ("No matching applications", "Try another name or an alias") } else { ("No applications yet", "They appear here once Compass has found them") }
         view_emit_empty_state(mut vs, EmptyState { symbol: "magnifyingglass", headline, message }, clip)
     } else {
         let lv = apps_page_viewport(n)

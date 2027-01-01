@@ -681,7 +681,7 @@ test "Windows exposes the native system commands and omits unsupported Notificat
     assert sys_test_find(cmds, SystemAction.EjectAllDisks).subtitle == "Unmount and eject removable drives"
 }
 
-test "Windows quit-all planning protects the shell and Switchblade and matches desktop and packaged apps" {
+test "Windows quit-all planning protects the shell and Compass and matches desktop and packaged apps" {
     let cat = sys_test_windows_catalog()
     let all = plan_quit_all_apps(cat.apps, QuitAppsScope.All, "", "")
     assert all.indices.len() == 3

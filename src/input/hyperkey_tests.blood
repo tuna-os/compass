@@ -99,9 +99,9 @@ test "editor rows flip switches, step the key and quick press both ways with wra
     assert HyperkeyQuick.CapsLock.step_for(true, Platform.Windows) == HyperkeyQuick.Nothing
     assert HyperkeyQuick.Nothing.step_for(false, Platform.Windows) == HyperkeyQuick.CapsLock
     assert HyperkeyQuick.CapsLock.step_for(true, Platform.MacOS) == HyperkeyQuick.Summon
-    assert HyperkeyQuick.Summon.label() == "Open Switchblade"
+    assert HyperkeyQuick.Summon.label() == "Open Compass"
     assert hyperkey_change_toast(HyperkeyConfig { quick: HyperkeyQuick.Escape }, HyperkeyRow.Quick) == "Quick press · Escape"
-    assert hyperkey_change_toast(HyperkeyConfig { quick: HyperkeyQuick.Summon }, HyperkeyRow.Quick) == "Quick press · Open Switchblade"
+    assert hyperkey_change_toast(HyperkeyConfig { quick: HyperkeyQuick.Summon }, HyperkeyRow.Quick) == "Quick press · Open Compass"
     assert HyperkeyRow.Key.value(HyperkeyConfig { key: HyperkeyKey.RightOpt }) == "Right ⌥" && HyperkeyRow.Shift.value(sh) == "On"
     assert hyperkey_status_note(HyperkeyStatus.Active) == "" && hyperkey_status_note(HyperkeyStatus.Off) == ""
     assert hyperkey_status_note(HyperkeyStatus.NeedsAccessibility).contains("Accessibility")
@@ -339,8 +339,8 @@ test "Settings › General opens the Hyperkey editor, whose keys and clicks chan
             assert hk_page_sel(st) == 3 && st.overrides.hyperkey.quick == HyperkeyQuick.CapsLock
             app_handle_key(mut st, mut vs, host, KEY_RIGHT, 0, 205)
             assert hk_page_sel(st) == 3 && st.overrides.hyperkey.quick == HyperkeyQuick.Summon
-            assert st.overlay.toast == "Quick press · Open Switchblade"
-            assert hk_find(hk_snapshot(mut vs, st), "settings:hyperkey:quick") is .Some(UiElement { value: "Open Switchblade", .. })
+            assert st.overlay.toast == "Quick press · Open Compass"
+            assert hk_find(hk_snapshot(mut vs, st), "settings:hyperkey:quick") is .Some(UiElement { value: "Open Compass", .. })
             app_handle_key(mut st, mut vs, host, KEY_UP, 0, 210)
             assert hk_page_sel(st) == 2
             // A click on the Key row selects it and steps it forward.
@@ -360,10 +360,10 @@ test "Settings › General opens the Hyperkey editor, whose keys and clicks chan
             // Without Accessibility the editor says what is missing, in the warning line.
             st.panel.ax_trusted = false
             app_handle_key(mut st, mut vs, host, KEY_RETURN, 0, 240)
-            assert st.panel.settings.page is SettingsPage.Hyperkey { note: "Needs Accessibility: allow Switchblade in Settings › General › Permissions", .. }
+            assert st.panel.settings.page is SettingsPage.Hyperkey { note: "Needs Accessibility: allow Compass in Settings › General › Permissions", .. }
             let ax_snap = hk_snapshot(mut vs, st)
             assert ax_snap.audit_warnings.len() == 0
-            assert hk_find(ax_snap, "settings:hyperkey:note") is .Some(UiElement { label: "Needs Accessibility: allow Switchblade in Settings › General › Permissions", .. })
+            assert hk_find(ax_snap, "settings:hyperkey:note") is .Some(UiElement { label: "Needs Accessibility: allow Compass in Settings › General › Permissions", .. })
             hk_back_click(mut st, mut vs, host, 250)
             assert st.panel.settings.page is SettingsPage.None && st.selected == at
         }

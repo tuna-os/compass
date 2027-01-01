@@ -664,7 +664,7 @@ priv fn plugin_demo_state() -> PluginState {
             keywords: ["wasm", "sandbox"],
             accessory: "744",
             accessory_icon: "bubble.left",
-            detail: "Plugins run as **WebAssembly** inside Switchblade, with *no webview* and no shared memory. Read the [design notes](https://example.org/design-notes).\n\n## What a plugin declares\n- Its commands and capabilities in `switchblade.toml`\n- The hosts it may contact, one by one",
+            detail: "Plugins run as **WebAssembly** inside Compass, with *no webview* and no shared memory. Read the [design notes](https://example.org/design-notes).\n\n## What a plugin declares\n- Its commands and capabilities in `switchblade.toml`\n- The hosts it may contact, one by one",
             metadata: [
                 plugin.meta("Points", "1,204"),
                 plugin.meta("Author", "ada"),
@@ -679,7 +679,7 @@ priv fn plugin_demo_state() -> PluginState {
             keywords: ["ui", "testing"],
             accessory: "89",
             accessory_icon: "bubble.left",
-            detail: "Every plugin view renders through native Switchblade chrome.\n\n```toml\n[capabilities]\nhttp = [\"example.org\"]\n```",
+            detail: "Every plugin view renders through native Compass chrome.\n\n```toml\n[capabilities]\nhttp = [\"example.org\"]\n```",
             metadata: [plugin.meta("Points", "142"), plugin.meta("Author", "grace")],
             actions: actions.clone()),
         // How a plugin built before typed metadata still reads.

@@ -268,7 +268,7 @@ test "plain URL, folder, and app-link quicklink hotkeys open without showing Swi
     }
 }
 
-test "quicklink hotkeys with {query} or {argument} summon Switchblade and prompt first" {
+test "quicklink hotkeys with {query} or {argument} summon Compass and prompt first" {
     provide { std.sys.Host, AppTest } {
         let host = HostHandle { raw: 0 }
         let vs = LauncherViewState.new()

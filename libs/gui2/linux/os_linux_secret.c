@@ -167,7 +167,7 @@ int64_t switchblade_mac_secret_op(
         }
         hex[hlen] = '\0';
         SbGError *err = NULL;
-        int ok = g_sec.store(&kSbSchema, "default", "Switchblade Clipboard Encryption Key",
+        int ok = g_sec.store(&kSbSchema, "default", "Compass Clipboard Encryption Key",
                              hex, NULL, &err, "service", svc, "account", acct, NULL);
         sb_clip_blob_wipe(hex, hlen);
         free(hex);

@@ -41,23 +41,17 @@ void sb_icon_draw_sf_symbol(cairo_t *cr, const char *name, uint32_t px_w, uint32
     double pi = 3.141592653589793;
 
     if (sym_eq(name, "switchblade.mark")) {
+        // Compass's mark: a ring with a needle, north filled and south outlined.
         cairo_save(cr);
-        cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
-        cairo_move_to(cr, 21.6, 2.4); cairo_line_to(cr, 18.9, 9.5); cairo_line_to(cr, 15.1, 13.3);
-        cairo_line_to(cr, 13.6, 11.8); cairo_line_to(cr, 14.3, 11.1); cairo_line_to(cr, 11.6, 8.4);
-        cairo_line_to(cr, 15.4, 4.6); cairo_close_path(cr);
-        cairo_fill(cr);
-        cairo_move_to(cr, 9.6, 9.2); cairo_line_to(cr, 14.8, 14.4); cairo_line_to(cr, 13.5, 15.7);
-        cairo_line_to(cr, 12.6, 14.8); cairo_line_to(cr, 6.9, 20.5);
-        cairo_curve_to(cr, 6.1, 21.3, 4.8, 21.3, 4.0, 20.5);
-        cairo_line_to(cr, 3.5, 20.0);
-        cairo_curve_to(cr, 2.7, 19.2, 2.7, 17.9, 3.5, 17.1);
-        cairo_line_to(cr, 5.8, 14.8); cairo_line_to(cr, 4.8, 13.8); cairo_line_to(cr, 6.7, 11.9);
-        cairo_line_to(cr, 7.7, 12.9); cairo_line_to(cr, 9.2, 11.4); cairo_line_to(cr, 8.3, 10.5);
+        cairo_set_line_width(cr, 1.8);
+        cairo_arc(cr, 12.0, 12.0, 9.6, 0.0, 2.0 * pi);
+        cairo_stroke(cr);
+        cairo_move_to(cr, 12.0, 4.6); cairo_line_to(cr, 14.6, 12.0); cairo_line_to(cr, 9.4, 12.0);
         cairo_close_path(cr);
-        cairo_move_to(cr, 6.4, 16.5); cairo_line_to(cr, 7.5, 17.6); cairo_line_to(cr, 10.3, 14.8);
-        cairo_line_to(cr, 9.2, 13.7); cairo_close_path(cr);
         cairo_fill(cr);
+        cairo_set_line_width(cr, 1.1);
+        cairo_move_to(cr, 9.4, 12.0); cairo_line_to(cr, 12.0, 19.4); cairo_line_to(cr, 14.6, 12.0);
+        cairo_stroke(cr);
         cairo_restore(cr);
     } else if (sym_eq(name, "chevron.left")) {
         cairo_move_to(cr, 15.0, 5.5); cairo_line_to(cr, 8.5, 12.0); cairo_line_to(cr, 15.0, 18.5);

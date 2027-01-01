@@ -56,28 +56,28 @@ priv fn ss_test_launcher(platform: Platform) -> LauncherState {
     st
 }
 
-test "Root search deep-links specific Switchblade settings with expected labels and routes" {
+test "Root search deep-links specific Compass settings with expected labels and routes" {
     let r_ret = ss_test_rows("clipboard retention")
     assert r_ret.len() >= 1 && r_ret[0].kind is DisplayRowKind.Pane
     assert r_ret[0].setting_row == Option<SettingRow>.Some(SettingRow.ClipRetention)
-    assert r_ret[0].title == "Retention" && r_ret[0].subtitle == "Switchblade Settings › Clipboard"
+    assert r_ret[0].title == "Retention" && r_ret[0].subtitle == "Compass Settings › Clipboard"
     assert r_ret[0].kind_label == "App Setting" && r_ret[0].uri_key == "setting:clip_retention" && r_ret[0].url == ""
     assert row_primary_label(r_ret[0]) == "Open"
 
     let r_gap = ss_test_rows("window gap")
     assert r_gap.len() >= 1 && r_gap[0].setting_row == Option<SettingRow>.Some(SettingRow.WindowGaps)
-    assert r_gap[0].title == "Window Gaps" && r_gap[0].subtitle == "Switchblade Settings › General"
+    assert r_gap[0].title == "Window Gaps" && r_gap[0].subtitle == "Compass Settings › General"
 
     for q: str in ["settings accent", "switchblade accent", "switchblade settings accent"] {
         let r_acc = ss_test_rows(q)
         assert r_acc.len() >= 1 && r_acc[0].setting_row == Option<SettingRow>.Some(SettingRow.Accent)
-        assert r_acc[0].subtitle == "Switchblade Settings › Appearance"
+        assert r_acc[0].subtitle == "Compass Settings › Appearance"
     }
 
     for q: str in ["hide applications", "settings applications"] {
         let r_apps = ss_test_rows(q)
         assert r_apps.len() >= 1 && r_apps[0].setting_row == Option<SettingRow>.Some(SettingRow.Applications)
-        assert r_apps[0].subtitle == "Switchblade Settings › Search"
+        assert r_apps[0].subtitle == "Compass Settings › Search"
     }
     assert ss_test_find(ss_test_rows("hidden apps"), SettingRow.Applications) is .Some
 
@@ -115,7 +115,7 @@ test "Root settings search preserves normal apps, commands, and OS pane rankings
     assert ss_test_find(ss_test_rows("appearance settings"), SettingRow.Appearance) is .Some
 }
 
-test "Switchblade settings rows share the OS panes' tile and stay distinct in their labels" {
+test "Compass settings rows share the OS panes' tile and stay distinct in their labels" {
     let rows = ss_test_rows("settings accent")
     let sb_row = rows[0].clone()
     let os_idx = for i: u64 in 0..rows.len() {
@@ -126,7 +126,7 @@ test "Switchblade settings rows share the OS panes' tile and stay distinct in th
     assert os_idx < rows.len()
     let os_row = rows[os_idx].clone()
     assert os_row.subtitle == "System Settings" && os_row.kind_label == "Setting" && os_row.url.len() > 0
-    assert sb_row.subtitle == "Switchblade Settings › Appearance" && sb_row.kind_label == "App Setting" && sb_row.url == ""
+    assert sb_row.subtitle == "Compass Settings › Appearance" && sb_row.kind_label == "App Setting" && sb_row.url == ""
 
     let st = ss_test_launcher(Platform.MacOS)
     st.panel.app_icon_paths = ["v", "vel", "vb", "velb"]
@@ -163,7 +163,7 @@ test "Root settings search reuses platform gates, titles, keywords, and hidden o
     assert ss_test_find(ss_test_rows_with(Platform.MacOS, ov, "clipboard retention", SearchScope.Root, 12), SettingRow.ClipRetention) is .None
 }
 
-test "Activating a Switchblade setting deep link opens its section, scrolls to it, omits Copy URL, and preserves values" {
+test "Activating a Compass setting deep link opens its section, scrolls to it, omits Copy URL, and preserves values" {
     provide { std.sys.Host } {
         provide { AppTest } {
             let host = HostHandle { raw: 0 }

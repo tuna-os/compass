@@ -5,6 +5,8 @@ namespace switchblade
 pub const SWITCHBLADE_VERSION: str = "0.1.0"
 pub const SWITCHBLADE_BUILD_CHANNEL: str = "local"
 pub const SWITCHBLADE_URL_SCHEME: str = "switchblade"
+/// Off in this fork: upstream's release service would replace Compass with Switchblade.
+pub const SWITCHBLADE_UPDATES: bool = false
 priv const SWITCHBLADE_RELEASE_SERVICE: str = "https://anoma.ly/release"
 priv const SWITCHBLADE_RELEASE_APP: str = "switchblade"
 priv const SWITCHBLADE_RELEASE_ARTIFACT: str = "desktop"

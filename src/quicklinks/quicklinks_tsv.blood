@@ -354,7 +354,7 @@ priv fn quicklinks_changed_tsv(raw: str, before: Vec<Quicklink>, next: Vec<Quick
 priv fn quicklinks_encode_tsv(links: Vec<Quicklink>) -> str {
     let builtins = builtin_quicklinks()
     let out = std.bytes.Bytes.with_capacity(512)
-    out.push_str("# Switchblade quicklinks: keyword<TAB>name<TAB>url<TAB>optional SF Symbol<TAB>optional app<TAB>optional label, one per line.\n")
+    out.push_str("# Compass quicklinks: keyword<TAB>name<TAB>url<TAB>optional SF Symbol<TAB>optional app<TAB>optional label, one per line.\n")
     out.push_str("# {query} in a URL takes what you type after the keyword; a line \"-keyword\" removes a built-in.\n")
     out.push_str("# The app (e.g. Safari, Firefox, Arc) opens the link instead of the default browser.\n")
     for b in builtins {

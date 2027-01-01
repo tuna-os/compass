@@ -47,9 +47,9 @@ priv fn weather_suggest_row_rect(box: ui.Rect, i: u64) -> ui.Rect {
 /// Primer copy for the two permission states: (headline, subline, button, footer hint).
 priv fn sched_perm_copy(denied: bool) -> (str, str, str, str) {
     if denied {
-        ("Calendar Access Denied", "Enable Switchblade in System Settings → Privacy & Security → Calendars", "Open Calendar Settings  ↵", "Settings")
+        ("Calendar Access Denied", "Enable Compass in System Settings → Privacy & Security → Calendars", "Open Calendar Settings  ↵", "Settings")
     } else {
-        ("Calendar Access Needed", "macOS is about to ask for Calendar permission so Switchblade can show upcoming events and join links locally.", "Continue  ↵", "Continue")
+        ("Calendar Access Needed", "macOS is about to ask for Calendar permission so Compass can show upcoming events and join links locally.", "Continue  ↵", "Continue")
     }
 }
 

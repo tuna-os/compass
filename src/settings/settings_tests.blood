@@ -630,9 +630,9 @@ test "Launch at Login toggles locally in demo mode and feedback URL carries vers
     assert settings_enter_label(SettingRow.LoginItem) == "Toggle"
     assert settings_enter_label(SettingRow.ImportLauncher) == "Open"
     assert settings_enter_label(SettingRow.SendFeedback) == "Open"
-    assert feedback_issue_url("0.1.0", "stable", Platform.MacOS) == "https://github.com/anomalyco/switchblade/issues/new?labels=feedback&body=Switchblade%200.1.0%20(stable,%20macOS)%0A%0A"
-    assert feedback_issue_url("0.1.0-dev.1", "dev", Platform.Linux) == "https://github.com/anomalyco/switchblade/issues/new?labels=feedback&body=Switchblade%200.1.0-dev.1%20(dev,%20Linux)%0A%0A"
-    assert feedback_issue_url("0.1.0", "stable", Platform.Windows) == "https://github.com/anomalyco/switchblade/issues/new?labels=feedback&body=Switchblade%200.1.0%20(stable,%20Windows)%0A%0A"
+    assert feedback_issue_url("0.1.0", "stable", Platform.MacOS) == "https://github.com/tuna-os/compass/issues/new?labels=feedback&body=Compass%200.1.0%20(stable,%20macOS)%0A%0A"
+    assert feedback_issue_url("0.1.0-dev.1", "dev", Platform.Linux) == "https://github.com/tuna-os/compass/issues/new?labels=feedback&body=Compass%200.1.0-dev.1%20(dev,%20Linux)%0A%0A"
+    assert feedback_issue_url("0.1.0", "stable", Platform.Windows) == "https://github.com/tuna-os/compass/issues/new?labels=feedback&body=Compass%200.1.0%20(stable,%20Windows)%0A%0A"
     provide { std.sys.Host, AppTest } {
         let host = HostHandle { raw: 0 }
         let st = test_launcher(ViewMode.Settings, true)

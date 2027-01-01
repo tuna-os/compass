@@ -107,7 +107,7 @@ pub fn HyperkeyQuick.label(q: HyperkeyQuick) -> str {
         HyperkeyQuick.Nothing => "Nothing"
         HyperkeyQuick.Escape => "Escape"
         HyperkeyQuick.CapsLock => "Caps Lock"
-        HyperkeyQuick.Summon => "Open Switchblade"
+        HyperkeyQuick.Summon => "Open Compass"
     }
 }
 
@@ -336,9 +336,9 @@ priv fn hyperkey_status_note(s: HyperkeyStatus) -> str {
     match s {
         HyperkeyStatus.Off | HyperkeyStatus.Active => ""
         HyperkeyStatus.Pending | HyperkeyStatus.Ready => "Checking the keyboard mapping"
-        HyperkeyStatus.NoKeyboard => "Connect a keyboard. Switchblade will retry automatically."
-        HyperkeyStatus.NeedsAccessibility => "Needs Accessibility: allow Switchblade in Settings › General › Permissions"
-        HyperkeyStatus.NeedsInputMonitoring => "Enable Switchblade in System Settings › Privacy & Security › Input Monitoring."
+        HyperkeyStatus.NoKeyboard => "Connect a keyboard. Compass will retry automatically."
+        HyperkeyStatus.NeedsAccessibility => "Needs Accessibility: allow Compass in Settings › General › Permissions"
+        HyperkeyStatus.NeedsInputMonitoring => "Enable Compass in System Settings › Privacy & Security › Input Monitoring."
         HyperkeyStatus.Failed => "Couldn’t verify the keyboard mapping. Check for other remapping apps."
     }
 }
@@ -350,7 +350,7 @@ priv fn hyperkey_status_note_for(platform: Platform, s: HyperkeyStatus) -> str {
             HyperkeyStatus.Off | HyperkeyStatus.Active => ""
             HyperkeyStatus.Pending | HyperkeyStatus.Ready | HyperkeyStatus.NoKeyboard => hyperkey_status_note(s)
             HyperkeyStatus.NeedsAccessibility | HyperkeyStatus.NeedsInputMonitoring => "Keyboard access is unavailable"
-            HyperkeyStatus.Failed => "Switchblade couldn't start the keyboard hook. Turn Hyperkey off and on."
+            HyperkeyStatus.Failed => "Compass couldn't start the keyboard hook. Turn Hyperkey off and on."
         }
     } else {
         hyperkey_status_note(s)

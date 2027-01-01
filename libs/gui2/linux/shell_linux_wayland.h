@@ -345,7 +345,7 @@ static const struct sb_zwlr_layer_surface_v1_listener sb_sh_wl_layer_l = {
 static bool sb_sh_wl_attach_layer_role(LinuxShell *s, int32_t lw, int32_t lh, bool want_backdrop) {
     bool has_backdrop = (want_backdrop && s->daemon_mode) ? sb_sh_wl_backdrop_create(s) : false;
     s->wl_layer_surf = sb_zwlr_layer_shell_v1_get_layer_surface(
-        s->wl_layer_shell, s->wl_surf, NULL, SB_WLR_LAYER_OVERLAY, "switchblade");
+        s->wl_layer_shell, s->wl_surf, NULL, SB_WLR_LAYER_OVERLAY, "compass");
     if (!s->wl_layer_surf) {
         sb_sh_wl_backdrop_destroy(s);
         return false;

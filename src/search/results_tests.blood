@@ -342,7 +342,7 @@ test "Windows direct path row renders inline in Root with Open/Reveal/Copy actio
     assert acts[3].kind is RowActionKind.CopyName && acts[3].title == "Copy Name"
 }
 
-test "pinned OS and Switchblade settings stay in empty Root above suggestions" {
+test "pinned OS and Compass settings stay in empty Root above suggestions" {
     provide { std.sys.Host } {
         provide { AppTest } {
             let st = test_launcher(ViewMode.Root, true)

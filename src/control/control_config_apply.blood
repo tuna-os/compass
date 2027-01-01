@@ -179,7 +179,7 @@ priv fn ctl_config_login_item_result(prev: bool, status: LoginItemStatus) -> Res
     match status {
         LoginItemStatus.On => .Ok((true, ctl_config_change_reply("launch_at_login", "true", jbool(prev), !prev)))
         LoginItemStatus.Off => .Ok((false, ctl_config_change_reply("launch_at_login", "false", jbool(prev), prev)))
-        LoginItemStatus.RequiresApproval => .Err("approve Switchblade in System Settings > Login Items to enable launch_at_login")
+        LoginItemStatus.RequiresApproval => .Err("approve Compass in System Settings > Login Items to enable launch_at_login")
         LoginItemStatus.Unsupported => .Err("launch_at_login is not supported on this platform or install")
     }
 }

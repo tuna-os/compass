@@ -107,7 +107,7 @@ static inline bool sb_a11y_append_prop(const SbA11yCtx *c, uint32_t idx, const c
             return sb_dbus_append_var_ref(d, it, pb, pp);
         }
     } else if (!n && strcmp(iface, SB_IFACE_APPLICATION) == 0) {
-        if (strcmp(prop, "ToolkitName") == 0) return sb_dbus_append_var_str(d, it, "Switchblade");
+        if (strcmp(prop, "ToolkitName") == 0) return sb_dbus_append_var_str(d, it, "Compass");
         if (strcmp(prop, "Version") == 0) return sb_dbus_append_var_str(d, it, "1.0");
         if (strcmp(prop, "ToolkitVersion") == 0) return sb_dbus_append_var_str(d, it, "1.0");
         if (strcmp(prop, "AtspiVersion") == 0) return sb_dbus_append_var_str(d, it, "2.1");
@@ -209,7 +209,7 @@ static inline void sb_a11y_handle_props(const SbA11yCtx *c, uint32_t idx,
                  sb_dbus_append_dict_sv_u32(d, &arr, "version", 1u);
         }
         if (ok && !n && (all || strcmp(pi, SB_IFACE_APPLICATION) == 0)) {
-            ok = sb_dbus_append_dict_sv_str(d, &arr, "ToolkitName", "Switchblade") &&
+            ok = sb_dbus_append_dict_sv_str(d, &arr, "ToolkitName", "Compass") &&
                  sb_dbus_append_dict_sv_str(d, &arr, "Version", "1.0") &&
                  sb_dbus_append_dict_sv_str(d, &arr, "ToolkitVersion", "1.0") &&
                  sb_dbus_append_dict_sv_str(d, &arr, "AtspiVersion", "2.1") &&

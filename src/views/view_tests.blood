@@ -358,7 +358,7 @@ test "customizable Root widgets persist, reorder, adapt widths, and keep draw an
     let sc = ScheduleState.demo(1700000000, 0)
     assert ScheduleState.soon_event(sc, 1700000000) is .Some
     let sp = ScheduleState.root_preview(sc, 1700000000, 0)
-    assert std.text.contains(sp, "Switchblade Ranking") && std.text.contains(sp, "In 15m")
+    assert std.text.contains(sp, "Compass Ranking") && std.text.contains(sp, "In 15m")
 
     let cfg = WidgetConfig.default_config()
     assert cfg.slots.len() == 7 && cfg.slots[0].kind == WidgetKind.Schedule && cfg.slots[0].enabled

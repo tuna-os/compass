@@ -317,9 +317,9 @@ static inline bool sb_hk_portal_bind_shortcuts(const SbDBusApi *a, SbDBusConn *c
         char sid[32], desc[160];
         snprintf(sid, sizeof(sid), "sb-%u", entries[i].id);
         if (entries[i].id == 1u) {
-            snprintf(desc, sizeof(desc), "Toggle Switchblade");
+            snprintf(desc, sizeof(desc), "Toggle Compass");
         } else {
-            snprintf(desc, sizeof(desc), "Switchblade shortcut (%s)", entries[i].trigger);
+            snprintf(desc, sizeof(desc), "Compass shortcut (%s)", entries[i].trigger);
         }
         const char *sid_p = sid;
         SbDBusMessageIter st, sdict;

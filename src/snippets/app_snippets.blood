@@ -2,7 +2,7 @@
 /// view's actions, running scripts and reporting what they printed, and the Edit Quicklinks command.
 namespace switchblade
 
-priv const QUICKLINKS_TSV_SEED: str = "# Switchblade quicklinks: keyword<TAB>name<TAB>url<TAB>optional SF Symbol<TAB>optional app<TAB>optional label, one per line.\n# {query} in a URL takes what you type after the keyword; a line \"-keyword\" removes a built-in.\n# The app (e.g. Safari, Firefox, Arc) opens the link instead of the default browser.\n# The label replaces \"Search <name> for\" when a quicklink takes {query} (e.g. New Thread).\n# gh\tGitHub\thttps://github.com/search?q={query}\tchevron.left.forwardslash.chevron.right\n"
+priv const QUICKLINKS_TSV_SEED: str = "# Compass quicklinks: keyword<TAB>name<TAB>url<TAB>optional SF Symbol<TAB>optional app<TAB>optional label, one per line.\n# {query} in a URL takes what you type after the keyword; a line \"-keyword\" removes a built-in.\n# The app (e.g. Safari, Firefox, Arc) opens the link instead of the default browser.\n# The label replaces \"Search <name> for\" when a quicklink takes {query} (e.g. New Thread).\n# gh\tGitHub\thttps://github.com/search?q={query}\tchevron.left.forwardslash.chevron.right\n"
 
 /// The newest non-image clip of the demo history, which demo and headless runs use as clipboard text.
 priv fn app_demo_clip_text(st: LauncherState) -> str {

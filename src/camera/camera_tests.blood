@@ -148,8 +148,8 @@ test "each status has its own headline and hint" {
     assert camera_status_hint(CameraStatus.Live, Platform.MacOS) == "Press ↩ to take a photo"
     assert camera_status_headline(CameraStatus.Starting) == "Starting camera…"
     assert camera_status_hint(CameraStatus.Starting, Platform.MacOS) == "Waiting for video feed"
-    assert camera_status_hint(CameraStatus.PermissionNeeded, Platform.MacOS) == "Allow Switchblade in the macOS camera prompt"
-    assert camera_status_hint(CameraStatus.Denied, Platform.MacOS) == "Enable Switchblade under Privacy & Security → Camera"
+    assert camera_status_hint(CameraStatus.PermissionNeeded, Platform.MacOS) == "Allow Compass in the macOS camera prompt"
+    assert camera_status_hint(CameraStatus.Denied, Platform.MacOS) == "Enable Compass under Privacy & Security → Camera"
     assert camera_status_hint(CameraStatus.NoCamera, Platform.MacOS) == "Connect a camera and press ⌘K to switch"
     assert camera_status_hint(CameraStatus.Idle, Platform.Windows) == "Press Enter to start the camera"
     assert camera_status_hint(CameraStatus.Live, Platform.Windows) == "Press Enter to take a photo"
@@ -160,8 +160,8 @@ test "each status has its own headline and hint" {
 }
 
 test "photos save under the home pictures folder" {
-    assert camera_save_dir("/Users/alex", Platform.MacOS) == "/Users/alex/Pictures/Switchblade"
-    assert camera_save_dir("C:\\Users\\alex", Platform.Windows) == "C:\\Users\\alex\\Pictures\\Switchblade"
+    assert camera_save_dir("/Users/alex", Platform.MacOS) == "/Users/alex/Pictures/Compass"
+    assert camera_save_dir("C:\\Users\\alex", Platform.Windows) == "C:\\Users\\alex\\Pictures\\Compass"
 }
 
 test "an empty home has no save directory" {

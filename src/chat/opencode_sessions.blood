@@ -139,7 +139,7 @@ priv fn oc_perm_id_is_valid(id: str) -> bool {
 /// True when `(sid, raw_title)` is an un-graduated ephemeral Switchblade Quick-Ask slot.
 /// Once graduated to OpenCode, the session carries a real title (`!= "Switchblade Chat"`) and stays visible.
 priv fn oc_is_ephemeral_quick_session(sid: str, raw_title: str) -> bool {
-    std.text.starts_with(sid, "ses_switchblade_quick_") && (raw_title.len() == 0 || raw_title == "Switchblade Chat")
+    std.text.starts_with(sid, "ses_switchblade_quick_") && (raw_title.len() == 0 || raw_title == "Compass Chat")
 }
 
 @derive(Eq)
@@ -352,7 +352,7 @@ priv fn oc_sessions_apply_event(mut sessions: Vec<OpenCodeSession>, ev: OcEvent)
             } else if created && local_sid.len() > 0 && sid.len() > 0 {
                 let before = sessions.len()
                 sessions.retain(|s: OpenCodeSession| -> bool {
-                    !(s.id == sid && !s.graduated && (s.title.len() == 0 || s.title == "Switchblade Chat"))
+                    !(s.id == sid && !s.graduated && (s.title.len() == 0 || s.title == "Compass Chat"))
                 })
                 if sessions.len() < before { changed = true }
             }

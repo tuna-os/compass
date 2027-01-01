@@ -185,7 +185,7 @@ static void test_notify(const char *root) {
     CHECK(wait_for_file(logp, 1000));
     read_file_str(logp, out, sizeof(out));
     CHECK(strstr(out, "/notify-send\n") != NULL);
-    CHECK(strstr(out, "--app-name=Switchblade") != NULL);
+    CHECK(strstr(out, "--app-name=Compass") != NULL);
     unlink(logp);
 
     // #1379: body escapes XML/Pango markup (&, <, >) while title stays plain text.

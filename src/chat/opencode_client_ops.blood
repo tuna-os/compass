@@ -568,7 +568,7 @@ priv fn oc_net_graduate(mut s: OcNetState, sid: str, title: str, dir: str, env: 
         occ_clear_waiting(mut s, rsid)
         let t = std.text.trim(title)
         let base = oc_path_basename(dir)
-        let use_title = if t.len() == 0 || t == "Switchblade Chat" { if base.len() > 0 { base } else { "OpenCode Chat" } } else { t }
+        let use_title = if t.len() == 0 || t == "Compass Chat" { if base.len() > 0 { base } else { "OpenCode Chat" } } else { t }
         if occ_session_busy(s, rsid) {
             occ_drop_str(mut s.created_sids, rsid)
             occ_queue_deferred(mut s, OcDeferredOp.Graduate { sid: rsid, title: use_title, dir: dir.clone() })

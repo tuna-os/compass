@@ -65,13 +65,13 @@ test "inline lifecycle rows filter strictly to running external apps, exclude Sw
     for r in bare_quit {
         if r.kind is DisplayRowKind.App && (r.app_lifecycle is .Some) {
             assert r.title != "Quit Notes"
-            assert r.title != "Quit Switchblade"
+            assert r.title != "Quit Compass"
             assert r.title != "Quit Switchblade Dev"
         }
     }
 }
 
-test "Root ranking places Quit Safari at row 0 for quit saf while quit switchblade surfaces Quit Switchblade command" {
+test "Root ranking places Quit Safari at row 0 for quit saf while quit compass surfaces Quit Compass command" {
     let cat = alt_fixture_catalog()
     let idx = SearchIndex.from_entries([])
     let cmds = builtin_commands()
@@ -119,11 +119,11 @@ test "Root ranking places Quit Safari at row 0 for quit saf while quit switchbla
         assert r.title != "Quit Notes"
     }
 
-    let q_sb = build_root_rows(cat, idx, cmds, [], [], [], [], [], usage, ov, "quit switchblade", SearchScope.Root, ctx)
+    let q_sb = build_root_rows(cat, idx, cmds, [], [], [], [], [], usage, ov, "quit compass", SearchScope.Root, ctx)
     assert q_sb.len() >= 1
     assert q_sb[0].kind is DisplayRowKind.Command
     assert q_sb[0].uri_key == "cmd:quit"
-    assert q_sb[0].title == "Quit Switchblade"
+    assert q_sb[0].title == "Quit Compass"
 }
 
 test "direct Root shortcuts (⌘⌫, ⌥⌘⌫, ⌘H, ⌘R) and Return on inline lifecycle rows execute cleanly in demo mode" {

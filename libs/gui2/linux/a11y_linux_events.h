@@ -75,7 +75,7 @@ static inline bool sb_a11y_append_states(const SbDBusApi *d, SbDBusMessageIter *
 }
 
 static inline const char *sb_a11y_obj_name(const SbA11yNode *n) {
-    if (!n) return "Switchblade";
+    if (!n) return "Compass";
     return n->label ? n->label : "";
 }
 

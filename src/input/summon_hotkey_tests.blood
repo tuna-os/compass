@@ -133,7 +133,7 @@ test "Summon Hotkey recorder binds ctrl+space and custom chords, warns on confli
         // Custom command hotkey recorder rejects the active ⌃Space summon hotkey.
         app_open_hotkey_recorder(mut st, host, "cmd:windows", "Switch Window")
         hk_key(mut st, mut vs, host, ' ', 49, MOD_CTRL, 130)
-        assert st.overlay.actions.recording() && st.overlay.actions.rec.note == "Reserved for Summon Switchblade"
+        assert st.overlay.actions.recording() && st.overlay.actions.rec.note == "Reserved for Summon Compass"
         app_recorder_close(mut st, host)
 
         // Restore Spotlight keeps ⌃Space instead of overwriting it with ⌥Space.
@@ -160,7 +160,7 @@ test "Summon Hotkey recorder binds ctrl+space and custom chords, warns on confli
         // Custom hotkey recorder also rejects the active custom summon chord ⌘⇧V.
         app_open_hotkey_recorder(mut st, host, "cmd:emoji", "Emoji")
         hk_key(mut st, mut vs, host, 'v', 9, MOD_CMD | MOD_SHIFT, 180)
-        assert st.overlay.actions.rec.note == "Reserved for Summon Switchblade"
+        assert st.overlay.actions.rec.note == "Reserved for Summon Compass"
         app_recorder_close(mut st, host)
 
         // Pressing Backspace in the Summon Hotkey recorder resets to Auto (⌥Space while Spotlight holds ⌘Space).
@@ -476,7 +476,7 @@ test "non-ANSI layout summon hotkeys keep their recorded label and hardware keyc
         // Custom item recorder protects an active soft-reserved summon chord without warning.
         app_open_hotkey_recorder(mut st, host, "cmd:emoji", "Emoji")
         hk_key(mut st, mut vs, host, 'g', 5, MOD_CMD, 164)
-        assert st.overlay.actions.rec.pending is .None && st.overlay.actions.rec.note == "Reserved for Summon Switchblade"
+        assert st.overlay.actions.rec.pending is .None && st.overlay.actions.rec.note == "Reserved for Summon Compass"
         app_recorder_close(mut st, host)
         // Non-ANSI soft-reserved summon chord (Dvorak ⌘P on ANSI R, keycode 15) confirms on repeat press and round-trips.
         app_open_summon_hotkey_recorder(mut st, host)

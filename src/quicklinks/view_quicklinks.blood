@@ -182,7 +182,7 @@ priv fn render_quicklinks_editor_page(
     view_emit_settings_page_header(mut vs, heading, source, full_clip)
 
     view_emit_ql_form_field(mut vs, ed, QuicklinkField.Keyword, "Keyword", "docs, pr, linear", full_clip)
-    view_emit_ql_form_field(mut vs, ed, QuicklinkField.Name, "Name", "Switchblade docs", full_clip)
+    view_emit_ql_form_field(mut vs, ed, QuicklinkField.Name, "Name", "Compass docs", full_clip)
     view_emit_ql_form_field(mut vs, ed, QuicklinkField.Url, "Link", "https://…, app://…, or ~/folder", full_clip)
     view_emit_ql_form_field(mut vs, ed, QuicklinkField.App, "Open With", "", full_clip)
     view_ql_app_button(mut vs, choice, full_clip)

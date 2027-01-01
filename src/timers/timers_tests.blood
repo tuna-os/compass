@@ -245,7 +245,7 @@ test "timers: TSV round-trips labels with tabs and newlines, selection and ids" 
     assert empty.items.len() == 0
 }
 
-test "timers: a timer that expired while Switchblade was closed loads done and silent" {
+test "timers: a timer that expired while Compass was closed loads done and silent" {
     let st = TimersState.new()
     let _ = TimersState.start(mut st, 60, "old", 1000)
     let raw = TimersState.encode_tsv(st)

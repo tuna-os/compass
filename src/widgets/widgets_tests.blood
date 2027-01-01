@@ -32,7 +32,7 @@ test "Latest Clip widget uses ICON_IMAGE_FILE for image clips with a path and fa
     assert ws_link[0].symbol == "link"
 }
 
-test "no Switchblade source draws a sparkles symbol or a four-point star glyph; only emoji catalog data may mention sparkles" {
+test "no Compass source draws a sparkles symbol or a four-point star glyph; only emoji catalog data may mention sparkles" {
     assert widget_kind_symbol(WidgetKind.OpenCode) == "terminal.fill"
     let symbol_needle = std.text.join(["\"spark", "le"], "")
     let glyph_needle = "\u{2726}"

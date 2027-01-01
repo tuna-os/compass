@@ -73,7 +73,7 @@ priv fn render_menu_items_view(
     view_emit_mode_header(mut vs, query, query_w_pt, ph, 0.0, SearchInputOptions { sel_all: options.query_sel_all, hide_caret: actions.open }, full_clip)
 
     if m.status is MenuItemsStatus.NeedsPermission && options.platform.is_macos() {
-        view_emit_permission_primer(mut vs, PermissionPrimer { symbol: "menubar.rectangle", headline: "Accessibility Required", detail: "Switchblade needs Accessibility to read and press the frontmost app's menu items.", button: "Open Accessibility Settings" }, full_clip)
+        view_emit_permission_primer(mut vs, PermissionPrimer { symbol: "menubar.rectangle", headline: "Accessibility Required", detail: "Compass needs Accessibility to read and press the frontmost app's menu items.", button: "Open Accessibility Settings" }, full_clip)
     } else if m.status is MenuItemsStatus.NeedsPermission || cnt == 0 {
         let msg = menu_items_empty_message(m, query, options.platform)
         let head = match m.status {

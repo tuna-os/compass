@@ -153,12 +153,12 @@ test "conflicting chords show on both rows, on the Summon Hotkey row, in the not
             let snap = hk_snapshot(mut vs, st)
             assert snap.audit_warnings.len() == 0
             assert hk_find(snap, "tab:hotkeys") is .Some(UiElement { selected: true, .. })
-            assert hk_find(snap, "hotkey:cmd:emoji") is .Some(UiElement { subtitle: "Same keys as Summon Switchblade", value: "⌥Space", selected: true, .. })
+            assert hk_find(snap, "hotkey:cmd:emoji") is .Some(UiElement { subtitle: "Same keys as Summon Compass", value: "⌥Space", selected: true, .. })
             assert hk_find(snap, "hotkey:cmd:clipboard") is .Some(UiElement { subtitle: "Same keys as Switch Window", .. })
             assert hk_find(snap, "hotkey:app:/Applications/Ghostty.app") is .Some(UiElement { subtitle: "App", .. })
             assert hk_find(snap, "hotkey:remove:1") is .Some(UiElement { role: UiRole.Button, shortcut: "⌘⌫", .. })
             let text = bytes_into_str(vs.text)
-            assert std.text.contains(text, "Same keys as Emoji") && std.text.contains(text, "Same keys as Summon Switchblade")
+            assert std.text.contains(text, "Same keys as Emoji") && std.text.contains(text, "Same keys as Summon Compass")
             assert std.text.contains(text, "4 hotkeys share their keys with another") && std.text.contains(text, "Change Hotkey") && std.text.contains(text, "Delete Hotkey")
         }
     }
@@ -298,7 +298,7 @@ test "Linux command recorder rejects the active summon shortcut and allows free 
         app_open_hotkey_recorder(mut st, host, "cmd:emoji", "Emoji")
         hk_key(mut st, mut vs, host, ' ', 49, MOD_ALT, 100)
         assert st.overlay.actions.recording()
-        assert st.overlay.actions.rec.note == "Reserved for Summon Switchblade"
+        assert st.overlay.actions.rec.note == "Reserved for Summon Compass"
         assert st.overlay.actions.rec.pending is .None
         assert !hk_has_key(st, "cmd:emoji")
         assert st.panel.active_summon_hotkey == SummonHotkey.OptSpace && st.panel.active_hotkey_registered
@@ -506,7 +506,7 @@ test "unbound built-in commands derive from the catalog, respect platform and La
     assert OverrideStore.new().hotkeys.len() == 0
     let st = hk_launcher()
     // Push a transient update command and a per-device Bluetooth command; neither belongs in unbound.
-    st.catalog.cmds.push(cmd_make(SystemAction.InstallUpdate, CmdText { title: "Install Switchblade 9.9.9", subtitle: "Restart", keywords: "update", symbol: "arrow.down.circle.fill" }))
+    st.catalog.cmds.push(cmd_make(SystemAction.InstallUpdate, CmdText { title: "Install Compass 9.9.9", subtitle: "Restart", keywords: "update", symbol: "arrow.down.circle.fill" }))
     let bt_cmd = cmd_make(SystemAction.OpenBluetooth, CmdText { title: "Connect Pods", subtitle: "", keywords: "bt", symbol: "headphones" })
     st.catalog.cmds.push(SystemCmd { slug: "bt:connect:aabbccddeeff", bt_target: .Some(BluetoothCmdTarget { addr48: 0xaabbccddeeff, connect: true }), ..bt_cmd })
 

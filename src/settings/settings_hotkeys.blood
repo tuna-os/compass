@@ -4,7 +4,7 @@
 namespace switchblade
 
 /// The Summon Hotkey's name when a custom hotkey shares its chord.
-priv const SUMMON_HOTKEY_TITLE: str = "Summon Switchblade"
+priv const SUMMON_HOTKEY_TITLE: str = "Summon Compass"
 /// Section header above unbound built-in commands on Settings › Hotkeys.
 priv const HOTKEYS_UNBOUND_SECTION: str = "Built-in Commands"
 /// Trailing value shown on an unbound built-in command row.

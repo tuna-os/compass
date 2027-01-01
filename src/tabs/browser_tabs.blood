@@ -282,7 +282,7 @@ priv fn tabs_demo_items() -> Vec<BrowserTab> {
         1,
         2,
         true,
-        "Switchblade — Tabs Preview",
+        "Compass — Tabs Preview",
         "http://localhost:5173/tabs",
     ))
     items.push(tabs_demo_tab(

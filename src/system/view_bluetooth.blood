@@ -67,7 +67,7 @@ priv fn bluetooth_primer(detail_denied: bool, platform: Platform) -> PermissionP
         detail: if detail_denied {
             if platform.is_windows() { "Allow Bluetooth access in Settings to list and connect your paired devices." } else { "Allow Bluetooth in Privacy & Security to list and connect your paired devices." }
         } else {
-            "Switchblade lists your paired devices and connects or disconnects them locally."
+            "Compass lists your paired devices and connects or disconnects them locally."
         },
         button: if detail_denied {
             if platform.is_windows() { "Open Bluetooth Settings  ↵" } else { "Open Privacy Settings  ↵" }

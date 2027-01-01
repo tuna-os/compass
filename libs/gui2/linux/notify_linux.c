@@ -111,7 +111,7 @@ uint64_t switchblade_mac_notify(uint64_t host, const uint8_t *title, uint64_t ti
     if (be == NOTIFY_BACKEND_SEND) {
         char *argv[] = {
             (char *)"notify-send",
-            (char *)"--app-name=Switchblade",
+            (char *)"--app-name=Compass",
             (char *)"-h",
             (char *)"string:sound-name:complete",
             (char *)"--",
@@ -132,7 +132,7 @@ uint64_t switchblade_mac_notify(uint64_t host, const uint8_t *title, uint64_t ti
             (char *)"org.freedesktop.Notifications",
             (char *)"Notify",
             (char *)"susssasa{sv}i",
-            (char *)"Switchblade",
+            (char *)"Compass",
             (char *)"0",
             (char *)"",
             title_buf,
@@ -165,7 +165,7 @@ uint64_t switchblade_mac_notify(uint64_t host, const uint8_t *title, uint64_t ti
             (char *)"--method",
             (char *)"org.freedesktop.Notifications.Notify",
             (char *)"--",
-            (char *)"\"Switchblade\"",
+            (char *)"\"Compass\"",
             (char *)"0",
             (char *)"\"\"",
             q_title,

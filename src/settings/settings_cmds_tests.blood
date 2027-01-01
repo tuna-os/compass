@@ -48,7 +48,7 @@ test "Commands opens from Search, lists platform built-ins by name, skips dynami
         let st = cmds_state(Platform.MacOS, OverrideStore.new())
         let builtin_n = st.catalog.cmds.len()
         // Dynamic update-install, Bluetooth, and audio device rows must not appear in Settings › Commands.
-        st.catalog.cmds.push(cmd_make(SystemAction.InstallUpdate, CmdText { title: "Install Switchblade 9.9.9", subtitle: "Restart", keywords: "update", symbol: "arrow.down.circle.fill" }))
+        st.catalog.cmds.push(cmd_make(SystemAction.InstallUpdate, CmdText { title: "Install Compass 9.9.9", subtitle: "Restart", keywords: "update", symbol: "arrow.down.circle.fill" }))
         let bt_base = cmd_make(SystemAction.OpenBluetooth, CmdText { title: "Connect Headphones", subtitle: "Bluetooth", keywords: "bt", symbol: "headphones" })
         st.catalog.cmds.push(SystemCmd { slug: "bt:connect:aabbccddeeff", bt_target: .Some(BluetoothCmdTarget { addr48: 0xaabbccddeeff, connect: true }), ..bt_base })
         let au_base = cmd_make(SystemAction.OpenAudio, CmdText { title: "Output: Desk Speakers", subtitle: "Audio", keywords: "audio", symbol: "speaker.wave.2" })
@@ -210,7 +210,7 @@ test "Protected commands cannot be hidden via store, TSV, Root actions, or Setti
 
         // Settings › Commands displays protected rows as Always shown and refuses to toggle them.
         app_open_cmds_page(mut st)
-        al_type(mut st, mut vs, host, "Switchblade Settings")
+        al_type(mut st, mut vs, host, "Compass Settings")
         let (_, found, _, _) = cmds_page(st)
         assert found.len() == 1 && found[0].key == "cmd:settings" && found[0].locked && !found[0].hidden
         let snap = tabs_snapshot(mut vs, st)
@@ -218,7 +218,7 @@ test "Protected commands cannot be hidden via store, TSV, Root actions, or Setti
         assert al_find(snap, "settings:cmd:settings") is .Some(UiElement { role: UiRole.Row, value: "Always shown", checked: .None, .. })
         assert !tabs_has_ref(snap, "settings:cmd:alias:0")
         app_handle_key(mut st, mut vs, host, KEY_RETURN, 0, 120)
-        assert !OverrideStore.is_hidden(st.overrides, "cmd:settings") && st.overlay.toast == "Switchblade Settings is always shown"
+        assert !OverrideStore.is_hidden(st.overrides, "cmd:settings") && st.overlay.toast == "Compass Settings is always shown"
     }
 }
 

@@ -264,7 +264,7 @@ priv fn render_settings_ai_model_page(mut vs: LauncherViewState, ed: AiModelEdit
         }
     } else {
         let line = ui.Rect { x: SETTINGS_PAGE_X, y: 164.0, w: SETTINGS_PAGE_W, h: 20.0 }
-        view_text(mut vs, line, clip, "How Switchblade chooses a model", size: TYPE_LABEL, weight: 1, ink: Ink.Title)
+        view_text(mut vs, line, clip, "How Compass chooses a model", size: TYPE_LABEL, weight: 1, ink: Ink.Title)
         view_text(mut vs, line.offset(0.0, 26.0), clip, "A command’s own model takes priority. Otherwise it uses this default.", size: TYPE_LABEL)
         view_text(mut vs, line.offset(0.0, 58.0), clip, "Without a default", size: TYPE_UI, weight: 1, ink: Ink.Quiet)
         view_text(mut vs, line.offset(0.0, 82.0), clip, "Ask AI and AI commands use the OpenCode server’s default model.", size: TYPE_LABEL)

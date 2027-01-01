@@ -249,7 +249,7 @@ priv fn app_root_tab_target(st: LauncherState) -> RootTabTarget {
 /// Derive a concise <= 40-char session title from the first turn's user prompt for Cmd+J graduation.
 priv fn app_chat_title_from(turns: Vec<ChatTurn>) -> str {
     if turns.len() == 0 {
-        "Switchblade Chat"
+        "Compass Chat"
     } else {
         let raw: str = std.text.trim(turns[0].user_prompt)
         let end: u64 = raw.len()
@@ -258,7 +258,7 @@ priv fn app_chat_title_from(turns: Vec<ChatTurn>) -> str {
         }
         let line: str = std.text.trim(raw[0..end])
         if line.len() == 0 {
-            "Switchblade Chat"
+            "Compass Chat"
         } else if line.len() <= 40 {
             line
         } else {
@@ -446,7 +446,7 @@ priv fn app_chat_graduate(mut st: LauncherState, host: HostHandle) needs { AppSe
     let derived: str = app_chat_title_from(st.chat.turns)
     let dir: str = ContextAttachment.workspace_dir(st.chat.ctx, st_user_home(st))
     let dir_base: str = chat_dir_basename(dir)
-    let title: str = if derived != "Switchblade Chat" {
+    let title: str = if derived != "Compass Chat" {
         derived
     } else if dir_base.len() > 0 {
         dir_base.clone()

@@ -100,9 +100,9 @@ priv struct ConfigSpec {
 priv const CONFIG_SPEC_COUNT: u64 = 58
 
 priv const CONFIG_SPECS: [ConfigSpec; 58] = [
-    ConfigSpec { id: ConfigKey.LaunchAtLogin, key: "launch_at_login", kind: ConfigType.Bool, store: ConfigStoreKind.LoginItem, platform: "macos,windows", desc: "Start Switchblade automatically when you sign in." },
+    ConfigSpec { id: ConfigKey.LaunchAtLogin, key: "launch_at_login", kind: ConfigType.Bool, store: ConfigStoreKind.LoginItem, platform: "macos,windows", desc: "Start Compass automatically when you sign in." },
     ConfigSpec { id: ConfigKey.MenuBarIcon, key: "menu_bar_icon", kind: ConfigType.Bool, store: ConfigStoreKind.Overrides, platform: "macos,windows", desc: "Show the menu bar or system tray icon." },
-    ConfigSpec { id: ConfigKey.DockIcon, key: "dock_icon", kind: ConfigType.Bool, store: ConfigStoreKind.Overrides, platform: "macos", desc: "Show Switchblade in the macOS Dock." },
+    ConfigSpec { id: ConfigKey.DockIcon, key: "dock_icon", kind: ConfigType.Bool, store: ConfigStoreKind.Overrides, platform: "macos", desc: "Show Compass in the macOS Dock." },
     ConfigSpec { id: ConfigKey.MeetingNotifications, key: "meeting_notifications", kind: ConfigType.Bool, store: ConfigStoreKind.Overrides, platform: "macos,windows", desc: "Show upcoming calendar meeting reminders." },
     ConfigSpec { id: ConfigKey.MenuBarMeeting, key: "menu_bar_meeting.enabled", kind: ConfigType.Bool, store: ConfigStoreKind.Overrides, platform: "macos", desc: "Show the next meeting and countdown beside the macOS menu bar icon." },
     ConfigSpec { id: ConfigKey.MenuBarMeetingLead, key: "menu_bar_meeting.lead_min", kind: ConfigType.Int, store: ConfigStoreKind.Overrides, platform: "macos", desc: "Minutes before a meeting starts to show the menu bar countdown, 2 to 60." },
@@ -134,7 +134,7 @@ priv const CONFIG_SPECS: [ConfigSpec; 58] = [
     ConfigSpec { id: ConfigKey.SearchInlineAutocomplete, key: "search.inline_autocomplete", kind: ConfigType.Bool, store: ConfigStoreKind.Overrides, platform: "", desc: "Show inline ghost autocomplete in the search bar." },
     ConfigSpec { id: ConfigKey.SearchFallbacks, key: "search.fallbacks", kind: ConfigType.List, store: ConfigStoreKind.Overrides, platform: "", desc: "Ordered fallback command keys (cmd:search_files, cmd:dictionary, cmd:chat, or ql:<keyword>) shown at the end of Root search." },
 
-    ConfigSpec { id: ConfigKey.SummonHotkey, key: "summon_hotkey", kind: ConfigType.String, store: ConfigStoreKind.Overrides, platform: "", desc: "Preferred global shortcut to open Switchblade: auto, cmd+space, opt+space, alt+space, ctrl+space, super+space, copilot (Windows, Win+Shift+F23), a double-tap modifier (macOS: double-cmd, double-opt, double-ctrl, double-shift; Windows: double-ctrl, double-alt, double-shift), or a custom chord (e.g. cmd+shift+space). On Linux, uses X11 or the GlobalShortcuts portal; otherwise bind switchblade --toggle in your compositor." },
+    ConfigSpec { id: ConfigKey.SummonHotkey, key: "summon_hotkey", kind: ConfigType.String, store: ConfigStoreKind.Overrides, platform: "", desc: "Preferred global shortcut to open Compass: auto, cmd+space, opt+space, alt+space, ctrl+space, super+space, copilot (Windows, Win+Shift+F23), a double-tap modifier (macOS: double-cmd, double-opt, double-ctrl, double-shift; Windows: double-ctrl, double-alt, double-shift), or a custom chord (e.g. cmd+shift+space). On Linux, uses X11 or the GlobalShortcuts portal; otherwise bind switchblade --toggle in your compositor." },
     ConfigSpec { id: ConfigKey.CmdTabSwitcher, key: "cmd_tab_switcher", kind: ConfigType.Bool, store: ConfigStoreKind.Overrides, platform: "macos,windows", desc: "Replace the system Cmd+Tab / Alt+Tab window switcher." },
     ConfigSpec { id: ConfigKey.HyperkeyEnabled, key: "hyperkey.enabled", kind: ConfigType.Bool, store: ConfigStoreKind.Overrides, platform: "macos,windows", desc: "Remap the chosen key to act as the Hyper modifier chord while held." },
     ConfigSpec { id: ConfigKey.HyperkeyKey, key: "hyperkey.key", kind: ConfigType.Enum, store: ConfigStoreKind.Overrides, platform: "macos,windows", desc: "Physical key remapped to Hyper." },

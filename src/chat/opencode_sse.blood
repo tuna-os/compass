@@ -589,7 +589,7 @@ priv fn oc_parse_session_list(
         if sid.len() == 0 || json_str(it, "parentID").len() > 0 { continue }
         let trimmed_title = std.text.trim(json_str(it, "title"))
         if sid.starts_with("ses_switchblade_quick_") || ocs_grad_contains(quick_sids, sid) {
-            let grad = if trimmed_title.len() > 0 && trimmed_title != "Switchblade Chat" {
+            let grad = if trimmed_title.len() > 0 && trimmed_title != "Compass Chat" {
                 if !ocs_grad_contains(graduated, sid) {
                     graduated.push(sid.clone())
                 }

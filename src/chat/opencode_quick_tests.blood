@@ -202,7 +202,7 @@ test "server-minted quick sessions stay hidden across restarts, prune races, and
         oc_net_seed_quick_sids(mut s2, load_quick_sids(home))
         assert !s2.quick_sids_read_failed
 
-        let list_json = "{\"data\":[{\"id\":\"ses_user\",\"title\":\"Real work\",\"time\":{\"updated\":300}},{\"id\":\"ses_srv_eph\",\"title\":\"Switchblade Chat\",\"time\":{\"updated\":250}},{\"id\":\"ses_switchblade_quick_legacy\",\"title\":\"Switchblade Chat\",\"time\":{\"updated\":200}},{\"id\":\"ses_srv_retitled\",\"title\":\"Promoted\",\"time\":{\"updated\":150}}]}"
+        let list_json = "{\"data\":[{\"id\":\"ses_user\",\"title\":\"Real work\",\"time\":{\"updated\":300}},{\"id\":\"ses_srv_eph\",\"title\":\"Compass Chat\",\"time\":{\"updated\":250}},{\"id\":\"ses_switchblade_quick_legacy\",\"title\":\"Compass Chat\",\"time\":{\"updated\":200}},{\"id\":\"ses_srv_retitled\",\"title\":\"Promoted\",\"time\":{\"updated\":150}}]}"
         let grad: Vec<str> = []
         let quick = occ_quick_sids_list(s2)
         quick.push("ses_srv_retitled")
@@ -213,7 +213,7 @@ test "server-minted quick sessions stay hidden across restarts, prune races, and
 
         // Concurrent list poll showing a quick session before CreateSession returns is pruned on lifecycle.
         let sessions: Vec<OpenCodeSession> = [
-            OpenCodeSession { id: "ses_srv_race", title: "Switchblade Chat", updated_ms: 500, status: OcStatus.Idle },
+            OpenCodeSession { id: "ses_srv_race", title: "Compass Chat", updated_ms: 500, status: OcStatus.Idle },
             OpenCodeSession { id: "ses_user", title: "Real work", updated_ms: 400, status: OcStatus.Idle },
         ]
         assert oc_sessions_apply_event(mut sessions, OcEvent.SessionLifecycle { sid: "ses_srv_race", created: true, local_sid: "ses_switchblade_quick_9" })

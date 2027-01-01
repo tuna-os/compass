@@ -26,7 +26,7 @@ test "should_show_ask_hint handles multi-byte UTF-8 safely with zero heap alloca
     assert std.perf.heap_allocs() == a0
 }
 
-test "mark_only draws the 14pt Switchblade footer mark alone at rest and adds toasts or counts cleanly beside it" {
+test "mark_only draws the 14pt Compass footer mark alone at rest and adds toasts or counts cleanly beside it" {
     let vs = LauncherViewState.new()
     view_emit_footer_left(mut vs, FooterLeft { symbol: "switchblade.mark", label: "", symbol_pt: 14.0, mark_only: true }, "", 560.0, vt_full())
     assert vs.icons.len() == 1 && vs.buffers.runs.len() == 0
@@ -356,7 +356,7 @@ test "Root search placeholder, rich empty state, Quicklinks search and 30 pt for
             provide { TextMeasure.Fixed } {
                 render_launcher(mut vs_ed, st, FrameOptions { mode: ViewMode.Quicklinks, headless: true }, 1700000000, 6000)
             }
-            assert vt_find_run(vs_ed, "Switchblade docs") is Option.Some
+            assert vt_find_run(vs_ed, "Compass docs") is Option.Some
             assert vt_find_run(vs_ed, "docs <query>  →  blood-lang.dev") is .Some
 
             let h = ClipboardHistory.new()

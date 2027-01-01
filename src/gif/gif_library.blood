@@ -8,7 +8,7 @@ namespace switchblade
 priv const GIF_CONFIG_FILE: str = "gif.tsv"
 priv const GIF_INDEX_FILE: str = "gifs.tsv"
 priv const GIF_INDEX_HEADER: str = "file\ttags\tsource"
-priv const GIF_CONFIG_SEED: str = "# Switchblade GIF settings (stored 0600): one key, a tab, then its value.\n# library: the GIF folder (a flat folder of .gif files, or a folder with gifs/*.gif and gifs.tsv).\n# max_kb: the size each conversion shrinks under (2048 keeps GIFs inline in Slack).\n# provider: off, klipy, or giphy (bring your own API key from klipy.com or developers.giphy.com).\n#library\t~/code/gifs\n#max_kb\t2048\n#provider\tklipy\n#klipy_key\tYOUR_KLIPY_APP_KEY\n#giphy_key\tYOUR_GIPHY_API_KEY\n"
+priv const GIF_CONFIG_SEED: str = "# Compass GIF settings (stored 0600): one key, a tab, then its value.\n# library: the GIF folder (a flat folder of .gif files, or a folder with gifs/*.gif and gifs.tsv).\n# max_kb: the size each conversion shrinks under (2048 keeps GIFs inline in Slack).\n# provider: off, klipy, or giphy (bring your own API key from klipy.com or developers.giphy.com).\n#library\t~/code/gifs\n#max_kb\t2048\n#provider\tklipy\n#klipy_key\tYOUR_KLIPY_APP_KEY\n#giphy_key\tYOUR_GIPHY_API_KEY\n"
 
 @derive(Eq)
 pub struct GifConfig {
@@ -77,7 +77,7 @@ priv fn gif_config_line_key(line: str) -> Option<str> {
 /// Encode `cfg` to `gif.tsv` text, omitting empty/default rows.
 priv fn gif_config_encode(cfg: GifConfig) -> str {
     let out = std.bytes.Bytes.with_capacity(256)
-    out.push_str("# Switchblade GIF settings (stored 0600): one key, a tab, then its value.\n")
+    out.push_str("# Compass GIF settings (stored 0600): one key, a tab, then its value.\n")
     for k in GIF_CONFIG_KEYS {
         if gif_config_row_value(cfg, k) is .Some(val) { out.push_str("$k\t$val\n") }
     }

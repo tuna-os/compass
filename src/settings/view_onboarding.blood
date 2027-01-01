@@ -288,7 +288,7 @@ priv fn onb_emit_chrome(mut vs: LauncherViewState, ix: u64, n: u64, clip: ui.Rec
 
 /// Page one: the brand, one line of what it is, and how to summon it.
 priv fn onb_emit_deploy(mut vs: LauncherViewState, st: LauncherState, glass: GlassConfig, clip: ui.Rect) needs { TextMeasure } {
-    let _ = onb_emit_heading(mut vs, "Switchblade", ONB_BRAND_SIZE, "A fast, native launcher built in Blood.", clip)
+    let _ = onb_emit_heading(mut vs, "Compass", ONB_BRAND_SIZE, "A fast, native launcher built in Blood.", clip)
     let linux = st.platform.is_linux()
     let win = st.platform.is_windows()
     let pc = win || linux
@@ -405,7 +405,7 @@ priv fn onb_emit_try(mut vs: LauncherViewState, onb: OnboardingState, clip: ui.R
 
 /// Page three (macOS): why Accessibility, whether it is on, the button that opens it, and a quiet re-check link.
 priv fn onb_emit_permissions(mut vs: LauncherViewState, ax_trusted: bool, ax_requested: bool, clip: ui.Rect) needs { TextMeasure } {
-    let last = onb_emit_heading(mut vs, "Paste & expand anywhere.", ONB_HEAD_SIZE, "Accessibility lets Switchblade paste clipboard items and auto-expand snippets in other apps.", clip)
+    let last = onb_emit_heading(mut vs, "Paste & expand anywhere.", ONB_HEAD_SIZE, "Accessibility lets Compass paste clipboard items and auto-expand snippets in other apps.", clip)
     let sy = last + 36.0
     let dot_r = ui.Rect { x: ONB_COL_X, y: sy - 8.5, w: 8.0, h: 8.0 }
     if ax_trusted {
@@ -427,7 +427,7 @@ priv fn onb_emit_permissions(mut vs: LauncherViewState, ax_trusted: bool, ax_req
         dict_text(mut vs, cr.x + 18.0, cr.y + 16.0, cr.w - 18.0, clip, "Check Again", size: TYPE_UI, ink: ink)
     }
     let note = if ax_trusted {
-        "Switchblade can paste and expand snippets now."
+        "Compass can paste and expand snippets now."
     } else if ax_requested {
         "Checking automatically while you enable it."
     } else {

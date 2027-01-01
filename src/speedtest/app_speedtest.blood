@@ -19,7 +19,7 @@ priv fn app_run_speedtest(mut st: LauncherState, mut vs: LauncherViewState, host
                 save_usage_store(st.home, st.catalog.usage)
                 if !host_ext_run_argv(host, st.live.speed.tag(), argv, script_mode_code(cmd.mode), ExtRunContext { stdin_text: "", cwd: "", selection: "", app_path: "" }) {
                     let tool = st.live.speed.tool_name()
-                    SpeedTest.fail_run(mut st.live.speed, "Couldn’t start $tool. Reopen Switchblade.")
+                    SpeedTest.fail_run(mut st.live.speed, "Couldn’t start $tool. Reopen Compass.")
                 }
             }
         } else if st.platform.is_windows() {

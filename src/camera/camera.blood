@@ -329,10 +329,10 @@ priv fn camera_status_hint(status: CameraStatus, platform: Platform) -> str {
         CameraStatus.Idle => if windows { "Press Enter to start the camera" } else { "Press ↩ to start the camera" },
         CameraStatus.Starting => "Waiting for video feed",
         CameraStatus.Live => if windows { "Press Enter to take a photo" } else { "Press ↩ to take a photo" },
-        CameraStatus.PermissionNeeded => if windows { "Allow camera access in Windows Settings → Privacy & security → Camera" } else { "Allow Switchblade in the macOS camera prompt" },
-        CameraStatus.Denied => if windows { "Enable camera access in Windows Settings → Privacy & security → Camera" } else { "Enable Switchblade under Privacy & Security → Camera" },
+        CameraStatus.PermissionNeeded => if windows { "Allow camera access in Windows Settings → Privacy & security → Camera" } else { "Allow Compass in the macOS camera prompt" },
+        CameraStatus.Denied => if windows { "Enable camera access in Windows Settings → Privacy & security → Camera" } else { "Enable Compass under Privacy & Security → Camera" },
         CameraStatus.NoCamera => if windows { "Connect a camera and press Ctrl+K to switch" } else { "Connect a camera and press ⌘K to switch" },
-        CameraStatus.NeedsPermission => if windows { "Switchblade shows a live preview and snaps photos locally. Windows uses Privacy & security → Camera." } else { "Switchblade shows a live preview and snaps photos locally. macOS will ask once." },
+        CameraStatus.NeedsPermission => if windows { "Compass shows a live preview and snaps photos locally. Windows uses Privacy & security → Camera." } else { "Compass shows a live preview and snaps photos locally. macOS will ask once." },
     }
 }
 
@@ -351,9 +351,9 @@ priv fn camera_perm_copy(denied: bool, platform: Platform) -> (str, str, str) {
             ("Camera Access Needed", "Allow desktop apps to access your camera in Windows Settings → Privacy & security → Camera.", "Open Camera Settings  ↵")
         }
     } else if denied {
-        ("Camera Access Denied", "Enable Switchblade in System Settings → Privacy & Security → Camera", "Open Camera Settings  ↵")
+        ("Camera Access Denied", "Enable Compass in System Settings → Privacy & Security → Camera", "Open Camera Settings  ↵")
     } else {
-        ("Camera Access Needed", "Switchblade shows a live preview and snaps photos locally. macOS will ask once.", "Continue  ↵")
+        ("Camera Access Needed", "Compass shows a live preview and snaps photos locally. macOS will ask once.", "Continue  ↵")
     }
 }
 
@@ -362,7 +362,7 @@ priv fn camera_save_dir(home: str, platform: Platform) -> str {
     if home.len() == 0 { return "" }
     match store_custom_root(home) {
         .Some(root) => if platform.is_windows() { "$root\\share\\photos" } else { "$root/share/photos" }
-        .None => if platform.is_windows() { "$home\\Pictures\\Switchblade" } else { "$home/Pictures/Switchblade" }
+        .None => if platform.is_windows() { "$home\\Pictures\\Compass" } else { "$home/Pictures/Compass" }
     }
 }
 

@@ -491,7 +491,7 @@ test "compound-word app abbreviations match in Stratum 2, stay below Stratum 3, 
 
     let r_sb = build_root_rows(cat, idx, cmds, [], [], [], [], [], cold, ov, "sb", SearchScope.Root, ctx)
     assert r_sb.any(|r: DisplayRow| -> bool { r.title == "Switchblade" && (r.receipt.class is MatchClass.LooseFuzzy) })
-    assert !r_sb.any(|r: DisplayRow| -> bool { r.title == "Switchblade Settings" && (r.receipt.class is MatchClass.LooseFuzzy) })
+    assert !r_sb.any(|r: DisplayRow| -> bool { r.title == "Compass Settings" && (r.receipt.class is MatchClass.LooseFuzzy) })
 
     let r_tb = build_root_rows(cat, idx, cmds, [], [], [], [], [], cold, ov, "tb", SearchScope.Root, ctx)
     assert r_tb.any(|r: DisplayRow| -> bool { r.title == "Thunderbird" && (r.receipt.class is MatchClass.LooseFuzzy) })
@@ -507,7 +507,7 @@ priv fn rk_pos(rows: Vec<DisplayRow>, title: str) -> u64 {
     for i: u64 in 0..rows.len() { if rows[i].title == title { break i } } else { 99 }
 }
 
-test "cold settings queries put Switchblade Settings right after the System Settings app" {
+test "cold settings queries put Compass Settings right after the System Settings app" {
     let cat = CatalogIndex.demo_for(Platform.MacOS)
     let idx = rk_fixture_files()
     let cmds = builtin_commands_for(Platform.MacOS)
@@ -516,7 +516,7 @@ test "cold settings queries put Switchblade Settings right after the System Sett
     let ctx = RootQueryContext { now_s: now, tz_offset_s: 0, platform: Platform.MacOS, limit: 60, panes: settings_panes_for(Platform.MacOS) }
     for q: str in ["setti", "setting", "settings", "Settings "] {
         let rows = build_root_rows(cat, idx, cmds, [], [], [], [], [], UsageStore.new(), ov, q, SearchScope.Root, ctx)
-        assert rows[0].title == "System Settings" && rows[1].title == "Switchblade Settings"
+        assert rows[0].title == "System Settings" && rows[1].title == "Compass Settings"
         assert rk_pos(rows, "Glass Settings") < 99 && rk_pos(rows, "Focus Settings") < 99 && rk_pos(rows, "Wi-Fi Settings") < 99
     }
 

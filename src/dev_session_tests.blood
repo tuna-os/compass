@@ -10,7 +10,7 @@ test "SWITCHBLADE_HOME isolates config, share, cache, photo, socket, and dev-ses
     assert host_data_path(prod, "usage.tsv") == "/Users/demo/.local/share/switchblade/usage.tsv"
     assert app_link_preview_cache_dir(prod) == "/Users/demo/.cache/switchblade/link-previews"
     assert media_art_cache_dir(prod) == "/Users/demo/.cache/switchblade/media-art"
-    assert camera_save_dir(prod, Platform.MacOS) == "/Users/demo/Pictures/Switchblade"
+    assert camera_save_dir(prod, Platform.MacOS) == "/Users/demo/Pictures/Compass"
     assert ctl_default_socket_for_home(prod) == "/Users/demo/.local/share/switchblade/control.sock"
     assert resolve_dev_session_path("", prod, DevSessionMode.Off) == ""
 

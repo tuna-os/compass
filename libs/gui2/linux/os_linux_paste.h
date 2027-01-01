@@ -222,7 +222,8 @@ static inline size_t os_lin_strip_desktop_suffix(const char *app_id) {
 static inline bool os_lin_is_self_app(const char *app_id) {
     if (!app_id || !app_id[0]) return false;
     size_t len = os_lin_strip_desktop_suffix(app_id);
-    return len == 11u && strncasecmp(app_id, "switchblade", 11u) == 0;
+    return (len == 11u && strncasecmp(app_id, "switchblade", 11u) == 0) ||
+           (len == 18u && strncasecmp(app_id, "org.tunaos.compass", 18u) == 0);
 }
 
 static inline bool os_lin_target_is_self(const OsLinActiveTarget *t) {

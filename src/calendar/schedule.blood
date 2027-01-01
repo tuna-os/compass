@@ -527,7 +527,7 @@ pub fn ScheduleState.demo(now_s: i64, tz_offset_s: i64) -> ScheduleState {
         ScheduleEvent {
             start_s: now_s + 900, end_s: now_s + 2700, all_day: false,
             cal_r: 27, cal_g: 173, cal_b: 248, has_cal_color: true, cal_name: "Engineering",
-            title: "Switchblade Ranking & Motion Review", location: "https://meet.google.com/abc-defg-hij",
+            title: "Compass Ranking & Motion Review", location: "https://meet.google.com/abc-defg-hij",
             url: "", notes: "", video_provider: VideoProvider.GoogleMeet, video_url: "https://meet.google.com/abc-defg-hij",
         },
         ScheduleEvent {
