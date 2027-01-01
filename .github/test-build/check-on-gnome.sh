@@ -102,6 +102,11 @@ start_shell() {
   done
   export WAYLAND_DISPLAY=wayland-9
   dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
+  # A login through GNOME also marks the session as graphical, which the desktop portal waits for.
+  mkdir -p "$HOME/.config/systemd/user"
+  printf '[Unit]\nBindsTo=graphical-session.target\n' >"$HOME/.config/systemd/user/ci-session.target"
+  systemctl --user daemon-reload
+  systemctl --user start ci-session.target
   sleep 5
   gjs "$here/gnome/keys.js" --hold >/dev/null 2>&1 &
   sleep 2
