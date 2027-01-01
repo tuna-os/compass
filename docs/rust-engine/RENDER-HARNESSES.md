@@ -415,8 +415,23 @@ rows, forms, settings and text (Markdown and keyboard scrolling), a font
 preview's family, sizes, weights and slant, a theme's swatches and their
 colours, a plain-text preview's face, blank lines and wrapping, and the
 rectangle a translucent card asks to have blurred. The font preview test needs DejaVu Sans, Liberation Sans or Droid Sans
-installed, and fails without one. They read the laid out elements, not pixels,
-so nothing here says that a view looks right on Rune.
+installed, and fails without one. Most tests read laid-out elements; the Rune
+paint test below checks pixels for the card, selection, text and both
+appearances.
+
+**Rune's t1 paint tier** runs in the existing Rune workspace job:
+
+```sh
+(cd rune && cargo test --locked -p compass-ui-rune --test paint)
+```
+
+It uses Rune's `cpu-boot` software rasterizer to paint the launcher into an
+offscreen BGRA buffer, converted to RGBA for colour checks. The card fill,
+selected and unselected row fills, selected text and light/dark card colours
+are measured inside rectangles reported by Rune's layout. No checks are
+ignored. This proves the CPU renderer paints those regions; it does not prove
+the Vulkan/wgpu path, presentation by a compositor, or blur behind a real
+window. `rune.yaml`'s existing `cargo test --locked --workspace` runs it.
 
 ## The install journeys — t2, wlroots and the Arch package, per PR
 
