@@ -1,8 +1,9 @@
 // The sample extension for .github/scripts/fork-e2e.sh: one list, one action.
 const React = require('react');
-const { List, ActionPanel, Action } = require('@vicinae/api');
+const { List, ActionPanel, Action, environment } = require('@vicinae/api');
 
-const act = () => require('node:fs').writeFileSync(__dirname + '/acted.txt', 'acted');
+// An extension is sandboxed: it may write to its support folder, not to its own.
+const act = () => require('node:fs').writeFileSync(environment.supportPath + '/acted.txt', 'acted');
 
 module.exports.default = () =>
   React.createElement(

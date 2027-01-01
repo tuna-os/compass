@@ -29,7 +29,8 @@ appsock="$XDG_RUNTIME_DIR/compass/app.sock"
 pack="$SWITCHBLADE_HOME/config/providers.d/compass.toml"
 screens="$RUNNER_TEMP/screens"
 ext="$XDG_DATA_HOME/compass/extensions/hello"
-mkdir -p "$screens" "$ext" "$XDG_DATA_HOME/compass/support/hello"
+support="$XDG_DATA_HOME/compass/support/hello"
+mkdir -p "$screens" "$ext" "$support"
 cp .github/fixtures/hello-extension/* "$ext/"
 
 # Nothing is started by hand: the app finds no engine, starts this one and writes its pack.
@@ -89,8 +90,8 @@ echo "$view"
 jq -e '.view.sections[0].items[0].title == "hello from the extension"' <<<"$view"
 handler=$(jq -er '.view.sections[0].items[0].actions[0].id' <<<"$view")
 ask "{\"op\":\"event\",\"session\":$session,\"handler\":\"$handler\"}"
-file_when_there "$ext/acted.txt"
-test "$(cat "$ext/acted.txt")" = acted
+file_when_there "$support/acted.txt"
+test "$(cat "$support/acted.txt")" = acted
 ask "{\"op\":\"close\",\"session\":$session}"
 
 echo "== A detail"
@@ -114,10 +115,10 @@ echo "$view"
 jq -e '[.view.fields[].input] == ["text", "checkbox"]' <<<"$view"
 handler=$(jq -er '.view.actions[0].id' <<<"$view")
 ask "{\"op\":\"submit\",\"session\":$session,\"handler\":\"$handler\",\"values\":[{\"id\":\"who\",\"text\":\"Ada\"},{\"id\":\"loud\",\"checked\":true}]}"
-file_when_there "$ext/submitted.json"
-cat "$ext/submitted.json"
+file_when_there "$support/submitted.json"
+cat "$support/submitted.json"
 echo
-jq -e '.who == "Ada" and .loud == true' "$ext/submitted.json"
+jq -e '.who == "Ada" and .loud == true' "$support/submitted.json"
 ask "{\"op\":\"close\",\"session\":$session}"
 
 echo "== A command that asks for its argument first"
@@ -125,8 +126,8 @@ asked=$(ask '{"op":"run","id":"@someone/hello:greet"}')
 echo "$asked"
 jq -e '.needs == "arguments" and .view.fields[0].id == "name"' <<<"$asked"
 ask '{"op":"run","id":"@someone/hello:greet","values":[{"id":"name","text":"Ada"}]}'
-file_when_there "$ext/greeted.txt"
-test "$(cat "$ext/greeted.txt")" = 'hi Ada'
+file_when_there "$support/greeted.txt"
+test "$(cat "$support/greeted.txt")" = 'hi Ada'
 
 echo "== The app finds the engine's commands"
 "$app" ctl --socket "$ctl" search "browse fonts" | tee "$HOME/search.json"

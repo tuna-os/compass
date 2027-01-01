@@ -1,8 +1,8 @@
 const React = require('react');
-const { Form, ActionPanel, Action } = require('@vicinae/api');
+const { Form, ActionPanel, Action, environment } = require('@vicinae/api');
 
 const send = (values) =>
-  require('node:fs').writeFileSync(__dirname + '/submitted.json', JSON.stringify(values));
+  require('node:fs').writeFileSync(environment.supportPath + '/submitted.json', JSON.stringify(values));
 
 module.exports.default = () =>
   React.createElement(
