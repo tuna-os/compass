@@ -6,7 +6,7 @@ use compass_extension_api::View;
 use compass_extension_api::view::Detail;
 use compass_ui::backend::{
     ApplicationBackend, BackendFuture, DmenuList, ExtensionStart, ExtensionViewState,
-    ScriptOutputState,
+    ScriptOutputState, StoreDetail, StoreRow,
 };
 use compass_ui::design::{Appearance, GEOMETRY, Rgb, SHADOW_PADDING};
 use compass_ui::semantics::FieldKind;
@@ -1067,6 +1067,11 @@ impl ApplicationBackend for Browser {
         Box::pin(async { Ok(()) })
     }
 
+    /// The view's next state never comes: the one sent stays up.
+    fn extension_view(&self, _: u64, _: u64) -> BackendFuture<'_, ExtensionViewState> {
+        Box::pin(std::future::pending())
+    }
+
     fn open_url(&self, url: String) -> BackendFuture<'_, ()> {
         self.0.lock().expect("the addresses").push(url);
         // Refused, so the launcher stays up to be typed into.
@@ -1343,4 +1348,208 @@ fn a_translucent_card_asks_for_its_own_rectangle_and_an_opaque_one_for_none() {
     let world = tinted(false);
     assert!(world.runtime.system_materials().is_empty());
     assert_eq!(element(&world, CARD).fill.a, 1.0);
+}
+
+const LOGO: &str = "http://127.0.0.1:1/logo.png";
+
+/// A PNG file of `width` by `height` in `dir`.
+fn png(dir: &tempfile::TempDir, name: &str, width: u32, height: u32) -> std::path::PathBuf {
+    let path = dir.path().join(name);
+    image::RgbaImage::from_pixel(width, height, image::Rgba([200, 40, 40, 255]))
+        .save(&path)
+        .expect("the image is written");
+    path
+}
+
+/// Has the image at `url` arrive in `path`, and waits for it to be drawn in
+/// the element `key` with no key pressed.
+fn arrive(world: &mut World, url: &str, path: std::path::PathBuf, key: &str) -> [f32; 4] {
+    world.runtime.state.send(Message::ExtensionImageFetched {
+        url: url.to_owned(),
+        result: Ok(path),
+    });
+    world.redraw();
+    world.until("the image", |world| drawn(world, key));
+    settle(world);
+    rect(world, key)
+}
+
+fn drawn(world: &World, key: &str) -> bool {
+    world
+        .runtime
+        .elements()
+        .iter()
+        .any(|element| element.key.as_deref() == Some(key) && !element.exiting)
+}
+
+#[test]
+fn a_fetched_image_is_drawn_in_its_place_no_wider_than_the_pane() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let mut world = reading_markdown(&format!("before\n\n![a wide one]({LOGO})\n\nafter"));
+    let [x, _, width, _] = rect(&world, "block-0");
+
+    let image = arrive(
+        &mut world,
+        LOGO,
+        png(&dir, "wide.png", 1600, 400),
+        "image-0",
+    );
+    assert!(image[2] <= width + 0.5, "{image:?} in {width}");
+    assert!(image[2] > width * 0.9, "{image:?} in {width}");
+    assert!((image[2] / image[3] - 4.0).abs() < 0.05, "{image:?}");
+    assert!(image[0] >= x - 0.5);
+    let [before, after] = ["block-0", "block-2"].map(|key| rect(&world, key));
+    assert!(
+        before[1] + before[3] <= image[1] + 0.5,
+        "{before:?} {image:?}"
+    );
+    assert!(image[1] + image[3] <= after[1] + 0.5, "{image:?} {after:?}");
+    assert!(
+        !drawn(&world, "block-1"),
+        "the alternative text is replaced"
+    );
+}
+
+#[test]
+fn a_small_raster_keeps_its_size_and_a_vector_fills_the_pane() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let vector = "http://127.0.0.1:1/mark.svg";
+    let mut world = reading_markdown(&format!("![]({LOGO})\n\n![]({vector})\n\nafter"));
+
+    let small = arrive(&mut world, LOGO, png(&dir, "small.png", 40, 20), "image-0");
+    assert_eq!((small[2], small[3]), (40.0, 20.0));
+
+    let svg = dir.path().join("mark.svg");
+    std::fs::write(
+        &svg,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="#0a0"/></svg>"##,
+    )
+    .expect("the image is written");
+    let wide = arrive(&mut world, vector, svg, "image-1");
+    let after = rect(&world, "block-0");
+    assert!((wide[2] - after[2]).abs() < 0.5, "{wide:?} {after:?}");
+    assert!((wide[2] / wide[3] - 2.0).abs() < 0.05, "{wide:?}");
+}
+
+#[test]
+fn an_image_not_fetched_or_not_drawable_shows_its_alternative_text() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let markdown = format!("see ![the logo]({LOGO}) here");
+    let mut world = reading_markdown(&markdown);
+    assert_eq!(shows(&world, "block-0"), "see the logo here");
+    assert!(!drawn(&world, "image-0"));
+
+    let broken = dir.path().join("broken.png");
+    std::fs::write(&broken, "not an image").expect("the file");
+    world.runtime.state.send(Message::ExtensionImageFetched {
+        url: LOGO.to_owned(),
+        result: Ok(broken),
+    });
+    world.redraw();
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        world.deliver();
+    }
+    world.redraw();
+    assert_eq!(shows(&world, "block-0"), "see the logo here");
+    assert!(!drawn(&world, "image-0"));
+}
+
+#[test]
+fn an_image_that_arrives_later_replaces_its_words_and_the_links_around_it_work() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let browser = std::sync::Arc::new(Browser::default());
+    let mut world = World::alone(AppFlags {
+        backend: Some(browser.clone()),
+        ..AppFlags::default()
+    });
+    world.compositor.catch_up(&mut world.runtime.state);
+    show_markdown(
+        &mut world,
+        // The fetcher does not look inside list items, so the address is also
+        // written outside one.
+        &format!("![]({LOGO})\n\n- **see** ![the logo]({LOGO}) [there](https://example.com/after)"),
+    );
+    assert_eq!(shows(&world, "block-0"), "see the logo there");
+
+    let image = arrive(&mut world, LOGO, png(&dir, "logo.png", 60, 30), "image-1");
+    assert_eq!(shows(&world, "block-0"), "see");
+    assert_eq!(shows(&world, "block-0-1"), "there");
+    assert_eq!(shows(&world, "marker-0"), "•");
+    let [first, last] = ["block-0", "block-0-1"].map(|key| rect(&world, key));
+    assert!(first[1] + first[3] <= image[1] + 0.5, "{first:?} {image:?}");
+    assert!(image[1] + image[3] <= last[1] + 0.5, "{image:?} {last:?}");
+
+    let (x, y) = world
+        .runtime
+        .find("https://example.com/after")
+        .expect("the link is drawn");
+    click(&mut world, x, y, PointerButton::Primary);
+    world.until("the address", |_| {
+        !browser.0.lock().expect("them").is_empty()
+    });
+    assert_eq!(
+        *browser.0.lock().expect("the addresses"),
+        ["https://example.com/after"]
+    );
+}
+
+#[test]
+fn a_store_screenshot_is_drawn_under_the_readme() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let shot = "http://127.0.0.1:1/shot.png";
+    let mut world = shown();
+    press(&mut world, Key::Text("raycast store".into()));
+    world.until("the store command", |world| {
+        titles(world)
+            .first()
+            .is_some_and(|title| title.contains("Store"))
+    });
+    press(&mut world, Key::Enter);
+    // The store's introduction comes first.
+    press(&mut world, Key::Enter);
+    world
+        .runtime
+        .state
+        .send(Message::StoreDetailLoaded(Ok(StoreDetail {
+            row: StoreRow {
+                title: "Thing".into(),
+                ..StoreRow::default()
+            },
+            markdown: "the readme".into(),
+            screenshots: vec![shot.into()],
+            ..StoreDetail::default()
+        })));
+    world.redraw();
+    settle(&mut world);
+    assert_eq!(shows(&world, "block-0"), "the readme");
+    assert!(!drawn(&world, "screenshot-0"));
+
+    let image = arrive(
+        &mut world,
+        shot,
+        png(&dir, "shot.png", 200, 100),
+        "screenshot-0",
+    );
+    let readme = rect(&world, "block-0");
+    assert!((image[2] - readme[2]).abs() < 0.5, "{image:?} {readme:?}");
+    assert!((image[2] / image[3] - 2.0).abs() < 0.05, "{image:?}");
+    assert!(
+        readme[1] + readme[3] <= image[1] + 0.5,
+        "{readme:?} {image:?}"
+    );
+}
+
+#[test]
+fn a_raster_decoded_smaller_than_it_is_keeps_its_own_width() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let mut world = reading_markdown(&format!("![]({LOGO})"));
+    // Taller than the side it is decoded at, and narrower than the pane.
+    let tall = arrive(
+        &mut world,
+        LOGO,
+        png(&dir, "tall.png", 600, 4096),
+        "image-0",
+    );
+    assert!((tall[2] - 600.0).abs() < 1.0, "{tall:?}");
 }

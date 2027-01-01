@@ -493,6 +493,7 @@ impl LauncherApp {
                 label: page.title(),
                 blocks,
                 metadata: Vec::new(),
+                images: Vec::new(),
             }),
             status: None,
             detail: None,

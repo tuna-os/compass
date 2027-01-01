@@ -709,6 +709,7 @@ impl LauncherApp {
                 label: shortcuts_page::display_name(shortcut).to_owned(),
                 blocks: crate::semantics::text_blocks(text),
                 metadata: super::a11y::metadata(shortcut_detail_fields(shortcut, detail)),
+                images: Vec::new(),
             }
         });
         super::a11y::PageSemantics::list(

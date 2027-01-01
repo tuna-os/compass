@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use compass_ui::design::{Geometry, Palette, Rgb};
 use compass_ui::icons::{TILE_SHADOW_ALPHA, TILE_SHADOW_OFFSET};
-use compass_ui::{PictureSource, RowPicture, Symbol};
+use compass_ui::{ArtImage, DocumentArt, PictureSource, RowPicture, Symbol};
 use rune::{Color, El, Image, ImageCache, SurfaceFit, col, el, row, text};
 
 use crate::fonts;
@@ -18,6 +18,13 @@ use crate::window::color;
 /// stays sharp on a scaled output.
 const SCALE: f32 = 2.0;
 
+/// The longest side a document's image is decoded at, in points.
+const DOCUMENT_SIDE: f32 = 1024.0;
+
+/// A height no image that fills the pane reaches. In a column that scrolls, an
+/// image whose height has no bound is laid out with no size at all.
+const UNBOUNDED: f32 = 100_000.0;
+
 /// The images on hand. Dropping a handle frees its pixels, so what has been
 /// drawn is kept: there are as many as the machine has icons.
 pub struct Pictures {
@@ -26,6 +33,8 @@ pub struct Pictures {
     /// The one preview on screen: another replaces it, so that browsing a
     /// folder of photographs does not keep them all.
     previewed: RefCell<Option<(PictureSource, Image)>>,
+    /// The images of the text on screen, let go with it.
+    documented: RefCell<HashMap<PictureSource, Image>>,
 }
 
 impl Pictures {
@@ -35,6 +44,7 @@ impl Pictures {
             cache: ImageCache::new(Arc::new(move || post(Vec::new()))),
             held: RefCell::default(),
             previewed: RefCell::default(),
+            documented: RefCell::default(),
         }
     }
 
@@ -68,6 +78,50 @@ impl Pictures {
             Some((_, image)) => drawn.pixels_fit(image.pixels(), SurfaceFit::Fit),
             None => drawn,
         }
+    }
+
+    /// Lets go of the images `art` no longer has.
+    pub fn keep_documented(&self, art: &DocumentArt) {
+        self.documented.borrow_mut().retain(|source, _| {
+            art.images
+                .values()
+                .chain(&art.screenshots)
+                .any(|image| image.source == *source)
+        });
+    }
+
+    /// An image of a text, as wide as the pane or, unless it may `fill` it, as
+    /// wide as it is when that is less. `None` until it is decoded, and when it
+    /// cannot be.
+    pub fn document_image(&self, art: &ArtImage, fill: bool) -> Option<El> {
+        let mut documented = self.documented.borrow_mut();
+        let image = documented.entry(art.source.clone()).or_insert_with(|| {
+            fonts::supply_for(&art.source);
+            // Resized rather than scaled: only this reports the source's own
+            // size after decoding it smaller.
+            let side = [DOCUMENT_SIDE; 2];
+            match &art.source {
+                PictureSource::File(path) => {
+                    self.cache.file_resized(path, side, SCALE, SurfaceFit::Fit)
+                }
+                PictureSource::Bytes(bytes) => {
+                    self.cache
+                        .load_resized(Arc::clone(bytes), side, SCALE, SurfaceFit::Fit)
+                }
+            }
+        });
+        let [width, height] = image.intrinsic_size()?;
+        if width <= 0.0 || height <= 0.0 {
+            return None;
+        }
+        let drawn = el()
+            .aspect_fit(width / height)
+            .pixels_fit(image.pixels(), SurfaceFit::Fit);
+        Some(if fill || art.scalable {
+            drawn.max_h(UNBOUNDED)
+        } else {
+            drawn.max_w(width).max_h(height)
+        })
     }
 
     /// `source` in a square of `side`, in `ink` rather than its own colours

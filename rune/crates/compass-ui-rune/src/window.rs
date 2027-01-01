@@ -31,14 +31,15 @@ use compass_ui::design::{GEOMETRY, Geometry, Palette, Rgb, SHADOW_PADDING, panel
 use compass_ui::fonts_page::SpecimenLine;
 use compass_ui::keys::{Key, KeyEvent as LauncherKey, Named};
 use compass_ui::semantics::{
-    Block, BlockKind, Document, Field, FieldKind, Form, Item, ListPlace, Metadata, Span,
+    Block, BlockKind, Document, DocumentImage, Field, FieldKind, Form, Item, ListPlace, Metadata,
+    Span,
 };
 use compass_ui::task::{Effect, Size};
 use compass_ui::window::Id;
 use compass_ui::{
-    AppFlags, EngineLink, LauncherApp, Message, PanelLine, PanelModel, Question, RootBody,
-    RootFooter, RootListRow, RowArt, RowPicture, RunError, Tile, TileSection, UiCommand, ViewBody,
-    ViewFilter, ViewModel,
+    AppFlags, DocumentArt, EngineLink, LauncherApp, Message, PanelLine, PanelModel, Question,
+    RootBody, RootFooter, RootListRow, RowArt, RowPicture, RunError, Tile, TileSection, UiCommand,
+    ViewBody, ViewFilter, ViewModel,
 };
 use futures_util::StreamExt as _;
 use rune::tok::{Family, TextStyle};
@@ -1270,6 +1271,7 @@ fn page(
             stick_bottom: false,
         })
     };
+    launcher.pictures.keep_documented(&model.art);
     let main = match model.body {
         ViewBody::Rows {
             items,
@@ -1283,7 +1285,10 @@ fn page(
             view_tiles(launcher, sections, selected, palette, geometry),
             LIST,
         )),
-        ViewBody::Document(shown) => Some(scrolls(document(shown, palette, geometry), LIST)),
+        ViewBody::Document(shown) => Some(scrolls(
+            document(shown, &model.art, &launcher.pictures, palette, geometry),
+            LIST,
+        )),
         ViewBody::Specimen {
             title,
             family,
@@ -1355,7 +1360,7 @@ fn page(
         let words = model.detail.map(|detail| {
             let shown = match quoted {
                 Some(text) => quoted_document(&text, detail, palette),
-                None => document(detail, palette, geometry),
+                None => document(detail, &model.art, &launcher.pictures, palette, geometry),
             };
             scrolls(shown, DETAIL)
         });
@@ -1640,8 +1645,46 @@ fn plain_row(
     }
 }
 
-/// A heading, paragraph or list item of a document.
-fn prose(position: usize, block: Block, palette: &Palette, geometry: &Geometry) -> El {
+/// An image of a document that can be drawn now.
+struct Drawn {
+    /// The bytes of its block's text it stands for.
+    at: std::ops::Range<usize>,
+    element: El,
+}
+
+/// The image at `position` of a document, when its pixels are on hand.
+fn pictured(
+    position: usize,
+    image: &DocumentImage,
+    art: &DocumentArt,
+    pictures: &Pictures,
+) -> Option<Drawn> {
+    let mut element = pictures
+        .document_image(art.images.get(&image.url)?, false)?
+        .key(format!("image-{position}"));
+    if let Some(url) = image.link.clone() {
+        element = element.focusable(false).label(url.clone()).on_press(
+            move |launcher: &mut Launcher, tx: &mut Tx| {
+                launcher.send(Message::ExtensionLinkClicked(url.clone()));
+                launcher.finish(tx);
+            },
+        );
+    }
+    Some(Drawn {
+        at: image.at.clone(),
+        element,
+    })
+}
+
+/// A heading, paragraph or list item of a document, with each of `images` in
+/// its alternative text's place, on a line of its own.
+fn prose(
+    position: usize,
+    block: Block,
+    images: Vec<Drawn>,
+    palette: &Palette,
+    geometry: &Geometry,
+) -> El {
     let body = f32::from(geometry.title_size);
     let largest = f32::from(geometry.query_size);
     let style = match block.heading {
@@ -1650,22 +1693,71 @@ fn prose(position: usize, block: Block, palette: &Palette, geometry: &Geometry) 
         Some(_) => heading_type(body, 600.0),
         None => type_at(body),
     };
-    let words = text(block.text)
-        .key(format!("block-{position}"))
-        .font(style)
-        .color(color(palette.text))
-        .wrap()
-        .w_full();
     // Strong text is never lighter than the heading it is in.
     let strong = match block.heading {
         Some(1) => 800.0,
         _ => 700.0,
     };
-    let words = marked(words, &block.spans, strong, palette);
+    let words = |key: String, text_: &str, spans: &[Span]| {
+        let words = text(text_.to_owned())
+            .key(key)
+            .font(style)
+            .color(color(palette.text))
+            .wrap()
+            .w_full();
+        marked(words, spans, strong, palette)
+    };
+    let content = if images.is_empty() {
+        words(format!("block-{position}"), &block.text, &block.spans)
+    } else {
+        let mut parts = col().w_full().gap(6.0);
+        let mut written = 0;
+        let mut after = |parts: El, from: usize, to: usize| {
+            let between = &block.text[from..to.max(from)];
+            let start = from + between.len() - between.trim_start().len();
+            let between = between.trim();
+            if between.is_empty() {
+                return parts;
+            }
+            let key = match written {
+                0 => format!("block-{position}"),
+                part => format!("block-{position}-{part}"),
+            };
+            written += 1;
+            let spans = cut(&block.spans, start..start + between.len());
+            parts.child(words(key, between, &spans))
+        };
+        let mut from = 0;
+        for image in images {
+            parts = after(parts, from, image.at.start);
+            parts = parts.child(col().w_full().items_start().child(image.element));
+            from = from.max(image.at.end);
+        }
+        after(parts, from, block.text.len())
+    };
     match block.kind {
-        BlockKind::ListItem(place) => listed(position, place, style, words, palette, geometry),
-        _ => words,
+        BlockKind::ListItem(place) => listed(position, place, style, content, palette, geometry),
+        _ => content,
     }
+}
+
+/// The parts of `spans`, which run on from each other, that lie in `range` of
+/// the text they make up.
+fn cut(spans: &[Span], range: std::ops::Range<usize>) -> Vec<Span> {
+    let mut end = 0;
+    spans
+        .iter()
+        .filter_map(|span| {
+            let start = end;
+            end += span.text.len();
+            let from = range.start.max(start);
+            let to = range.end.min(end);
+            (from < to).then(|| Span {
+                text: span.text[from - start..to - start].to_owned(),
+                ..span.clone()
+            })
+        })
+        .collect()
 }
 
 /// `words` with its spans' styles and links. It stays one text element, so a
@@ -1788,15 +1880,31 @@ fn heading_type(size: f32, weight: f32) -> TextStyle {
     face(size, weight).lh(size * 1.3)
 }
 
-/// Text to read, then the facts listed with it.
-fn document(shown: Document, palette: &Palette, geometry: &Geometry) -> El {
+/// Text to read with its images, a store page's screenshots, then the facts
+/// listed with it.
+fn document(
+    shown: Document,
+    art: &DocumentArt,
+    pictures: &Pictures,
+    palette: &Palette,
+    geometry: &Geometry,
+) -> El {
     let mut column = col().w_full().padding(12.0).gap(6.0);
+    let mut images = shown.images.iter().enumerate().peekable();
     let mut blocks = shown.blocks.into_iter().enumerate().peekable();
     while let Some((position, block)) = blocks.next() {
+        let mut here = Vec::new();
+        while let Some((at, image)) = images.next_if(|(_, image)| image.block <= position) {
+            here.extend(pictured(at, image, art, pictures));
+        }
         let BlockKind::Code { drawn, item, .. } = block.kind else {
-            column = column.child(prose(position, block, palette, geometry));
+            column = column.child(prose(position, block, here, palette, geometry));
             continue;
         };
+        // A code block has no images of its own: these come before it.
+        for image in here {
+            column = column.child(col().w_full().items_start().child(image.element));
+        }
         // The lines of a code block share one box.
         let mut lines = col()
             .key(format!("code-{position}"))
@@ -1821,6 +1929,22 @@ fn document(shown: Document, palette: &Palette, geometry: &Geometry) -> El {
             }
             None => lines,
         });
+    }
+    // Images after the last block, then the screenshots.
+    for (at, image) in images {
+        if let Some(image) = pictured(at, image, art, pictures) {
+            column = column.child(col().w_full().items_start().child(image.element));
+        }
+    }
+    for (at, shot) in art.screenshots.iter().enumerate() {
+        if let Some(shot) = pictures.document_image(shot, true) {
+            column = column.child(
+                col()
+                    .w_full()
+                    .items_start()
+                    .child(shot.key(format!("screenshot-{at}"))),
+            );
+        }
     }
     facts(column, shown.metadata, palette)
 }

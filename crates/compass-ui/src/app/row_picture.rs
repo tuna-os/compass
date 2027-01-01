@@ -49,7 +49,7 @@ pub enum RowPicture {
 }
 
 /// The source of `art`, or `None` when its bytes cannot be had back.
-fn source(art: &IconArt) -> Option<PictureSource> {
+pub(super) fn source(art: &IconArt) -> Option<PictureSource> {
     match art {
         IconArt::Raster(path) | IconArt::Vector(path) => Some(PictureSource::File(path.clone())),
         IconArt::RasterBytes(_, handle) => {

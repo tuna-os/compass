@@ -17,7 +17,7 @@ use super::{Fallback, LauncherApp, Page, RootRow, alert_keys, focus_search, form
 use crate::message::Message;
 use crate::semantics::{
     Body, Dialog, Document, Field, FieldKind, FieldTarget, Form, Item, List, Menu, MenuItem,
-    Metadata, SearchField, Semantics, Target, markdown_blocks, result_count,
+    Metadata, SearchField, Semantics, Target, markdown_document, result_count,
 };
 
 /// What a view shows under the search field, for assistive technology.
@@ -129,6 +129,7 @@ pub(super) fn file_preview_document(
         } else {
             Vec::new()
         },
+        images: Vec::new(),
     }
 }
 
@@ -778,13 +779,15 @@ fn extension_detail(
         )),
         MetadataItem::Separator => None,
     });
+    let (blocks, images) = markdown_document(detail.markdown.as_deref().unwrap_or_default());
     Document {
         label: detail
             .navigation_title
             .clone()
             .unwrap_or_else(|| page.title.clone()),
-        blocks: markdown_blocks(detail.markdown.as_deref().unwrap_or_default()),
+        blocks,
         metadata: metadata(entries),
+        images,
     }
 }
 
