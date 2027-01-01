@@ -155,11 +155,14 @@ try() {
   windows || true
   echo "-- screen"
   timeout 20 gjs "$probe/a11y.js" 2>&1 | grep -iv '^ *panel: $' | head -60 || true
-  echo "-- services"
-  systemctl --user is-active xdg-desktop-portal xdg-desktop-portal-gnome || true
-  keys Return
+  echo "-- add"
+  timeout 20 gjs "$probe/a11y.js" Add || true
   sleep 5
   cat /tmp/portal.log
+  echo "-- windows after"
+  windows || true
+  gsettings list-recursively org.gnome.settings-daemon.global-shortcuts || true
+  dconf dump /org/gnome/settings-daemon/global-shortcuts/ || true
   echo "-- press super+space"
   keys super+space
   sleep 2
@@ -167,12 +170,14 @@ try() {
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
 }
-try "plain" -
 mkdir -p "$HOME/.local/share/applications"
 printf '[Desktop Entry]\nType=Application\nName=Compass test build\nExec=true\n' >"$HOME/.local/share/applications/org.tunaos.compass.TestBuild.desktop"
 update-desktop-database "$HOME/.local/share/applications" || true
 sleep 3
+gsettings get org.gnome.desktop.wm.keybindings switch-input-source
 try "registered" org.tunaos.compass.TestBuild
+echo "=================== second time, same app"
+try "again" org.tunaos.compass.TestBuild
 echo "=================== portal journal"
 journalctl --user -b --no-pager 2>/dev/null | grep -i 'portal\|shortcut' | tail -40 || true
 journalctl -b --no-pager 2>/dev/null | grep -i 'xdg-desktop-portal\|GlobalShortcut' | tail -40 || true
