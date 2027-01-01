@@ -19,9 +19,13 @@ export COMPASS_ENGINE_PROGRAM="$engine"
 export COMPASS_NODE="$here/engine/bin/node"
 export COMPASS_BUILTIN_ICONS="$here/engine/share/compass/builtin-icons"
 
-# The process ids of this folder's app, if it is running.
+# The process ids of this folder's app, if it is running. Asked of the program each process runs,
+# because matching command lines would also match the search for them.
 running() {
-  pgrep -af switchblade | grep -F -- "$app" | grep -v -F -- ' ctl ' | cut -d' ' -f1 || true
+  local pid
+  for pid in $(pgrep -f switchblade); do
+    if [ "$(readlink "/proc/$pid/exe" 2>/dev/null)" = "$app" ]; then echo "$pid"; fi
+  done
 }
 
 if [ "${1:-}" = stop ]; then
@@ -61,8 +65,20 @@ for dir in "$data_home/compass" "$config_home/compass"; do
 done
 touch "$here/.started"
 
+# The window is drawn with Vulkan. Some TunaOS images come without a Vulkan driver.
+if ! compgen -G '/usr/share/vulkan/icd.d/*.json' >/dev/null &&
+  ! compgen -G '/etc/vulkan/icd.d/*.json' >/dev/null; then
+  echo "This system has no Vulkan driver, so the window may not open. README.txt says how to add one."
+fi
+
 if [ $# -eq 0 ]; then
   setsid -f "$app" --resident >"$here/compass.log" 2>&1
+  sleep 3
+  if [ -z "$(running)" ]; then
+    echo "Compass did not stay open. The end of $here/compass.log:"
+    tail -n 5 "$here/compass.log"
+    exit 1
+  fi
   echo "The Compass test build is running. Its log is $here/compass.log"
   exit 0
 fi

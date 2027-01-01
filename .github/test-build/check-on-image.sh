@@ -11,6 +11,10 @@ if [ "${1:-}" != in-session ]; then
   gnome-shell --version
   command -v dbus-run-session >/dev/null || dnf -y -q install dbus-daemon
   command -v mutter >/dev/null || dnf -y -q install mutter
+  if ! compgen -G '/usr/share/vulkan/icd.d/*.json' >/dev/null; then
+    echo "== this image has no Vulkan driver; adding Mesa's, as README.txt says"
+    dnf -y -q install mesa-vulkan-drivers
+  fi
   tar -xzf /pkg/compass-test-build.tar.gz -C /tmp
   cd /tmp/compass-test-build
   missing=0
