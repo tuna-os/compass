@@ -107,6 +107,8 @@ ksni = "0.3"
 
 [dev-dependencies]
 base64.workspace = true
+# Paused time (tests/deterministic_sim.rs).
+tokio = { workspace = true, features = ["test-util"] }
 iced = { version = "0.14", features = ["tokio"] }
 iced_winit = "0.14"
 compass-testkit.workspace = true

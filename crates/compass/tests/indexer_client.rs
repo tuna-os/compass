@@ -344,3 +344,41 @@ fn a_rejected_configuration_can_be_retried_without_restarting() {
     assert!(!guard.client.configuration_ready());
     assert!(!guard.client.configuration_rejected());
 }
+
+/// A start is over once the helper answers, dies or cannot be spawned; the
+/// backoff before a crash restart is not a start a search should wait for.
+#[test]
+fn starting_ends_when_the_helper_answers_dies_or_is_missing() {
+    let settled = |client: &IndexerClient, what: &str| {
+        let start = Instant::now();
+        while client.is_starting() {
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "{what} never settled"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+
+    assert!(!IndexerClient::new().is_starting(), "nothing was started");
+    let (_dir, wrapper) = fake("serve");
+    let answered = Guard::start(&wrapper);
+    settled(&answered.client, "an answering helper");
+    assert!(answered.client.configuration_ready());
+
+    let missing = Guard::start(Path::new("/nonexistent/compass-file-indexer"));
+    settled(&missing.client, "a missing helper");
+    assert!(!missing.client.is_running());
+
+    // Exits with a failure before answering, so a restart is pending.
+    let dying = IndexerClient::new();
+    dying.set_base_restart_delay(Duration::from_secs(3));
+    let started = Instant::now();
+    dying.start_with(Path::new("/bin/false"));
+    let dying = Guard { client: dying };
+    settled(&dying.client, "a crashing helper");
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "waited out the backoff"
+    );
+}

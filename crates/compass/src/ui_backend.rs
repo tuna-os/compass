@@ -35,6 +35,12 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 /// passes, so an idle view is answered only then.
 const VIEW_TIMEOUT: Duration = compass_ipc::long_poll_deadline(compass_ipc::EXTENSION_VIEW_HOLD);
 
+/// How long Search Files may take: the engine may first wait for the file
+/// indexer to start, then for its answer.
+const SEARCH_FILES_TIMEOUT: Duration = compass_ipc::long_poll_deadline(
+    crate::file_search::WAKE_TIMEOUT.saturating_add(crate::file_search::FILE_SEARCH_TIMEOUT),
+);
+
 /// How long starting an extension command may take: the engine waits for
 /// the runtime to take the command, for up to
 /// [`crate::extension_runner::LOAD_TIMEOUT`].

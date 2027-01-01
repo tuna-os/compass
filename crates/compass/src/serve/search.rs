@@ -134,8 +134,10 @@ impl Search {
     }
 }
 
-/// Search Files, started with the engine, as `FileExtension::initialized`
-/// starts it, so the index is warm by the time anyone searches it.
+use crate::file_search::FILE_SEARCH_TIMEOUT;
+
+/// Search Files, configured with the engine as `FileExtension::initialized`
+/// does, with the helper's start deferred (see [`crate::warm_up`]).
 pub(super) fn start_file_search(
     config: &Config,
     config_readable: bool,
@@ -146,7 +148,7 @@ pub(super) fn start_file_search(
         Err("the configuration could not be read".to_owned())
     };
     match file_settings {
-        Ok(settings) => crate::file_search::FileSearch::start(settings),
+        Ok(settings) => crate::file_search::FileSearch::held(settings),
         Err(reason) => {
             tracing::warn!(%reason, "file indexing is disabled until its configuration is valid");
             crate::file_search::FileSearch::without_indexer()
@@ -216,8 +218,14 @@ pub(super) async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -
             let category = category
                 .as_deref()
                 .and_then(compass_core::file_search::category_for_key);
+            // A helper that is still starting gets its own wait on top.
+            let budget = if files.start_pending() {
+                FILE_SEARCH_TIMEOUT + crate::file_search::WAKE_TIMEOUT
+            } else {
+                FILE_SEARCH_TIMEOUT
+            };
             let search = tokio::task::spawn_blocking(move || files.search(&query, category));
-            match tokio::time::timeout(FILE_SEARCH_TIMEOUT, search).await {
+            match tokio::time::timeout(budget, search).await {
                 Ok(Ok(Ok(found))) => Response::Files {
                     heading: found.heading.to_owned(),
                     files: found.files,
@@ -341,10 +349,6 @@ pub(super) fn open_frecency() -> Box<dyn FrecencyStore + Send + Sync> {
         }
     }
 }
-
-/// How long a Search Files query may wait on the indexer: under the
-/// launcher's own request timeout, so it hears why rather than a timeout.
-pub(super) const FILE_SEARCH_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1500);
 
 /// Opens a file with its default application, or shows it in the file
 /// browser, through the same application database extensions open with.

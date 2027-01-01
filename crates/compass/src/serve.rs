@@ -71,7 +71,7 @@ mod workspaces;
 pub use extensions::VIEW_HOLD_ENV;
 pub(crate) use extensions::extension_storage;
 use shell::WindowSlot;
-pub(crate) use shell::forward;
+pub(crate) use shell::{forward, summon};
 // Only the window's tests bound the wait themselves; the engine always waits
 // `forward`'s full timeout.
 #[cfg(test)]
@@ -118,6 +118,8 @@ pub struct EngineState {
     tray: tray::Tray,
     /// Global shortcuts and starting at login.
     integration: integration::Integration,
+    /// Holds back the start-up work that would compete with the first summon.
+    warm_up: Arc<crate::warm_up::WarmUp>,
 }
 
 // Hand-written because `dyn FrecencyStore` is not `Debug`, and widening that
@@ -193,6 +195,7 @@ impl EngineState {
 
         Self {
             socket,
+            warm_up: Arc::default(),
             search: search::Search::new(index, frecency, max_results, files),
             search_providers,
             shell: shell::Shell::default(),
@@ -234,6 +237,7 @@ impl EngineState {
     ) -> Self {
         Self {
             socket,
+            warm_up: Arc::default(),
             search: search::Search::new(
                 index,
                 frecency,
@@ -780,13 +784,19 @@ pub async fn run(socket: &SocketPath, hotkey: bool) -> Result<()> {
     // clipboard history, never the socket.
     tokio::spawn(crate::clipboard_service::run(Arc::clone(&state)));
 
-    // Reading every font's character map takes a moment on a machine with
-    // many fonts; done once, after start-up has settled, so Browse Fonts
-    // answers at once.
+    // The file indexer and every font's character map: after the first summon,
+    // or when the engine has been left alone, so Search Files and Browse Fonts
+    // still answer at once later.
     {
-        let fonts = Arc::clone(&state.read().await.utilities.fonts);
+        let state = state.read().await;
+        let warm_up = Arc::clone(&state.warm_up);
+        let files = Arc::clone(&state.search.files);
+        let fonts = Arc::clone(&state.utilities.fonts);
         tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            warm_up.due().await;
+            if let Err(error) = tokio::task::spawn_blocking(move || files.release()).await {
+                tracing::warn!(%error, "could not start the file indexer");
+            }
             utilities::installed_fonts(&fonts).await;
         });
     }

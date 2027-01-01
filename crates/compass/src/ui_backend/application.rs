@@ -19,7 +19,8 @@ use compass_ui::backend::{
 };
 
 use super::{
-    DaemonBackend, OPEN_TIMEOUT, REQUEST_TIMEOUT, SEARCH_PROVIDERS_TIMEOUT, STORE_TIMEOUT,
+    DaemonBackend, OPEN_TIMEOUT, REQUEST_TIMEOUT, SEARCH_FILES_TIMEOUT, SEARCH_PROVIDERS_TIMEOUT,
+    STORE_TIMEOUT,
 };
 
 impl ApplicationBackend for DaemonBackend {
@@ -639,7 +640,11 @@ impl ApplicationBackend for DaemonBackend {
     ) -> BackendFuture<'_, FileResults> {
         Box::pin(async move {
             match self
-                .ask(Request::SearchFiles { query, category }, "File search")
+                .ask_within(
+                    Request::SearchFiles { query, category },
+                    "File search",
+                    SEARCH_FILES_TIMEOUT,
+                )
                 .await?
             {
                 compass_ipc::Response::Files { heading, files } => Ok(FileResults {

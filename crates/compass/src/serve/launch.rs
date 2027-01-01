@@ -254,6 +254,9 @@ pub async fn fs_query(
         },
     };
     let files = Arc::clone(&state.read().await.search.files);
+    let waking = Arc::clone(&files);
+    // A failed task leaves the index unavailable, which is answered below.
+    let _ = tokio::task::spawn_blocking(move || waking.wake()).await;
     if !files.index_available() {
         return Response::Error(ProtocolError::new(
             ErrorKind::Unsupported,
@@ -262,7 +265,7 @@ pub async fn fs_query(
     }
     let limit = i32::try_from(limit).unwrap_or(i32::MAX);
     let search = tokio::task::spawn_blocking(move || files.index_query(&query, limit, category));
-    match tokio::time::timeout(super::search::FILE_SEARCH_TIMEOUT, search).await {
+    match tokio::time::timeout(crate::file_search::FILE_SEARCH_TIMEOUT, search).await {
         Ok(Ok(rows)) => Response::Files {
             heading: String::new(),
             files: rows

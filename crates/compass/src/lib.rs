@@ -79,6 +79,7 @@ pub mod ui_backend;
 mod ui_instance;
 pub mod updates;
 pub mod vicinae_import;
+pub mod warm_up;
 pub mod window;
 pub mod window_material;
 pub mod window_service;

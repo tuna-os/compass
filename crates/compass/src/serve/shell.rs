@@ -66,23 +66,14 @@ pub(super) async fn handle(state: &Arc<RwLock<EngineState>>, request: Request) -
             }
         }
 
-        Request::Toggle | Request::Show | Request::Hide => {
-            let (slot, command, what) = {
-                let state = state.read().await;
-                match request {
-                    Request::Toggle => (
-                        state.window_slot(),
-                        WindowCommand::Toggle,
-                        "toggle a window",
-                    ),
-                    Request::Show => (state.window_slot(), WindowCommand::Show, "show a window"),
-                    _ => (state.window_slot(), WindowCommand::Hide, "hide a window"),
-                }
-            };
-            // The read lock is released before the push: a window that takes a
-            // moment to answer must not block queries from other clients.
-            forward(&slot, command, what).await
-        }
+        Request::Toggle | Request::Show | Request::Hide => match request {
+            Request::Toggle => summon(state, WindowCommand::Toggle, "toggle a window").await,
+            Request::Show => summon(state, WindowCommand::Show, "show a window").await,
+            _ => {
+                let slot = state.read().await.window_slot();
+                forward(&slot, WindowCommand::Hide, "hide a window").await
+            }
+        },
         _ => Response::Error(ProtocolError::new(
             ErrorKind::BadRequest,
             "not a shell request",
@@ -146,6 +137,26 @@ fn no_window(what: &str) -> Response {
 /// doomed write on every subsequent request. See [`WindowSlot`].
 pub(crate) async fn forward(slot: &WindowSlot, command: WindowCommand, what: &str) -> Response {
     forward_within(slot, command, what, WINDOW_ANSWER_TIMEOUT).await
+}
+
+/// [`forward`] for a command that shows the launcher, which also tells
+/// [`crate::warm_up`] the user has arrived.
+pub(crate) async fn summon(
+    state: &Arc<RwLock<EngineState>>,
+    command: WindowCommand,
+    what: &str,
+) -> Response {
+    let (slot, warm_up) = {
+        let state = state.read().await;
+        (state.window_slot(), Arc::clone(&state.warm_up))
+    };
+    // The read lock is released before the push: a window that takes a
+    // moment to answer must not block queries from other clients.
+    let response = forward(&slot, command, what).await;
+    if response == Response::Ack {
+        warm_up.summoned();
+    }
+    response
 }
 
 /// How long the engine waits for the window to answer a command.
