@@ -486,6 +486,7 @@ impl LauncherApp {
                 label: crate::compass_pages::store_name(page.store).to_owned(),
                 blocks,
                 metadata: Vec::new(),
+                images: Vec::new(),
             }),
             status: None,
             detail: None,

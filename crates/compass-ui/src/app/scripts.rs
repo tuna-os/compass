@@ -488,6 +488,7 @@ impl LauncherApp {
                 label: page.heading_line(),
                 blocks: text_blocks(&page.text()),
                 metadata: Vec::new(),
+                images: Vec::new(),
             }),
             status: page.notice.clone(),
             detail: None,

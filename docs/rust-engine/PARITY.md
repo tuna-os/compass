@@ -1233,11 +1233,22 @@ wrap long paragraphs. A code block in a list item is indented with it; an item t
 starts with a nested list has its marker on a line of its own. Paragraphs, headings and list items
 draw italic, bold, strikethrough, inline code (monospace, on a filled background) and links
 (underlined in the accent colour), and pressing a link does what it does in the Iced launcher. A
-link is not a Tab stop, so the keys stay the launcher's, and Rune's own link menu is off. Still not
-drawn, unlike the Iced launcher: images (their alternative text shows), tables beyond one line per
-row (inline styles and links in a row are drawn), and syntax highlighting. Block quotes and rules
-are not marked either. `rune/crates/compass-ui-rune/tests/window.rs` checks this on a headless
-runtime; no real compositor has been checked.
+link is not a Tab stop, so the keys stay the launcher's, and Rune's own link menu is off.
+
+Fetched images, raster and SVG, are drawn in an extension's Detail view and a store page, no wider
+than the pane and in proportion; a store page's screenshots fill its width under the README. As in
+the Iced launcher, a small raster keeps its size and an SVG fills the width. The launcher draws only
+what has been fetched and opens nothing the Markdown names; until an image arrives, or if it cannot
+be decoded, its alternative text shows. Where it differs from Iced: an image not yet drawn shows
+its alternative text rather than its title or "Image"; an image inside a list item stays in the
+item, beside its marker; one inside a link can be pressed to follow it. In both launchers an image
+inside a list item is not asked for (`markdown_images` does not look in lists), so it is drawn only
+if the same address is also shown outside one.
+
+Still not drawn, unlike the Iced launcher: tables beyond one line per row (inline styles and links
+in a row are drawn), and syntax highlighting. Block quotes and rules are not marked either.
+`rune/crates/compass-ui-rune/tests/window.rs` checks this on a headless runtime; no real compositor
+has been checked.
 
 **Shortcut inhibit** (`WaylandShortcutInhibitManager`, `ShortcutInhibitorAttached`).
 `compass_wayland::keyboard_inhibit::ShortcutInhibit` is the protocol client, replacing the stub. The

@@ -1309,6 +1309,7 @@ dependencies = [
  "fontconfig",
  "fontdb",
  "futures-util",
+ "image",
  "proptest",
  "rune",
  "tempfile",

@@ -1,6 +1,9 @@
 //! Properties of the toolkit-neutral description both front ends share.
 
-use compass_ui::semantics::{Block, BlockKind, ListPlace, Span, markdown_blocks};
+use compass_ui::semantics::{
+    Block, BlockKind, Body, Document, ListPlace, Semantics, Span, markdown_blocks,
+    markdown_document,
+};
 use proptest::prelude::*;
 
 /// A construct of Markdown, built so that what it should be read as is known.
@@ -390,5 +393,108 @@ proptest! {
                 prop_assert_eq!(joined, block.text, "{:?}", markdown);
             }
         }
+    }
+}
+
+/// A piece of a line, and the image it is when it is one.
+#[derive(Debug, Clone)]
+enum Piece {
+    Word(String),
+    Image { alt: String, linked: bool },
+}
+
+fn piece() -> impl Strategy<Value = Piece> {
+    prop_oneof![
+        word().prop_map(Piece::Word),
+        (prop::option::of(word()), any::<bool>()).prop_map(|(alt, linked)| Piece::Image {
+            alt: alt.unwrap_or_default(),
+            linked,
+        }),
+    ]
+}
+
+/// The tree a screen reader is given for a document of `markdown`.
+fn spoken(blocks: Vec<Block>, images: Vec<compass_ui::semantics::DocumentImage>) -> String {
+    let semantics = Semantics {
+        window: "Compass".to_owned(),
+        search: None,
+        body: Body::Document(Document {
+            label: "Readme".to_owned(),
+            blocks,
+            metadata: Vec::new(),
+            images,
+        }),
+        status: None,
+        panel: None,
+        detail: None,
+    };
+    format!("{:?}", semantics.tree_update(accesskit::NodeId(0)))
+}
+
+proptest! {
+    /// Image data never changes block text or accessibility output: a
+    /// Markdown text reads the same as one with each image written as its
+    /// alternative text, and each image is kept, in order, where that text is.
+    #[test]
+    fn image_data_never_changes_block_text_or_accessibility_output(
+        lines in prop::collection::vec(
+            (prop::sample::select(vec!["", "# ", "- ", "1. ", "> "]),
+             prop::collection::vec(piece(), 1..5)),
+            1..6,
+        ),
+    ) {
+        let (mut markdown, mut plain) = (String::new(), String::new());
+        let mut expected = Vec::new();
+        for (prefix, pieces) in &lines {
+            let (mut with, mut without) = (Vec::new(), Vec::new());
+            for piece in pieces {
+                match piece {
+                    Piece::Word(word) => {
+                        with.push(word.clone());
+                        without.push(word.clone());
+                    }
+                    Piece::Image { alt, linked } => {
+                        let url = format!("https://example.com/{}.png", expected.len());
+                        let link = linked.then(|| "https://example.com/to".to_owned());
+                        let image = format!("![{alt}]({url})");
+                        with.push(match &link {
+                            Some(link) => format!("[{image}]({link})"),
+                            None => image,
+                        });
+                        // An empty tag says nothing, and still makes the
+                        // paragraph an image with no words makes.
+                        let words = if alt.is_empty() { "<span></span>" } else { alt };
+                        without.push(match &link {
+                            Some(link) => format!("[{words}]({link})"),
+                            None => words.to_owned(),
+                        });
+                        expected.push((url, alt.clone(), link));
+                    }
+                }
+            }
+            markdown.push_str(&format!("{prefix}{}\n\n", with.join(" ")));
+            plain.push_str(&format!("{prefix}{}\n\n", without.join(" ")));
+        }
+
+        let (blocks, images) = markdown_document(&markdown);
+        prop_assert_eq!(&blocks, &markdown_blocks(&markdown));
+        let read = |blocks: &[Block]| -> Vec<_> {
+            blocks.iter().map(|b| (b.text.clone(), b.heading, b.kind.clone())).collect()
+        };
+        prop_assert_eq!(read(&blocks), read(&markdown_blocks(&plain)), "{:?}", markdown);
+        prop_assert_eq!(
+            spoken(blocks.clone(), images.clone()),
+            spoken(markdown_blocks(&plain), Vec::new())
+        );
+
+        let kept: Vec<_> = images
+            .iter()
+            .map(|image| {
+                let alt = blocks.get(image.block).map_or("", |b| &b.text[image.at.clone()]);
+                (image.url.clone(), alt.to_owned(), image.link.clone())
+            })
+            .collect();
+        prop_assert_eq!(kept, expected, "{:?}", markdown);
+        prop_assert!(images.iter().all(|image| image.block <= blocks.len()));
     }
 }

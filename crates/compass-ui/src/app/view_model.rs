@@ -2,14 +2,17 @@
 //! the description assistive technology is given
 //! ([`crate::semantics`]), which a front end can draw as rows and text.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::row_picture::PictureSource;
 use super::view_art::{RowArt, TileSection};
 use super::{LauncherApp, Page};
 use crate::clipboard_page::{self, DetailContent};
+use crate::extension_page::RowIcon;
 use crate::file_preview::Content;
 use crate::fonts_page::SpecimenLine;
+use crate::icons::IconArt;
 use crate::message::Message;
 use crate::preferences_page::{FieldKey, FieldValue};
 use crate::semantics::{Body, Dialog, Document, FieldKind, FieldTarget, Form, Item, List};
@@ -82,6 +85,40 @@ pub struct ViewModel {
     pub footer: Option<ViewFooter>,
     /// The image being previewed, above the detail pane's words.
     pub picture: Option<PictureSource>,
+    /// What has been fetched for the images a text view shows.
+    pub art: DocumentArt,
+}
+
+/// The fetched images of a text view. A front end draws these and opens
+/// nothing else a Markdown text names.
+#[derive(Debug, Clone, Default)]
+pub struct DocumentArt {
+    /// The document's images that can be drawn, by the address the Markdown
+    /// writes.
+    pub images: HashMap<String, ArtImage>,
+    /// A store page's screenshots that have arrived, drawn under its text.
+    pub screenshots: Vec<ArtImage>,
+}
+
+/// One fetched image.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArtImage {
+    /// Where its pixels are.
+    pub source: PictureSource,
+    /// Whether it is a vector image, which is sharp at any size.
+    pub scalable: bool,
+}
+
+impl ArtImage {
+    fn of(icon: &RowIcon) -> Option<Self> {
+        let RowIcon::Art { art, .. } = icon else {
+            return None;
+        };
+        Some(Self {
+            source: super::row_picture::source(art)?,
+            scalable: matches!(art, IconArt::Vector(_) | IconArt::VectorBytes(..)),
+        })
+    }
 }
 
 /// One choice of several that narrows a view.
@@ -157,7 +194,27 @@ impl LauncherApp {
             filter: self.view_filter(),
             footer: self.view_footer(),
             picture: self.view_picture(),
+            art: self.view_document_art(),
         })
+    }
+
+    fn view_document_art(&self) -> DocumentArt {
+        let (fetched, screenshots) = match &self.page {
+            Page::Extension(page) => (&page.markdown_art, None),
+            Page::StoreDetail(page) => (&page.images.art, Some(&page.detail.screenshots)),
+            _ => return DocumentArt::default(),
+        };
+        DocumentArt {
+            images: fetched
+                .iter()
+                .filter_map(|(url, icon)| Some((url.clone(), ArtImage::of(icon)?)))
+                .collect(),
+            screenshots: screenshots
+                .into_iter()
+                .flatten()
+                .filter_map(|url| ArtImage::of(fetched.get(url)?))
+                .collect(),
+        }
     }
 
     fn view_picture(&self) -> Option<PictureSource> {

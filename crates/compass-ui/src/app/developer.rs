@@ -137,6 +137,7 @@ impl LauncherApp {
                 label: "Extension created".to_owned(),
                 blocks,
                 metadata: Vec::new(),
+                images: Vec::new(),
             }),
             status: page.notice.clone(),
             detail: None,

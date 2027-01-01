@@ -148,6 +148,24 @@ pub struct Document {
     pub blocks: Vec<Block>,
     /// Facts about it, as label and value.
     pub metadata: Vec<Metadata>,
+    /// The images its Markdown shows, in order, for drawing. The
+    /// accessibility tree does not read them.
+    pub images: Vec<DocumentImage>,
+}
+
+/// An image in a [`Document`], and where it stands among the blocks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentImage {
+    /// Its address, as the Markdown writes it.
+    pub url: String,
+    /// The block it is in. An image with no alternative text and nothing
+    /// beside it makes no block: this is then the one it comes before, or the
+    /// number of blocks when none follows.
+    pub block: usize,
+    /// The bytes of that block's text that are its alternative text.
+    pub at: std::ops::Range<usize>,
+    /// Where pressing it leads, when it is inside a link.
+    pub link: Option<String>,
 }
 
 /// A paragraph, a heading, a list item or a line of code.
@@ -1100,6 +1118,9 @@ struct Blocks {
     lists: Vec<Option<u64>>,
     /// The open item's marker, until its first block takes it.
     marker: Option<String>,
+    images: Vec<DocumentImage>,
+    /// The images of the block being gathered, placed in `text` untrimmed.
+    pending: Vec<DocumentImage>,
 }
 
 impl Blocks {
@@ -1145,6 +1166,20 @@ impl Blocks {
         }
     }
 
+    /// Places the images of the block being gathered in its text as it is
+    /// trimmed; they stay where they are when it makes no block.
+    fn place_images(&mut self) {
+        let lead = self.text.len() - self.text.trim_start().len();
+        let length = self.text.trim().len();
+        let block = self.blocks.len();
+        for mut image in self.pending.drain(..) {
+            image.block = block;
+            image.at = image.at.start.saturating_sub(lead).min(length)
+                ..image.at.end.saturating_sub(lead).min(length);
+            self.images.push(image);
+        }
+    }
+
     /// Where the next block stands in the open lists; takes the marker.
     fn place(&mut self) -> Option<ListPlace> {
         let depth = self.lists.len().checked_sub(1)?;
@@ -1171,6 +1206,7 @@ impl Blocks {
 
     /// Ends the block being gathered, if it says anything.
     fn flush(&mut self) {
+        self.place_images();
         if !self.text.trim().is_empty() {
             let kind = self.place().map_or(BlockKind::Text, BlockKind::ListItem);
             let spans = self.take_spans();
@@ -1217,11 +1253,19 @@ impl Blocks {
 /// paragraph, list item, table row and line of code, without the markup.
 #[must_use]
 pub fn markdown_blocks(markdown: &str) -> Vec<Block> {
+    markdown_document(markdown).0
+}
+
+/// [`markdown_blocks`], and the images the Markdown shows among them.
+#[must_use]
+pub fn markdown_document(markdown: &str) -> (Vec<Block>, Vec<DocumentImage>) {
     use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
     let mut read = Blocks::default();
     let mut code = false;
     let mut blanks = None;
     let mut metadata = false;
+    // Images open: one in another's alternative text is not drawn.
+    let mut pictured = 0_u32;
     let (mut emphasis, mut strong, mut struck) = (0_u32, 0_u32, 0_u32);
     // The extensions iced's markdown widget parses with, so what is read is
     // what is drawn: a front-matter block is neither.
@@ -1309,6 +1353,25 @@ pub fn markdown_blocks(markdown: &str) -> Vec<Block> {
                 read.marks.link = Some(dest_url.into_string());
             }
             Event::End(TagEnd::Link) => read.marks.link = None,
+            Event::Start(Tag::Image { dest_url, .. }) => {
+                if pictured == 0 {
+                    read.pending.push(DocumentImage {
+                        url: dest_url.into_string(),
+                        block: 0,
+                        at: read.text.len()..read.text.len(),
+                        link: read.marks.link.clone(),
+                    });
+                }
+                pictured += 1;
+            }
+            Event::End(TagEnd::Image) => {
+                pictured = pictured.saturating_sub(1);
+                if pictured == 0
+                    && let Some(image) = read.pending.last_mut()
+                {
+                    image.at.end = read.text.len();
+                }
+            }
             // Code is read a line at a time, as it is laid out.
             Event::Text(chunk) if code => {
                 for line in chunk.split_inclusive('\n') {
@@ -1325,7 +1388,7 @@ pub fn markdown_blocks(markdown: &str) -> Vec<Block> {
         }
     }
     read.flush();
-    read.blocks
+    (read.blocks, read.images)
 }
 
 /// Plain text, such as a command's output, a block for each line that has
@@ -1694,6 +1757,7 @@ mod tests {
                 label: "Author".to_owned(),
                 value: "Ada".to_owned(),
             }],
+            images: Vec::new(),
         }
     }
 

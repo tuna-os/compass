@@ -29,6 +29,8 @@ anyhow = "1"
 fontconfig = { version = "0.11", features = ["dlopen"] }
 fontdb = "0.23"
 futures-util = "0.3"
+# Only the tests write images.
+image = { version = "0.25", default-features = false, features = ["png"] }
 proptest = "1"
 tempfile = "3"
 tokio = { version = "1", features = ["sync"] }

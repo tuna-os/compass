@@ -380,6 +380,7 @@ fn builtin_view() -> compass_ui::semantics::Semantics {
             label: "Readme".to_owned(),
             blocks: markdown_blocks("# Usage\n\nPick a font."),
             metadata: Vec::new(),
+            images: Vec::new(),
         }),
         ..Semantics::default()
     }

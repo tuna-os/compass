@@ -13,7 +13,7 @@ use super::{
 };
 use crate::action_panel::Action;
 use crate::backend::Store;
-use crate::semantics::{Body, Dialog, Document, markdown_blocks};
+use crate::semantics::{Body, Dialog, Document, markdown_document};
 use crate::store_page::{self, Confirm, Status, StoreDetailPage, StorePage, actions};
 
 const NEEDS_ENGINE: &str = "The extension stores need the Compass engine";
@@ -948,11 +948,13 @@ impl LauncherApp {
             ("Source code", link(detail.source_url.as_ref())),
             ("Store page", link(detail.store_url.as_ref())),
         ]);
+        let (blocks, images) = markdown_document(&detail.markdown);
         super::a11y::PageSemantics {
             body: Body::Document(Document {
                 label: page.title.clone(),
-                blocks: markdown_blocks(&detail.markdown),
+                blocks,
                 metadata,
+                images,
             }),
             status: page
                 .busy
