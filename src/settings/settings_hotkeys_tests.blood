@@ -530,8 +530,8 @@ test "unbound built-in commands derive from the catalog, respect platform and La
     // Platform gating hides unsupported built-in commands even against a macOS catalog.
     st.platform = Platform.Linux
     let linux = settings_unbound_hotkey_rows(st)
-    assert hk_rows_contain(linux, "cmd:emoji") && hk_rows_contain(linux, "cmd:timers")
-    for mac_only in ["cmd:storage", "cmd:search_screenshots", "cmd:dismiss_notifications", "cmd:tabs", "cmd:windows", "cmd:quit_frontmost_app"] {
+    assert hk_rows_contain(linux, "cmd:emoji") && hk_rows_contain(linux, "cmd:timers") && hk_rows_contain(linux, "cmd:windows")
+    for mac_only in ["cmd:storage", "cmd:search_screenshots", "cmd:dismiss_notifications", "cmd:tabs", "cmd:quit_frontmost_app"] {
         assert !hk_rows_contain(linux, mac_only)
     }
     st.platform = Platform.Windows

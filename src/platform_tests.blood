@@ -101,7 +101,8 @@ test "anti-macOS-leak detector catches substrings and standalone Mac/Dock words 
 
 test "Linux builtin commands, programs, and fallback toasts have zero macOS leaks while keeping working Linux actions" {
     let cmds = builtin_commands_for(Platform.Linux)
-    assert cmds.len() == 92
+    assert cmds.len() == 93
+    assert has_cmd_action(cmds, SystemAction.OpenWindows)
     assert !has_cmd_action(cmds, SystemAction.OpenBluetooth)
     for c in cmds {
         assert c.support.supports(Platform.Linux)
