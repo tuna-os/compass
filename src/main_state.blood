@@ -28,6 +28,11 @@ pub struct HostRuntimeState {
     pub ctl_sock: str = ""
     /// The Compass engine's socket for this app; `""` when there is none to ask.
     pub engine_sock: str = ""
+    /// The engine program to start when nothing answers there; `""` starts none.
+    pub engine_bin: str = ""
+    pub engine_phase: EngineLinkPhase = .Unchecked
+    pub engine_tries: u64 = 0
+    pub engine_next_ms: u64 = 0
     pub ctl_started: bool = false
     pub watching: bool = false
     pub idx_stale: bool = false

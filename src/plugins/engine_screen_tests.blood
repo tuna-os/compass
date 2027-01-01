@@ -8,6 +8,23 @@ test "only the compass pack's launch entries go to the engine" {
     assert engine_command_id("compass", ["/usr/bin/compass"]) == ""
 }
 
+test "a started engine is waited for, and only until it answers or is given up on" {
+    let st = test_launcher(ViewMode.Root, false)
+    assert !engine_link_pending(st)
+    st.rt.engine_sock = "/run/user/1/compass/app.sock"
+    assert engine_link_pending(st)
+    st.rt.engine_phase = .Linked
+    assert !engine_link_pending(st)
+    st.demo = true
+    st.rt.engine_phase = .Unchecked
+    assert !engine_link_pending(st)
+}
+
+test "the engine's pack answer carries the file to write" {
+    let .Some(reply) = engine_reply_decode("{\"pack\":\"schema = 1\\n\"}") else { assert false; return () }
+    assert (reply.pack.clone() ?? "") == "schema = 1\n"
+}
+
 test "the socket is beside the engine's unless named" {
     assert engine_socket_path("/x/app.sock", "/run/user/1") == "/x/app.sock"
     assert engine_socket_path("", "/run/user/1") == "/run/user/1/compass/app.sock"

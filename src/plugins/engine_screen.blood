@@ -11,6 +11,18 @@ priv const ENGINE_PACK_SLUG: str = "compass"
 priv const ENGINE_POLL_MS: u64 = 150
 priv const ENGINE_ALERT_YES: str = "engine:alert:yes"
 priv const ENGINE_ALERT_NO: str = "engine:alert:no"
+priv const ENGINE_PACK_FILE: str = "providers.d/compass.toml"
+priv const ENGINE_LINK_MS: u64 = 250
+/// How many times a started engine is asked before the app gives up (15 s).
+priv const ENGINE_LINK_TRIES: u64 = 60
+
+/// Where the app is with the engine since it started.
+pub enum EngineLinkPhase {
+    Unchecked
+    Starting
+    Linked
+    Unavailable
+}
 
 /// The engine session behind the plugin view, when there is no Wasm instance.
 pub struct EngineSession {
@@ -153,6 +165,7 @@ pub struct EngineReply {
     pub session: Option<u64>
     pub done: bool = false
     pub fallback: bool = false
+    pub pack: Option<str>
     pub needs: Option<str>
     pub error: Option<str>
     pub version: u64 = 0
@@ -379,6 +392,57 @@ pub fn engine_alert_view(a: EngineAlert) -> plugin.View {
         filter: plugin.FilterMode.Host,
         sections: [plugin.Section { title: a.title.clone(), items: [yes, no] }],
     })
+}
+
+/// Whether the app still has to reach the engine.
+priv fn engine_link_pending(st: LauncherState) -> bool {
+    st.is_live() && st.rt.engine_sock.len() > 0 && (st.rt.engine_phase is .Unchecked || st.rt.engine_phase is .Starting)
+}
+
+/// Start `bin` as the engine, left running when the app quits. `--app` makes an engine too old
+/// to serve this app exit at once.
+priv fn engine_spawn(bin: str) -> bool needs { std.sys.Process } {
+    if bin.len() == 0 { return false }
+    let cmd = std.sys.command(bin)
+    std.sys.arg(mut cmd, "serve")
+    std.sys.arg(mut cmd, "--no-hotkey")
+    std.sys.arg(mut cmd, "--app")
+    oc_spawn_detached(cmd)
+}
+
+/// After the app starts: reach the engine, starting it when nothing answers, and write the
+/// `compass` command pack it gives, so its commands are in search.
+priv fn app_engine_link_tick(mut st: LauncherState, host: HostHandle, now_ns: u64) needs { AppServices, std.sys.Fs, std.sys.Process } {
+    if !engine_link_pending(st) { return () }
+    let mono_ms = now_ns / 1_000_000
+    if mono_ms < st.rt.engine_next_ms { return () }
+    st.rt.engine_next_ms = mono_ms + ENGINE_LINK_MS
+    let pack: Option<str> = if engine_ask(st.rt.engine_sock, EngineRequest { op: "pack" }) is .Some(reply) { reply.pack.clone() } else { .None }
+    if pack is .Some(text) {
+        st.rt.engine_phase = .Linked
+        if host_read_config_text(st.home, ENGINE_PACK_FILE) != text {
+            if host_write_private_config(st.home, ENGINE_PACK_FILE, text) {
+                app_reload_extensions(mut st, host)
+                st.dirty = true
+            } else {
+                host_log(mut st.logs, "switchblade: could not write the engine's command pack")
+            }
+        }
+        return ()
+    }
+    if st.rt.engine_phase is .Unchecked {
+        if !engine_spawn(st.rt.engine_bin) {
+            st.rt.engine_phase = .Unavailable
+            host_log(mut st.logs, "switchblade: no Compass engine to start; set COMPASS_ENGINE to its path")
+            return ()
+        }
+        st.rt.engine_phase = .Starting
+    }
+    st.rt.engine_tries += 1
+    if st.rt.engine_tries >= ENGINE_LINK_TRIES {
+        st.rt.engine_phase = .Unavailable
+        host_log(mut st.logs, "switchblade: the Compass engine did not answer")
+    }
 }
 
 /// End the engine session behind the plugin view, if any.

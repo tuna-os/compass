@@ -203,6 +203,12 @@ pub enum Command {
         /// same.
         #[arg(long)]
         no_hotkey: bool,
+
+        /// The Switchblade-based app is starting the engine. An engine without
+        /// the app's socket refuses the flag, rather than run where the app
+        /// cannot reach it.
+        #[arg(long, hide = true)]
+        app: bool,
     },
 
     /// Ask a running engine to shut down.
@@ -960,11 +966,17 @@ mod tests {
     fn the_engine_commands_parse() {
         assert_eq!(
             parse(&["compass", "serve"]).command,
-            Command::Serve { no_hotkey: false }
+            Command::Serve {
+                no_hotkey: false,
+                app: false
+            }
         );
         assert_eq!(
             parse(&["compass", "serve", "--no-hotkey"]).command,
-            Command::Serve { no_hotkey: true }
+            Command::Serve {
+                no_hotkey: true,
+                app: false
+            }
         );
         assert_eq!(parse(&["compass", "shutdown"]).command, Command::Shutdown);
     }

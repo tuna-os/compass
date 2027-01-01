@@ -677,7 +677,7 @@ async fn dispatch(cli: Cli) -> Result<ExitCode> {
             Ok(ExitCode::from(EXIT_OK))
         }
 
-        Command::Serve { no_hotkey } => {
+        Command::Serve { no_hotkey, .. } => {
             require_servable_engine(cli.engine)?;
             serve::run(&socket, !no_hotkey).await?;
             Ok(ExitCode::from(EXIT_OK))

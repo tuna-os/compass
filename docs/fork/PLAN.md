@@ -23,18 +23,18 @@ codec. CI shows the engine runs and answers with no launcher window.
 
 ## The engine's commands in the app
 
-List the engine's commands in the app's search:
+When the app starts it asks the engine for its command pack and writes it to
+`~/.config/switchblade/providers.d/compass.toml`. If nothing answers, it first
+starts one: `compass serve --no-hotkey --app`, with `compass` taken from `PATH`,
+or the program `COMPASS_ENGINE` names (empty starts none). The engine keeps
+running after the app quits. It has to be built from this branch: a released
+Compass refuses `--app` and exits.
 
-```sh
-compass start --hidden
-mkdir -p ~/.config/switchblade/providers.d
-compass cmd ls --switchblade-pack > ~/.config/switchblade/providers.d/compass.toml
-```
-
-The file is a snapshot: write it again after installing or removing extensions.
-Extension commands open in the app itself and need only the engine
-(`compass serve`). Compass's own commands still run `compass cmd launch`, which
-opens them in the current Compass window.
+- Commands installed while the app runs appear after it restarts.
+- An engine that stops while the app runs is not started again.
+- Extension commands open in the app. Compass's own commands still run
+  `compass cmd launch`, which needs the current window (`compass start --hidden`).
+- When the app takes the name `compass`, the engine program needs another one.
 
 ## Extension screens
 
@@ -58,7 +58,7 @@ Not done yet:
 1. **Identity and updates.** Name, app id `org.tunaos.compass`, icon. Turn off
    Switchblade's updater and release service before we package a build (local
    builds already do not update themselves).
-2. **Engine link.** Start the engine from the app and answer one request.
+2. **Engine link.** Done, as above.
 3. **GNOME.** Clipboard history while hidden and window switching, through the
    engine and the GNOME Shell extension.
 4. **Window control** on KDE, niri and COSMIC, through the engine.

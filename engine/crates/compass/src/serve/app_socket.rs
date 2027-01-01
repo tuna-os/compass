@@ -30,6 +30,8 @@ const MAX_REQUEST: u64 = 1024 * 1024;
 #[derive(Debug, Deserialize, PartialEq)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Ask {
+    /// The command pack the app lists the engine's commands from.
+    Pack,
     /// Run a command by its id, with the arguments entered if it asked for them.
     Run {
         id: String,
@@ -126,6 +128,7 @@ async fn answer(state: &Arc<RwLock<EngineState>>, stream: UnixStream) -> std::io
 
 async fn reply_to(state: &Arc<RwLock<EngineState>>, ask: Ask) -> Value {
     let request = match ask {
+        Ask::Pack => return pack_reply(handle(state, Request::ListCommands).await),
         Ask::Run { id, values } => return run_reply(run_command(state, id, values).await),
         Ask::Preferences { id, values } => {
             return run_reply(save_preferences(state, id, &values).await);
@@ -233,6 +236,20 @@ async fn current_form(
     match serde_json::from_str::<View>(&view) {
         Ok(View::Form(form)) => Some(form),
         _ => None,
+    }
+}
+
+fn pack_reply(response: Response) -> Value {
+    let Response::Commands { commands } = response else {
+        return plain_reply(response);
+    };
+    match std::env::current_exe() {
+        // Each entry runs this program, so the app needs no `PATH` for them.
+        Ok(program) => {
+            let program = program.to_string_lossy();
+            json!({ "pack": crate::switchblade_pack::render(&commands, &program) })
+        }
+        Err(err) => json!({ "error": format!("the engine cannot name itself: {err}") }),
     }
 }
 

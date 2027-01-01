@@ -15,11 +15,23 @@ ext="$XDG_DATA_HOME/compass/extensions/hello"
 mkdir -p "$screens" "$ext" "$XDG_DATA_HOME/compass/support/hello"
 cp .github/fixtures/hello-extension/* "$ext/"
 
-COMPASS_EXTENSION_RUNTIME="$bin/runtime.js" COMPASS_EXTENSION_SANDBOX=off "$engine" serve --no-hotkey &
+# Nothing is started by hand: the app finds no engine, starts this one and writes its pack.
+export COMPASS_ENGINE="$engine" COMPASS_EXTENSION_RUNTIME="$bin/runtime.js" COMPASS_EXTENSION_SANDBOX=off
+Xvfb :99 -screen 0 1920x1080x24 &
+xvfb=$!
+sleep 2
+DISPLAY=:99 "$app" --background --socket "$ctl" &
+app_pid=$!
+
+echo "== The app starts the engine and lists its commands"
 for _ in $(seq 1 60); do
-  "$engine" ping 2>/dev/null && break
+  test -s "$pack" && break
   sleep 1
 done
+"$engine" ping
+"$app" ext validate "$pack" --json
+"$app" ext list --json >"$HOME/packs.json"
+grep -q '"title":"Browse Fonts"' "$HOME/packs.json"
 
 echo "== The app socket runs the extension and its action"
 ask() { printf '%s\n' "$1" | socat -t 10 - "UNIX-CONNECT:$appsock"; }
@@ -85,21 +97,7 @@ ask '{"op":"run","id":"@someone/hello:greet","values":[{"id":"name","text":"Ada"
 file_when_there "$ext/greeted.txt"
 test "$(cat "$ext/greeted.txt")" = 'hi Ada'
 
-echo "== The app lists the engine's commands"
-"$engine" cmd ls --switchblade-pack >"$pack"
-"$app" ext validate "$pack" --json
-"$app" ext list --json >"$HOME/packs.json"
-grep -q '"title":"Browse Fonts"' "$HOME/packs.json"
-
-Xvfb :99 -screen 0 1920x1080x24 &
-xvfb=$!
-sleep 2
-DISPLAY=:99 "$app" --background --socket "$ctl" &
-app_pid=$!
-for _ in $(seq 1 60); do
-  "$app" ctl --socket "$ctl" inspect >/dev/null 2>&1 && break
-  sleep 1
-done
+echo "== The app finds the engine's commands"
 "$app" ctl --socket "$ctl" search "browse fonts" | tee "$HOME/search.json"
 grep -q '"title":"Browse Fonts"' "$HOME/search.json"
 
@@ -131,5 +129,6 @@ draws "Compose Greeting" "Who to greet" form
 "$app" ctl --socket "$ctl" quit
 wait "$app_pid"
 kill "$xvfb"
+# The engine is meant to outlive the app.
+"$engine" ping
 "$engine" shutdown
-wait

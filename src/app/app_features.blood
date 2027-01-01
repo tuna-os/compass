@@ -494,6 +494,9 @@ priv fn app_wait_ms_for(st: LauncherState, activity: WaitActivity, now_s: i64, n
     if app_plugin_next_wait_ms(st, now_ns) is .Some(pw) {
         w3 = std.num.min(w3, pw)
     }
+    if engine_link_pending(st) {
+        w3 = std.num.min(w3, ENGINE_LINK_MS)
+    }
     if st.rt.dev_session.shader_dir.len() > 0 {
         std.num.min(w3, 120)
     } else {
