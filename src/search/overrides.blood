@@ -32,8 +32,8 @@ pub enum SummonHotkey {
     Custom { mac_keycode: u32, mods: u32, key_ascii: u32 = 0 },
 }
 
-/// Windows and Linux have no Spotlight, so their normal default is Alt+Space; an explicit
-/// preference still wins when supported on `platform`. macOS keeps `Auto`.
+/// Linux keeps Compass's Super+Space (GNOME has Alt+Space for the window menu) and Windows uses
+/// Alt+Space; an explicit preference still wins when supported on `platform`. macOS keeps `Auto`.
 @budget(max_heap_allocs: 0)
 priv fn startup_summon_pref(platform: Platform, pref: SummonHotkey) -> SummonHotkey {
     let p = match pref {
@@ -41,7 +41,8 @@ priv fn startup_summon_pref(platform: Platform, pref: SummonHotkey) -> SummonHot
         SummonHotkey.DoubleTap { mods } => if summon_double_tap_supported(platform, mods) { pref } else { SummonHotkey.Auto }
         _ => pref
     }
-    if !platform.is_macos() && p is SummonHotkey.Auto { SummonHotkey.OptSpace } else { p }
+    if platform.is_macos() || !(p is SummonHotkey.Auto) { return p }
+    if platform.is_linux() { SummonHotkey.CtrlSpace } else { SummonHotkey.OptSpace }
 }
 
 /// True when startup should register `⌘Space` rather than `⌥Space`: never when `OptSpace` was

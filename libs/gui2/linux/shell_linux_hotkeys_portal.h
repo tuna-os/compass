@@ -33,7 +33,7 @@
 #define SB_DBUS_PROPS_IFACE  "org.freedesktop.DBus.Properties"
 
 #define SB_HK_PORTAL_PROBE_TIMEOUT_MS 250
-#define SB_HK_PORTAL_WAIT_MS          350
+#define SB_HK_PORTAL_WAIT_MS          1500
 #define SB_HK_PORTAL_DEBOUNCE_NS      25000000uLL
 #define SB_HK_PORTAL_CREATE_TTL_NS    5000000000uLL
 
@@ -212,6 +212,8 @@ static inline bool sb_hk_dbus_dict_put_str(const SbDBusApi *a, SbDBusMessageIter
     if (!a->iter_close_container(dict, &entry)) ok = false;
     return ok;
 }
+
+#include "shell_linux_hotkeys_portal_app.h"
 
 static inline bool sb_hk_portal_probe_version(const SbDBusApi *a, SbDBusConn *conn) {
     SbDBusMsg *req = a->msg_new_method_call(
@@ -469,6 +471,7 @@ static inline void *sb_hk_portal_thread(void *arg) {
         return NULL;
     }
     a->conn_set_exit_on_disconnect(conn, 0u);
+    sb_hk_portal_register_app(a, conn);
     bool avail = sb_hk_portal_probe_version(a, conn);
     int dbus_fd = -1;
     if (avail && (!a->conn_get_unix_fd(conn, &dbus_fd) || dbus_fd < 0)) avail = false;

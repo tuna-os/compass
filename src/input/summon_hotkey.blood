@@ -152,7 +152,11 @@ priv fn summon_unsupported_error(platform: Platform, hk: SummonHotkey) -> Option
 @budget(max_heap_allocs: 0)
 priv fn summon_resolve_target(platform: Platform, pref: SummonHotkey, spotlight_active: bool) -> SummonHotkey {
     match pref {
-        SummonHotkey.Auto => if !platform.is_macos() || spotlight_active { SummonHotkey.OptSpace } else { SummonHotkey.CmdSpace }
+        SummonHotkey.Auto => {
+            if platform.is_linux() { SummonHotkey.CtrlSpace }
+            else if platform.is_windows() || spotlight_active { SummonHotkey.OptSpace }
+            else { SummonHotkey.CmdSpace }
+        }
         _ => pref
     }
 }

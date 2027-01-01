@@ -247,10 +247,11 @@ priv fn app_onboarding_next(mut st: LauncherState, mut vs: LauncherViewState, ho
     }
 }
 
-/// Choose the primary (`⌘ Space` / `Ctrl+Space`) or alternate (`⌥ Space` / `Alt+Space`) summon
-/// shortcut, handing ⌘ Space over from Spotlight on macOS when needed.
+/// Choose the primary (`⌘ Space` / `Ctrl+Space`) or alternate (`⌥ Space` / `Alt+Space`, on Linux
+/// `Super+Space`) summon shortcut, handing ⌘ Space over from Spotlight on macOS when needed.
 priv fn app_onboarding_pick_hotkey(mut st: LauncherState, host: HostHandle, cmd: bool, now_ns: u64) needs { AppServices } {
-    let want = if cmd { SummonHotkey.CmdSpace } else { SummonHotkey.OptSpace }
+    let other = if st.platform.is_linux() { SummonHotkey.CtrlSpace } else { SummonHotkey.OptSpace }
+    let want = if cmd { SummonHotkey.CmdSpace } else { other }
     if st.panel.active_summon_hotkey != want || (st.platform.is_linux() && !st.panel.active_hotkey_registered) {
         app_set_summon_hotkey(mut st, host, want, now_ns)
     }

@@ -296,7 +296,8 @@ priv fn onb_emit_deploy(mut vs: LauncherViewState, st: LauncherState, glass: Gla
     for i: u64 in 0..2 {
         let r = onb_hotkey_rect(i)
         let is_cmd = i == 0
-        let want = if is_cmd { SummonHotkey.CmdSpace } else { SummonHotkey.OptSpace }
+        let other = if linux { SummonHotkey.CtrlSpace } else { SummonHotkey.OptSpace }
+        let want = if is_cmd { SummonHotkey.CmdSpace } else { other }
         let sel = (!linux || st.panel.active_hotkey_registered) && st.panel.active_summon_hotkey == want
         let hov = view_track_hover(mut vs, r)
         if sel {
@@ -305,13 +306,14 @@ priv fn onb_emit_deploy(mut vs: LauncherViewState, st: LauncherState, glass: Gla
             view_fill(mut vs, r, clip, RADIUS_PILL, view_glass_themed(vs.th, GlassTone.Hover))
         }
         let ky = r.y + (r.h - 20.0) * 0.5
-        let mod_lbl = if pc { if is_cmd { "Ctrl" } else { "Alt" } } else { if is_cmd { "⌘" } else { "⌥" } }
+        let other_mod = if linux { "Super" } else { "Alt" }
+        let mod_lbl = if pc { if is_cmd { "Ctrl" } else { other_mod } } else { if is_cmd { "⌘" } else { "⌥" } }
         let mod_w: f32 = if pc { footer_keycap_w(mod_lbl) } else { 20.0 }
         view_emit_keycap(mut vs, ONB_COL_X, ky, mod_w, mod_lbl, clip, 0)
         view_emit_keycap(mut vs, ONB_COL_X + mod_w + 3.0, ky, 46.0, "Space", clip, 0)
         let tx = ONB_COL_X + (if pc { 96.0 } else { 84.0 })
         let title = if pc {
-            if is_cmd { "Ctrl+Space" } else { "Alt+Space" }
+            if is_cmd { "Ctrl+Space" } else if linux { "Super+Space" } else { "Alt+Space" }
         } else if is_cmd { "Replace Spotlight" } else { "Alongside Spotlight" }
         let sub = if win {
             if is_cmd { "Alternative launcher shortcut" } else { "Default on Windows" }
@@ -548,7 +550,10 @@ priv fn ui_onboarding_elements(st: LauncherState, mut els: Vec<UiElement>) needs
             let pc = !st.platform.is_macos()
             let bound = !st.platform.is_linux() || st.panel.active_hotkey_registered
             els.push(UiElement { ref_id: "onboarding:hotkey:cmd", role: UiRole.Row, label: if pc { "Ctrl+Space" } else { "⌘ Space" }, rect: onb_hotkey_rect(0), selected: bound && st.panel.active_summon_hotkey is SummonHotkey.CmdSpace })
-            els.push(UiElement { ref_id: "onboarding:hotkey:opt", role: UiRole.Row, label: if pc { "Alt+Space" } else { "⌥ Space" }, rect: onb_hotkey_rect(1), selected: bound && st.panel.active_summon_hotkey is SummonHotkey.OptSpace })
+            let on_linux = st.platform.is_linux()
+            let other = if on_linux { SummonHotkey.CtrlSpace } else { SummonHotkey.OptSpace }
+            let other_label = if on_linux { "Super+Space" } else if pc { "Alt+Space" } else { "⌥ Space" }
+            els.push(UiElement { ref_id: "onboarding:hotkey:opt", role: UiRole.Row, label: other_label, rect: onb_hotkey_rect(1), selected: bound && st.panel.active_summon_hotkey == other })
         }
         OnbStep.TryIt => {
             els.push(UiElement { ref_id: "onboarding:field", role: UiRole.SearchBox, label: "Try It", value: st.onboarding.query.clone(), rect: onb_field_rect() })

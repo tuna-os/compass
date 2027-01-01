@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the packaged test build under a real GNOME Shell, inside a TunaOS image booted with
 # systemd: every library resolves, the start script installs our extension, then window switching
-# and clipboard history are used with real windows, a real clipboard and typed keys.
+# and clipboard history are used with real windows, a real clipboard and typed keys, and the
+# keyboard shortcut is allowed in GNOME's own prompt and then pressed.
 #
 # Run as root in the container. Expects the archive in /pkg.
 set -euo pipefail
@@ -102,6 +103,11 @@ start_shell() {
   done
   export WAYLAND_DISPLAY=wayland-9
   dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
+  # The portals run only inside a graphical session, which a login screen would have started.
+  mkdir -p "$HOME/.config/systemd/user"
+  printf '[Unit]\nBindsTo=graphical-session.target\n' >"$HOME/.config/systemd/user/ci-session.target"
+  systemctl --user daemon-reload
+  systemctl --user start ci-session.target
   sleep 5
   gjs "$here/gnome/keys.js" --hold >/dev/null 2>&1 &
   sleep 2
@@ -145,6 +151,14 @@ keys Escape
 timeout 60 ./compass.sh || fail "the start script starts Compass"
 check "GNOME runs the Compass extension" sh -c 'gnome-extensions info compass@tunaos.org | grep -q "State: ACTIVE"' || exit 1
 check "the app answers" app status || exit 1
+
+echo "== the keyboard shortcut prompt"
+prompted() { windows | grep -q GlobalShortcutsProvider; }
+not_prompted() { ! prompted; }
+check "GNOME asks whether Compass may have a keyboard shortcut" prompted || true
+check "the prompt has an Add button" gjs "$here/gnome/press.js" Add || true
+check "the prompt closes after Add" not_prompted || true
+dconf dump /org/gnome/settings-daemon/global-shortcuts/ || true
 
 echo "== window switching"
 gjs "$here/gnome/window.js" alpha 'Compass test alpha' "$HOME/alpha.txt" >/dev/null 2>&1 &
@@ -199,6 +213,41 @@ if [ "$(instances)" = 1 ]; then
 else
   fail "there is still one Compass running ($(instances) are)"
 fi
+
+echo "== the keyboard shortcut"
+app hide >/dev/null 2>&1 || true
+activate 'Compass test beta'
+sleep 1
+keys super+space
+check "pressing Super+Space opens Compass with the keyboard" focused org.tunaos.compass || state
+sleep 1
+keys super+space
+check "pressing Super+Space again puts it away" focused 'Compass test beta' || state
+# GNOME also uses Super+Space to change keyboard layouts, so try it with two of them.
+gsettings set org.gnome.desktop.input-sources sources "[('xkb', 'us'), ('xkb', 'de')]"
+sleep 2
+keys super+space
+sleep 2
+if focused org.tunaos.compass; then
+  pass "Super+Space still opens Compass with two keyboard layouts"
+  keys super+space
+else
+  echo "NOTE: with two keyboard layouts, Super+Space did not open Compass"
+fi
+gsettings set org.gnome.desktop.input-sources sources "[('xkb', 'us')]"
+sleep 2
+# A later start must not ask again.
+./compass.sh stop >/dev/null 2>&1 || true
+sleep 2
+timeout 60 ./compass.sh || fail "the start script starts Compass a second time"
+check "the app answers after a restart" app status || true
+sleep 3
+check "GNOME does not ask a second time" not_prompted || true
+app hide >/dev/null 2>&1 || true
+activate 'Compass test beta'
+sleep 1
+keys super+space
+check "Super+Space still opens Compass after a restart" focused org.tunaos.compass || state
 
 echo "== clipboard history"
 app hide >/dev/null 2>&1 || true

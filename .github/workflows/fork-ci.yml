@@ -281,7 +281,7 @@ jobs:
           path: ${{ runner.temp }}/pkg
 
       # GNOME Shell needs systemd's login manager, so the TunaOS image is booted, not just run.
-      - name: Window switching and clipboard history in a real GNOME session
+      - name: Shortcut, window switching and clipboard history in a real GNOME session
         run: |
           set -euo pipefail
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc

@@ -139,10 +139,10 @@ test "Linux onboarding Deploy step shows summon choices, switches when supported
         let host = HostHandle { raw: 0 }
         let full = ui.Rect { x: 0.0, y: 0.0, w: PANEL_W, h: PANEL_H }
 
-        // Bound (X11 / GlobalShortcuts portal): Alt+Space selected, clicking Ctrl+Space switches.
+        // Bound (X11 / GlobalShortcuts portal): Super+Space selected, clicking Ctrl+Space switches.
         let st = test_launcher(ViewMode.Onboarding, false)
         st.platform = Platform.Linux
-        st.panel.active_summon_hotkey = SummonHotkey.OptSpace
+        st.panel.active_summon_hotkey = SummonHotkey.CtrlSpace
         st.panel.active_hotkey_registered = true
         let vs = LauncherViewState.new()
         vs.linux_keys = true
@@ -152,7 +152,7 @@ test "Linux onboarding Deploy step shows summon choices, switches when supported
         assert !has_macos_leak(bound_txt)
         let els: Vec<UiElement> = []
         ui_onboarding_elements(st, mut els)
-        assert els.any(|e: UiElement| -> bool { e.ref_id == "onboarding:hotkey:opt" && e.label == "Alt+Space" && e.selected })
+        assert els.any(|e: UiElement| -> bool { e.ref_id == "onboarding:hotkey:opt" && e.label == "Super+Space" && e.selected })
         assert els.any(|e: UiElement| -> bool { e.ref_id == "onboarding:hotkey:cmd" && e.label == "Ctrl+Space" && !e.selected })
         let (cx, cy) = onb_test_center(onb_hotkey_rect(0))
         assert app_onboarding_click(mut st, mut vs, host, cx, cy, 100)

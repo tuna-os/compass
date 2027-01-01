@@ -18,6 +18,9 @@ config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
 export COMPASS_ENGINE_PROGRAM="$engine"
 export COMPASS_NODE="$here/engine/bin/node"
 export COMPASS_BUILTIN_ICONS="$here/engine/share/compass/builtin-icons"
+# GNOME gives a global shortcut only to a program with an application id. The test build has its
+# own, so it does not take over the installed Compass's shortcut.
+export COMPASS_APP_ID=org.tunaos.compass.TestBuild
 
 # The process ids of this folder's app, if it is running. Asked of the program each process runs,
 # because matching command lines would also match the search for them.
@@ -64,6 +67,11 @@ for dir in "$data_home/compass" "$config_home/compass"; do
   fi
 done
 touch "$here/.started"
+
+# An application id needs a desktop entry of the same name.
+mkdir -p "$data_home/applications"
+printf '[Desktop Entry]\nType=Application\nName=Compass test build\nExec="%s/compass.sh"\n' \
+  "$here" >"$data_home/applications/$COMPASS_APP_ID.desktop"
 
 # The window is drawn with Vulkan. Some TunaOS images come without a Vulkan driver.
 if ! compgen -G '/usr/share/vulkan/icd.d/*.json' >/dev/null &&

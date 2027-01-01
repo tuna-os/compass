@@ -71,6 +71,9 @@ Not done yet:
    pasting text goes through the extension. Copied images and files are not
    brought over or pasted this way, and the engine does not say which app a copy
    came from, so the app's skip-by-app rules do not apply to those.
+   The Linux shortcut is Super+Space, asked for through the GlobalShortcuts
+   portal, which shows its own prompt once. Outside a sandbox the app first tells
+   the portal its id (`COMPASS_APP_ID`), which needs a desktop entry of that name.
 4. **Window control** on KDE, niri and COSMIC, through the engine.
 5. **Extensions.** Raycast and Vicinae extensions, the sandbox, the stores, and
    OAuth stay in the engine. The screens are above; the gaps listed there remain.

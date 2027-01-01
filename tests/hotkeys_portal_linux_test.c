@@ -213,6 +213,10 @@ static void *portal_thread(void *arg) {
                 dbus_message_iter_close_container(&it, &var);
                 dbus_connection_send(c, rep, NULL);
                 dbus_message_unref(rep);
+            } else if (dbus_message_is_method_call(m, "org.freedesktop.host.portal.Registry", "Register")) {
+                DBusMessage *rep = dbus_message_new_method_return(m);
+                dbus_connection_send(c, rep, NULL);
+                dbus_message_unref(rep);
             } else if (dbus_message_is_method_call(m, SB_PORTAL_GS_IFACE, "CreateSession")) {
                 char req_p[128], ses_p[128];
                 snprintf(req_p, sizeof(req_p), "/org/freedesktop/portal/desktop/request/p%d/%d", pm->inst_id, seq);

@@ -540,7 +540,7 @@ test "Windows Copilot key summon hotkey preset, parsing, persistence, and regist
     // Startup preference keeps Copilot on Windows and falls back cleanly on other platforms.
     assert startup_summon_pref(Platform.Windows, SummonHotkey.Copilot) == SummonHotkey.Copilot
     assert startup_summon_pref(Platform.MacOS, SummonHotkey.Copilot) == SummonHotkey.Auto
-    assert startup_summon_pref(Platform.Linux, SummonHotkey.Copilot) == SummonHotkey.OptSpace
+    assert startup_summon_pref(Platform.Linux, SummonHotkey.Copilot) == SummonHotkey.CtrlSpace
     assert !resolve_summon_hotkey(SummonHotkey.Copilot, false)
 
     provide { std.sys.Host, std.os.Libc, AppTest } {

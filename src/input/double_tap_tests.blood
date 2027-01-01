@@ -48,7 +48,7 @@ test "double-tap modifier parsing, labels, slugs, TSV round-trip, and startup fa
         assert summon_hotkey_encode_tsv(hk) == slug
         assert OverrideStore.decode_tsv("K\t$slug\n").summon_hotkey == hk
         assert startup_summon_pref(Platform.MacOS, hk) == hk
-        assert startup_summon_pref(Platform.Linux, hk) == SummonHotkey.OptSpace
+        assert startup_summon_pref(Platform.Linux, hk) == SummonHotkey.CtrlSpace
         assert !resolve_summon_hotkey(hk, false)
         assert !startup_wants_cmd_space(hk, SummonHotkey.CmdSpace, false)
     }
