@@ -72,6 +72,10 @@ pub struct ViewModel {
     pub body: ViewBody,
     /// The pane beside the rows.
     pub detail: Option<Document>,
+    /// The detail pane's text, where it is quoted as it is: a text file or a
+    /// copied text. A front end draws it in place of `detail`'s blocks, which
+    /// drop the blank lines and say nothing of it being preformatted.
+    pub preformatted: Option<String>,
     /// The view's own filter, above the rows: the clipboard's kinds.
     pub filter: Option<ViewFilter>,
     /// A line under the rows: an extension's toast.
@@ -141,10 +145,15 @@ impl LauncherApp {
             }
             Body::Dialog(_) | Body::Form(_) | Body::ListAndForm(..) => return None,
         };
+        let preformatted = described
+            .detail
+            .as_ref()
+            .and_then(|_| self.view_preformatted());
         Some(ViewModel {
             status: described.status,
             body,
             detail: described.detail,
+            preformatted,
             filter: self.view_filter(),
             footer: self.view_footer(),
             picture: self.view_picture(),
@@ -167,6 +176,24 @@ impl LauncherApp {
         match &preview?.content {
             Content::Image(path) => Some(PictureSource::File(path.clone())),
             Content::Text(_) | Content::None => None,
+        }
+    }
+
+    /// The text the detail pane quotes, when it is a file's or a copied one.
+    fn view_preformatted(&self) -> Option<String> {
+        let preview = match &self.page {
+            Page::Files(page) => page.preview.as_ref()?,
+            Page::Dmenu(page) => page.preview.as_ref()?,
+            Page::Clipboard(page) => match page.detail.as_ref()?.pane.as_ref()? {
+                DetailContent::Text(body) => return Some(body.clone()),
+                DetailContent::File(preview) => preview,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        match &preview.content {
+            Content::Text(text) => Some(text.clone()),
+            Content::Image(_) | Content::None => None,
         }
     }
 
@@ -594,5 +621,74 @@ mod tests {
             app.view_model().and_then(|model| model.picture),
             Some(PictureSource::Bytes(vec![1, 2].into()))
         );
+    }
+
+    #[test]
+    fn a_text_previews_view_model_keeps_every_line_blank_ones_included_on_each_page() {
+        use crate::clipboard_page::{ClipboardPage, Detail};
+        use crate::dmenu_page::DmenuPage;
+        use crate::file_preview::FilePreview;
+        use crate::files_page::FilesPage;
+
+        const TEXT: &str = "first\n\n\tindented\n\n\nlast\n";
+        let preview = || FilePreview {
+            name: "a.txt".to_owned(),
+            path: "~/a.txt".to_owned(),
+            mime: "text/plain".to_owned(),
+            modified: None,
+            content: Content::Text(TEXT.to_owned()),
+        };
+        let clipped = |pane| ClipboardPage {
+            status: crate::clipboard_page::Status::Ready,
+            rows: vec![crate::backend::ClipboardRow {
+                id: "1".to_owned(),
+                preview: "first".to_owned(),
+                kind: crate::backend::ClipboardRowKind::Text,
+                pinned: false,
+                url_host: None,
+            }],
+            detail: Some(Detail {
+                id: "1".to_owned(),
+                info: None,
+                content: None,
+                pane: Some(pane),
+                image: None,
+            }),
+            ..ClipboardPage::default()
+        };
+        let mut dmenu = DmenuPage::loading(1);
+        dmenu.apply(Ok(crate::backend::DmenuList {
+            content: "/tmp/a.txt".to_owned(),
+            ..crate::backend::DmenuList::default()
+        }));
+        dmenu.preview = Some(preview());
+
+        let mut files = FilesPage::default();
+        files.status = crate::files_page::Status::Ready;
+        files.rows = vec![crate::backend::FileRow {
+            path: "/tmp/a.txt".to_owned(),
+            name: "a.txt".to_owned(),
+            category: "Documents".to_owned(),
+        }];
+        files.preview = Some(preview());
+
+        let mut app = LauncherApp::with_index(compass_core::AppIndex::builder().build());
+        for page in [
+            Page::Files(files),
+            Page::Dmenu(dmenu),
+            Page::Clipboard(clipped(DetailContent::Text(TEXT.to_owned()))),
+            Page::Clipboard(clipped(DetailContent::File(preview()))),
+        ] {
+            app.page = page;
+            let model = app.view_model().expect("a view");
+            assert!(model.detail.is_some());
+            assert_eq!(model.preformatted.as_deref(), Some(TEXT));
+        }
+
+        app.page = Page::Clipboard(clipped(DetailContent::Error(
+            "Data unavailable".to_owned(),
+            "gone".to_owned(),
+        )));
+        assert_eq!(app.view_model().expect("a view").preformatted, None);
     }
 }

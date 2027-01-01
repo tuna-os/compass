@@ -30,7 +30,9 @@ use compass_core::AppIndex;
 use compass_ui::design::{GEOMETRY, Geometry, Palette, Rgb, SHADOW_PADDING, panel_metric};
 use compass_ui::fonts_page::SpecimenLine;
 use compass_ui::keys::{Key, KeyEvent as LauncherKey, Named};
-use compass_ui::semantics::{Block, BlockKind, Document, Field, FieldKind, Form, Item, ListPlace};
+use compass_ui::semantics::{
+    Block, BlockKind, Document, Field, FieldKind, Form, Item, ListPlace, Metadata,
+};
 use compass_ui::task::{Effect, Size};
 use compass_ui::window::Id;
 use compass_ui::{
@@ -43,8 +45,8 @@ use rune::tok::{Family, TextStyle};
 use rune::{
     Align, App, AppHandle, AppSpec, Availability, Color, Cx, El, ExclusiveZone, KeyEvent,
     KeyPolicy, OverlayHandle, OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec,
-    PointerPress, ScrollSpec, Side, TextEdit, Tx, WaylandLayer, WaylandSurface, col, el, row, text,
-    text_input,
+    PointerPress, ScrollSpec, Side, SystemMaterial, TextEdit, Tx, WaylandLayer, WaylandSurface,
+    col, el, row, text, text_input,
 };
 use rune::{SecretInput, secret_input};
 
@@ -75,6 +77,8 @@ pub const QUESTION: &str = "question";
 pub const FIELD: &str = "field-";
 /// Key of the pane beside a view's rows.
 pub const DETAIL: &str = "detail";
+/// The detail pane's quoted text.
+pub const PREVIEW_TEXT: &str = "preview-text";
 /// The side of the HUD's builtin icon, in points.
 const HUD_ICON: f32 = 16.0;
 /// The height of a view's status line.
@@ -1158,7 +1162,7 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
         .padding(f32::from(geometry.card_padding))
         .gap(6.0)
         .radius(f32::from(geometry.card_radius))
-        .fill(color(palette.card()))
+        .fill(color(palette.card()).alpha(app.card_alpha()))
         .border(1.0, color(palette.border))
         // A click on the card itself is not a click beside it, whichever button.
         .on_background_press(|_: &mut Launcher, _: &mut Tx| {})
@@ -1166,6 +1170,14 @@ pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
         .on_middle_press(|_: &mut Launcher, _: &mut Tx| {})
         .child(field)
         .child(body);
+    // Blur behind a translucent card, over its own rounded rectangle. Rune
+    // follows its size and asks again on a new surface. An opaque card is not
+    // marked, so nothing is asked for it.
+    let card = if app.card_alpha() < 1.0 {
+        card.system_material(SystemMaterial::Popover)
+    } else {
+        card
+    };
     let card = match footer {
         Some(footer) => card.child(status_bar(footer, &palette)),
         // The action panel is anchored to the status bar's place.
@@ -1338,10 +1350,15 @@ fn page(
     let picture = model
         .picture
         .map(|source| launcher.pictures.preview(&source, PREVIEW_HEIGHT));
+    let quoted = model.preformatted;
     let pane = (picture.is_some() || model.detail.is_some()).then(|| {
-        let words = model
-            .detail
-            .map(|detail| scrolls(document(detail, palette, geometry), DETAIL));
+        let words = model.detail.map(|detail| {
+            let shown = match quoted {
+                Some(text) => quoted_document(&text, detail, palette),
+                None => document(detail, palette, geometry),
+            };
+            scrolls(shown, DETAIL)
+        });
         col().grow(1.0).min_w(0.0).children(picture).children(words)
     });
     let main = match (main, pane) {
@@ -1748,7 +1765,28 @@ fn document(shown: Document, palette: &Palette, geometry: &Geometry) -> El {
             None => lines,
         });
     }
-    for fact in shown.metadata {
+    facts(column, shown.metadata, palette)
+}
+
+/// A file's or a copied text as it is, monospace, in place of the blocks
+/// `shown` describes it with, then the facts listed with it.
+fn quoted_document(quoted: &str, shown: Document, palette: &Palette) -> El {
+    let mut style = type_at(12.0);
+    style.family = Family::Mono;
+    let column = col().w_full().padding(12.0).gap(6.0).child(
+        text(expand_tabs(&quoted.replace("\r\n", "\n")))
+            .key(PREVIEW_TEXT)
+            .font(style)
+            .color(color(palette.text))
+            .wrap()
+            .w_full(),
+    );
+    facts(column, shown.metadata, palette)
+}
+
+/// `column` with the facts listed under it.
+fn facts(mut column: El, metadata: Vec<Metadata>, palette: &Palette) -> El {
+    for fact in metadata {
         column = column.child(
             row()
                 .w_full()
