@@ -1553,3 +1553,118 @@ fn a_raster_decoded_smaller_than_it_is_keeps_its_own_width() {
     );
     assert!((tall[2] - 600.0).abs() < 1.0, "{tall:?}");
 }
+
+#[test]
+fn a_quote_is_indented_and_barred_and_a_nested_one_further() {
+    let world = reading_markdown("plain\n\n> quoted\n>\n> - item\n>\n> > deeper\n\nafter");
+    let [plain, quoted, deeper, after] =
+        ["block-0", "block-1", "block-3", "block-4"].map(|key| rect(&world, key));
+    assert!(quoted[0] > plain[0] + 8.0, "{plain:?} {quoted:?}");
+    assert!(deeper[0] > quoted[0] + 8.0, "{quoted:?} {deeper:?}");
+    assert!((after[0] - plain[0]).abs() < 0.5, "{plain:?} {after:?}");
+    // The outer bar runs beside all that is quoted, the inner beside its own.
+    let [outer, inner] = ["quote-bar-0", "quote-bar-1"].map(|key| rect(&world, key));
+    assert!(outer[0] + outer[2] <= quoted[0], "{outer:?} {quoted:?}");
+    assert!(outer[1] <= quoted[1] + 0.5, "{outer:?} {quoted:?}");
+    assert!(
+        outer[1] + outer[3] >= deeper[1] + deeper[3] - 0.5,
+        "{outer:?} {deeper:?}"
+    );
+    assert!(inner[0] > outer[0], "{outer:?} {inner:?}");
+    assert!((inner[3] - deeper[3]).abs() < 0.5, "{inner:?} {deeper:?}");
+    assert!(!painted(&world, "quote-bar-0").is_empty());
+}
+
+#[test]
+fn a_rule_is_drawn_as_a_thin_line_across_the_pane() {
+    let world = reading_markdown("above\n\n---\n\nbelow");
+    let [above, rule, below] = ["block-0", "rule-0", "block-1"].map(|key| rect(&world, key));
+    assert!(rule[3] > 0.0 && rule[3] <= 1.5, "{rule:?}");
+    assert!((rule[2] - above[2]).abs() < 0.5, "{above:?} {rule:?}");
+    assert!(above[1] + above[3] <= rule[1] + 0.5, "{above:?} {rule:?}");
+    assert!(rule[1] + rule[3] <= below[1] + 0.5, "{rule:?} {below:?}");
+    assert!(!painted(&world, "rule-0").is_empty());
+
+    let alone = reading_markdown("***");
+    assert!(drawn(&alone, "rule-0"));
+}
+
+#[test]
+fn a_tables_columns_line_up_across_rows_and_its_cells_wrap() {
+    let long = "many words that cannot fit on one line ".repeat(8);
+    let world = reading_markdown(&format!(
+        "before\n\n| Name | Count | Notes |\n|:--|--:|---|\n| a | 1 | {long} |\n|  | 22222 |\n\nafter"
+    ));
+    let pane = rect(&world, "block-0");
+    for column in 0..3 {
+        let [head, first, second] =
+            [0, 1, 2].map(|row| rect(&world, &format!("cell-0-{row}-{column}")));
+        for cell in [first, second] {
+            assert!((cell[0] - head[0]).abs() < 0.5, "{head:?} {cell:?}");
+            assert!((cell[2] - head[2]).abs() < 0.5, "{head:?} {cell:?}");
+        }
+        assert!(head[1] + head[3] <= first[1] + 0.5, "{head:?} {first:?}");
+        assert!(head[0] + head[2] <= pane[0] + pane[2] + 0.5, "{head:?}");
+    }
+    let [short, wrapped] = ["cell-0-0-2", "cell-0-1-2"].map(|key| rect(&world, key));
+    assert!(wrapped[3] > 2.0 * short[3], "{short:?} {wrapped:?}");
+    // The header is set apart, and the rows are not drawn again as lines.
+    assert!(drawn(&world, "table-header-0"));
+    assert!(!drawn(&world, "block-1"));
+    assert_eq!(shows(&world, "block-4"), "after");
+}
+
+#[test]
+fn a_tables_columns_are_aligned_as_the_markdown_says() {
+    let world =
+        reading_markdown("| wwwwwwwwww | wwwwwwwwww | wwwwwwwwww |\n|:--|:-:|--:|\n|i|i|i|");
+    // Where the glyph of the one letter starts in its cell.
+    let [left, middle, right] = [0, 1, 2].map(|column| {
+        let key = format!("cell-0-1-{column}");
+        let [x, y, width, height] = rect(&world, &key);
+        world
+            .runtime
+            .instances()
+            .iter()
+            .filter_map(|instance| {
+                let [at, top, w, h] = instance.rect;
+                let inside = w < width / 2.0
+                    && h <= height
+                    && (x..x + width).contains(&(at + w / 2.0))
+                    && (y..y + height).contains(&(top + h / 2.0));
+                inside.then_some((at - x) / width)
+            })
+            .next()
+            .expect("a glyph")
+    });
+    assert!(left < 0.25, "{left}");
+    assert!((0.3..0.7).contains(&middle), "{middle}");
+    assert!(right > 0.65, "{right}");
+}
+
+#[test]
+fn a_link_in_a_quoted_table_cell_still_opens() {
+    let browser = std::sync::Arc::new(Browser::default());
+    let mut world = World::alone(AppFlags {
+        backend: Some(browser.clone()),
+        ..AppFlags::default()
+    });
+    world.compositor.catch_up(&mut world.runtime.state);
+    show_markdown(
+        &mut world,
+        "> | a | b |\n> |---|---|\n> | x | see [the **guide**](https://example.com/cell) |",
+    );
+
+    let (x, y) = world
+        .runtime
+        .find("https://example.com/cell")
+        .expect("the link is drawn");
+    click(&mut world, x, y, PointerButton::Primary);
+    world.until("the address", |_| {
+        !browser.0.lock().expect("them").is_empty()
+    });
+    assert_eq!(
+        *browser.0.lock().expect("the addresses"),
+        ["https://example.com/cell"]
+    );
+}

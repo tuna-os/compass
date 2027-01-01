@@ -574,6 +574,7 @@ impl LauncherApp {
                 blocks: crate::semantics::text_blocks(text),
                 metadata: super::a11y::metadata(self.snippet_detail_fields(snippet)),
                 images: Vec::new(),
+                elements: Vec::new(),
             }
         });
         super::a11y::PageSemantics::list("Snippets", items, page.selected, page.empty_notice())

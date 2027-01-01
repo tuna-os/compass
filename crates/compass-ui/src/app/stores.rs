@@ -948,13 +948,14 @@ impl LauncherApp {
             ("Source code", link(detail.source_url.as_ref())),
             ("Store page", link(detail.store_url.as_ref())),
         ]);
-        let (blocks, images) = markdown_document(&detail.markdown);
+        let (blocks, images, elements) = markdown_document(&detail.markdown);
         super::a11y::PageSemantics {
             body: Body::Document(Document {
                 label: page.title.clone(),
                 blocks,
                 metadata,
                 images,
+                elements,
             }),
             status: page
                 .busy

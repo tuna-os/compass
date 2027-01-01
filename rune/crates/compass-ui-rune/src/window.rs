@@ -31,8 +31,8 @@ use compass_ui::design::{GEOMETRY, Geometry, Palette, Rgb, SHADOW_PADDING, panel
 use compass_ui::fonts_page::SpecimenLine;
 use compass_ui::keys::{Key, KeyEvent as LauncherKey, Named};
 use compass_ui::semantics::{
-    Block, BlockKind, Document, DocumentImage, Field, FieldKind, Form, Item, ListPlace, Metadata,
-    Span,
+    Block, BlockKind, ColumnAlign, Document, DocumentImage, ElementKind, Field, FieldKind, Form,
+    Item, ListPlace, Metadata, Span, Table,
 };
 use compass_ui::task::{Effect, Size};
 use compass_ui::window::Id;
@@ -1649,6 +1649,8 @@ fn plain_row(
 struct Drawn {
     /// The bytes of its block's text it stands for.
     at: std::ops::Range<usize>,
+    /// The quotes it is in.
+    quotes: Vec<usize>,
     element: El,
 }
 
@@ -1672,6 +1674,7 @@ fn pictured(
     }
     Some(Drawn {
         at: image.at.clone(),
+        quotes: image.quotes.clone(),
         element,
     })
 }
@@ -1880,8 +1883,8 @@ fn heading_type(size: f32, weight: f32) -> TextStyle {
     face(size, weight).lh(size * 1.3)
 }
 
-/// Text to read with its images, a store page's screenshots, then the facts
-/// listed with it.
+/// Text to read with its images, rules and tables, a store page's
+/// screenshots, then the facts listed with it.
 fn document(
     shown: Document,
     art: &DocumentArt,
@@ -1889,22 +1892,79 @@ fn document(
     palette: &Palette,
     geometry: &Geometry,
 ) -> El {
-    let mut column = col().w_full().padding(12.0).gap(6.0);
+    // Each part with the quotes it is in, which are drawn round it last.
+    let mut parts: Vec<(Vec<usize>, El)> = Vec::new();
+    let alone = |image: Drawn| {
+        let element = col().w_full().items_start().child(image.element);
+        (image.quotes, element)
+    };
+    let end = shown.blocks.len();
     let mut images = shown.images.iter().enumerate().peekable();
+    let mut elements = shown.elements.into_iter().enumerate().peekable();
     let mut blocks = shown.blocks.into_iter().enumerate().peekable();
-    while let Some((position, block)) = blocks.next() {
+    loop {
+        let next = blocks.peek().map_or(end, |(position, _)| *position);
+        if let Some((number, element)) = elements.next_if(|(_, element)| element.block <= next) {
+            while let Some((at, image)) =
+                images.next_if(|(at, image)| *at < element.images.start && image.block <= next)
+            {
+                parts.extend(pictured(at, image, art, pictures).map(alone));
+            }
+            // A table in a list item stands where its first row would.
+            let mut marker = String::new();
+            let drawn = match element.kind {
+                ElementKind::Rule => el()
+                    .key(format!("rule-{number}"))
+                    .w_full()
+                    .h(1.0)
+                    .fill(color(palette.border)),
+                ElementKind::Table(shown) => {
+                    for row in 0..shown.blocks {
+                        if let Some((_, block)) = blocks.next()
+                            && row == 0
+                            && let BlockKind::ListItem(place) = block.kind
+                        {
+                            marker = place.marker;
+                        }
+                    }
+                    table(number, shown, palette, geometry)
+                }
+            };
+            let drawn = match element.list {
+                Some(depth) => {
+                    let style = type_at(f32::from(geometry.title_size));
+                    let place = ListPlace { marker, depth };
+                    listed(next, place, style, drawn, palette, geometry)
+                }
+                None => drawn,
+            };
+            parts.push((element.quotes, drawn));
+            // The images in a table's cells go under it.
+            while let Some((at, image)) = images.next_if(|(at, _)| *at < element.images.end) {
+                parts.extend(pictured(at, image, art, pictures).map(alone));
+            }
+            continue;
+        }
+        let Some((position, block)) = blocks.next() else {
+            break;
+        };
+        let quotes = block.quotes.clone();
         let mut here = Vec::new();
         while let Some((at, image)) = images.next_if(|(_, image)| image.block <= position) {
-            here.extend(pictured(at, image, art, pictures));
+            match pictured(at, image, art, pictures) {
+                // One with no words, outside the quotes the block is in.
+                Some(image) if image.at.is_empty() && image.quotes != quotes => {
+                    parts.push(alone(image));
+                }
+                image => here.extend(image),
+            }
         }
         let BlockKind::Code { drawn, item, .. } = block.kind else {
-            column = column.child(prose(position, block, here, palette, geometry));
+            parts.push((quotes, prose(position, block, here, palette, geometry)));
             continue;
         };
         // A code block has no images of its own: these come before it.
-        for image in here {
-            column = column.child(col().w_full().items_start().child(image.element));
-        }
+        parts.extend(here.into_iter().map(alone));
         // The lines of a code block share one box.
         let mut lines = col()
             .key(format!("code-{position}"))
@@ -1922,20 +1982,24 @@ fn document(
                 lines = lines.child(code_line(next, &drawn, palette, geometry));
             }
         }
-        column = column.child(match item {
+        let lines = match item {
             Some(place) => {
                 let style = type_at(f32::from(geometry.title_size));
                 listed(position, place, style, lines, palette, geometry)
             }
             None => lines,
-        });
+        };
+        parts.push((quotes, lines));
     }
     // Images after the last block, then the screenshots.
     for (at, image) in images {
-        if let Some(image) = pictured(at, image, art, pictures) {
-            column = column.child(col().w_full().items_start().child(image.element));
-        }
+        parts.extend(pictured(at, image, art, pictures).map(alone));
     }
+    let mut column = col()
+        .w_full()
+        .padding(12.0)
+        .gap(6.0)
+        .children(quoted(parts, 0, palette));
     for (at, shot) in art.screenshots.iter().enumerate() {
         if let Some(shot) = pictures.document_image(shot, true) {
             column = column.child(
@@ -1947,6 +2011,105 @@ fn document(
         }
     }
     facts(column, shown.metadata, palette)
+}
+
+/// `parts` with each run of them that shares a quote at `level`, and the
+/// quotes inside it, set in beside a bar.
+fn quoted(parts: Vec<(Vec<usize>, El)>, level: usize, palette: &Palette) -> Vec<El> {
+    let mut drawn = Vec::new();
+    let mut parts = parts.into_iter().peekable();
+    while let Some((quotes, part)) = parts.next() {
+        let Some(&quote) = quotes.get(level) else {
+            drawn.push(part);
+            continue;
+        };
+        let mut inside = vec![(quotes, part)];
+        while let Some(next) = parts.next_if(|(quotes, _)| quotes.get(level) == Some(&quote)) {
+            inside.push(next);
+        }
+        drawn.push(
+            row()
+                .key(format!("quote-{quote}"))
+                .w_full()
+                .items_stretch()
+                .gap(9.0)
+                .child(
+                    el().key(format!("quote-bar-{quote}"))
+                        .w(3.0)
+                        .fill(color(palette.border)),
+                )
+                .child(col().grow(1.0).min_w(0.0).gap(6.0).children(quoted(
+                    inside,
+                    level + 1,
+                    palette,
+                ))),
+        );
+    }
+    drawn
+}
+
+/// A table: a header set apart, then rows whose cells share out the width the
+/// same way, so the columns line up.
+fn table(number: usize, shown: Table, palette: &Palette, geometry: &Geometry) -> El {
+    let body = f32::from(geometry.title_size);
+    // Wider for a column that has more to say, within limits.
+    let shares: Vec<f32> = (0..shown.columns.len())
+        .map(|column| {
+            let longest = std::iter::once(&shown.header)
+                .chain(&shown.rows)
+                .filter_map(|cells| cells.get(column))
+                .map(|cell| cell.iter().map(|span| span.text.chars().count()).sum())
+                .max()
+                .unwrap_or(0_usize);
+            f32::from(u16::try_from(longest.clamp(4, 32)).unwrap_or(32))
+        })
+        .collect();
+    let line = |position: usize, cells: Vec<Vec<Span>>| {
+        let header = position == 0;
+        let mut line = row()
+            .w_full()
+            .items_start()
+            .border_sides([0.0, 0.0, 1.0, 0.0], color(palette.border));
+        for (column, cell) in cells.into_iter().enumerate() {
+            let said: String = cell.iter().map(|span| span.text.as_str()).collect();
+            let align = match shown.columns.get(column) {
+                Some(ColumnAlign::Center) => Align::Center,
+                Some(ColumnAlign::End) => Align::End,
+                _ => Align::Start,
+            };
+            let style = if header {
+                face(body, 700.0)
+            } else {
+                type_at(body)
+            };
+            let words = text(said)
+                .font(style)
+                .color(color(palette.text))
+                .align(align)
+                .wrap()
+                .w_full();
+            line = line.child(
+                col()
+                    .key(format!("cell-{number}-{position}-{column}"))
+                    .grow(shares.get(column).copied().unwrap_or(1.0))
+                    .flex_basis(0.0)
+                    .min_w(0.0)
+                    .px(8.0)
+                    .py(4.0)
+                    .child(marked(words, &cell, 700.0, palette)),
+            );
+        }
+        line
+    };
+    let mut drawn = col().key(format!("table-{number}")).w_full().child(
+        line(0, shown.header)
+            .key(format!("table-header-{number}"))
+            .fill(color(palette.field)),
+    );
+    for (position, cells) in shown.rows.into_iter().enumerate() {
+        drawn = drawn.child(line(position + 1, cells));
+    }
+    drawn
 }
 
 /// A file's or a copied text as it is, monospace, in place of the blocks

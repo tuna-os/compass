@@ -1245,8 +1245,15 @@ item, beside its marker; one inside a link can be pressed to follow it. In both 
 inside a list item is not asked for (`markdown_images` does not look in lists), so it is drawn only
 if the same address is also shown outside one.
 
-Still not drawn, unlike the Iced launcher: tables beyond one line per row (inline styles and links
-in a row are drawn), and syntax highlighting. Block quotes and rules are not marked either.
+Block quotes are indented beside a bar, one inside another's for a nested quote, and a rule is a
+thin line across the pane. A table is drawn as rows and columns: the header filled and bold, each
+column aligned as the Markdown says, cells wrapping inside the pane, and inline styles and links
+kept. Where tables differ from Iced: columns share the pane's width in proportion to their longest
+cell (within limits) rather than being sized to their content, so a wide table wraps instead of
+scrolling sideways; and an image in a cell is drawn on its own line under the table, the cell
+keeping its alternative text.
+
+Still not drawn, unlike the Iced launcher: syntax highlighting.
 `rune/crates/compass-ui-rune/tests/window.rs` checks this on a headless runtime; no real compositor
 has been checked.
 

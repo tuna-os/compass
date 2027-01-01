@@ -832,6 +832,7 @@ fn clipboard_detail_document(
         blocks,
         metadata,
         images: Vec::new(),
+        elements: Vec::new(),
     }
 }
 

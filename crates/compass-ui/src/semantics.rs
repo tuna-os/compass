@@ -151,6 +151,62 @@ pub struct Document {
     /// The images its Markdown shows, in order, for drawing. The
     /// accessibility tree does not read them.
     pub images: Vec<DocumentImage>,
+    /// The rules and tables its Markdown shows, in order, for drawing. The
+    /// accessibility tree does not read them.
+    pub elements: Vec<DocumentElement>,
+}
+
+/// A rule or a table in a [`Document`], and where it stands among the blocks.
+/// Neither is a block: a table's rows that say something are, and are the ones
+/// it is drawn in place of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentElement {
+    /// The block it comes before, or a table's first; the number of blocks
+    /// when none follows.
+    pub block: usize,
+    /// The quotes it is in, as [`Block::quotes`].
+    pub quotes: Vec<usize>,
+    /// How many lists the list it is in is nested inside, when it is in one.
+    pub list: Option<usize>,
+    /// The [`Document::images`] that are in it, by position. The ones before
+    /// the start come before it.
+    pub images: std::ops::Range<usize>,
+    /// What it is.
+    pub kind: ElementKind,
+}
+
+/// What a [`DocumentElement`] is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ElementKind {
+    /// A horizontal rule.
+    Rule,
+    /// A table.
+    Table(Table),
+}
+
+/// A table's cells, each the spans of its text.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Table {
+    /// How many blocks, from [`DocumentElement::block`], are its rows.
+    pub blocks: usize,
+    /// How each column is aligned.
+    pub columns: Vec<ColumnAlign>,
+    /// The header row's cells.
+    pub header: Vec<Vec<Span>>,
+    /// The other rows' cells.
+    pub rows: Vec<Vec<Vec<Span>>>,
+}
+
+/// Where a table's column puts its text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ColumnAlign {
+    /// On the left, which is what Markdown does when it says nothing.
+    #[default]
+    Start,
+    /// In the middle.
+    Center,
+    /// On the right.
+    End,
 }
 
 /// An image in a [`Document`], and where it stands among the blocks.
@@ -166,6 +222,8 @@ pub struct DocumentImage {
     pub at: std::ops::Range<usize>,
     /// Where pressing it leads, when it is inside a link.
     pub link: Option<String>,
+    /// The quotes it is in, as [`Block::quotes`].
+    pub quotes: Vec<usize>,
 }
 
 /// A paragraph, a heading, a list item or a line of code.
@@ -181,6 +239,9 @@ pub struct Block {
     /// gave it any; empty otherwise, and for code blocks. The accessibility
     /// tree does not read it.
     pub spans: Vec<Span>,
+    /// The block quotes it is in, outermost first, each numbered in the order
+    /// the text opens them. The accessibility tree does not read them.
+    pub quotes: Vec<usize>,
 }
 
 /// A run of a [`Block`]'s text drawn one way.
@@ -1121,11 +1182,43 @@ struct Blocks {
     images: Vec<DocumentImage>,
     /// The images of the block being gathered, placed in `text` untrimmed.
     pending: Vec<DocumentImage>,
+    /// The open quotes, and how many have been opened.
+    quotes: Vec<usize>,
+    quoted: usize,
+    /// The quotes `text` and `marker` started in.
+    text_quotes: Vec<usize>,
+    marker_quotes: Vec<usize>,
+    elements: Vec<DocumentElement>,
+    /// The cells of the table row being gathered, and where the open one
+    /// starts in `text`.
+    row: Vec<Vec<Span>>,
+    cell: usize,
+}
+
+/// The parts of `runs`, which run on from each other, that lie from `start`
+/// to `end` of the text they make up.
+fn cut_runs(runs: Vec<Span>, start: usize, end: usize) -> Vec<Span> {
+    let mut at = 0;
+    runs.into_iter()
+        .filter_map(|mut run| {
+            let length = run.text.len();
+            let from = start.saturating_sub(at).min(length);
+            let to = end.saturating_sub(at).min(length);
+            at += length;
+            (from < to).then(|| {
+                run.text = run.text[from..to].to_owned();
+                run
+            })
+        })
+        .collect()
 }
 
 impl Blocks {
     /// Adds inline text, drawn as the open marks say and as code if `code`.
     fn push(&mut self, chunk: &str, code: bool) {
+        if self.text.is_empty() {
+            self.text_quotes.clone_from(&self.quotes);
+        }
         self.text.push_str(chunk);
         let run = Span {
             code,
@@ -1145,24 +1238,77 @@ impl Blocks {
     fn take_spans(&mut self) -> Vec<Span> {
         let start = self.text.len() - self.text.trim_start().len();
         let end = self.text.trim_end().len();
-        let mut at = 0;
-        let spans: Vec<Span> = std::mem::take(&mut self.runs)
-            .into_iter()
-            .filter_map(|mut run| {
-                let length = run.text.len();
-                let from = start.saturating_sub(at).min(length);
-                let to = end.saturating_sub(at).min(length);
-                at += length;
-                (from < to).then(|| {
-                    run.text = run.text[from..to].to_owned();
-                    run
-                })
-            })
-            .collect();
+        let spans = cut_runs(std::mem::take(&mut self.runs), start, end);
         if spans.iter().all(Span::is_plain) {
             Vec::new()
         } else {
             spans
+        }
+    }
+
+    /// Ends a table cell.
+    fn end_cell(&mut self) {
+        let from = self.cell.min(self.text.len());
+        let said = &self.text[from..];
+        let start = from + said.len() - said.trim_start().len();
+        let end = from + said.trim_end().len();
+        self.row.push(cut_runs(self.runs.clone(), start, end));
+        self.push(" ", false);
+    }
+
+    /// Adds a rule or a table where the reading has got to.
+    fn add_element(&mut self, kind: ElementKind) {
+        let images = self.images.len() + self.pending.len();
+        self.elements.push(DocumentElement {
+            // Text not yet ended makes a block that comes first.
+            block: self.blocks.len() + usize::from(!self.text.trim().is_empty()),
+            quotes: self.quotes.clone(),
+            list: self.lists.len().checked_sub(1),
+            images: images..images,
+            kind,
+        });
+    }
+
+    fn start_table(&mut self, columns: &[pulldown_cmark::Alignment]) {
+        use pulldown_cmark::Alignment;
+        self.flush();
+        let columns = columns
+            .iter()
+            .map(|column| match column {
+                Alignment::Center => ColumnAlign::Center,
+                Alignment::Right => ColumnAlign::End,
+                Alignment::Left | Alignment::None => ColumnAlign::Start,
+            })
+            .collect();
+        self.add_element(ElementKind::Table(Table {
+            columns,
+            ..Table::default()
+        }));
+    }
+
+    /// Ends a row of the table being gathered.
+    fn end_row(&mut self, header: bool) {
+        self.flush();
+        let cells = std::mem::take(&mut self.row);
+        if let Some(DocumentElement {
+            kind: ElementKind::Table(table),
+            ..
+        }) = self.elements.last_mut()
+        {
+            if header {
+                table.header = cells;
+            } else {
+                table.rows.push(cells);
+            }
+        }
+    }
+
+    fn end_table(&mut self) {
+        if let Some(element) = self.elements.last_mut()
+            && let ElementKind::Table(table) = &mut element.kind
+        {
+            table.blocks = self.blocks.len() - element.block;
+            element.images.end = self.images.len();
         }
     }
 
@@ -1200,6 +1346,7 @@ impl Blocks {
                 heading: None,
                 kind: BlockKind::ListItem(place),
                 spans: Vec::new(),
+                quotes: self.marker_quotes.clone(),
             });
         }
     }
@@ -1215,6 +1362,7 @@ impl Blocks {
                 heading: self.heading,
                 kind,
                 spans,
+                quotes: self.text_quotes.clone(),
             });
         }
         self.text.clear();
@@ -1243,6 +1391,7 @@ impl Blocks {
                     item,
                 },
                 spans: Vec::new(),
+                quotes: self.quotes.clone(),
             });
         }
         self.text.clear();
@@ -1256,9 +1405,10 @@ pub fn markdown_blocks(markdown: &str) -> Vec<Block> {
     markdown_document(markdown).0
 }
 
-/// [`markdown_blocks`], and the images the Markdown shows among them.
+/// [`markdown_blocks`], and the images, rules and tables the Markdown shows
+/// among them.
 #[must_use]
-pub fn markdown_document(markdown: &str) -> (Vec<Block>, Vec<DocumentImage>) {
+pub fn markdown_document(markdown: &str) -> (Vec<Block>, Vec<DocumentImage>, Vec<DocumentElement>) {
     use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
     let mut read = Blocks::default();
     let mut code = false;
@@ -1294,6 +1444,7 @@ pub fn markdown_document(markdown: &str) -> (Vec<Block>, Vec<DocumentImage>) {
             }
             Event::Start(Tag::Item) => {
                 read.flush();
+                read.marker_quotes.clone_from(&read.quotes);
                 read.marker = Some(match read.lists.last_mut() {
                     Some(Some(number)) => {
                         let marker = format!("{number}.");
@@ -1310,6 +1461,19 @@ pub fn markdown_document(markdown: &str) -> (Vec<Block>, Vec<DocumentImage>) {
             Event::TaskListMarker(done) => {
                 read.marker = Some(if done { "☑" } else { "☐" }.to_owned());
             }
+            // Neither end flushes: a quote's own blocks do, and text a tight
+            // item has either side of an empty one stays one block.
+            Event::Start(Tag::BlockQuote(_)) => {
+                read.quotes.push(read.quoted);
+                read.quoted += 1;
+            }
+            Event::End(TagEnd::BlockQuote(_)) => {
+                read.quotes.pop();
+            }
+            Event::Rule => read.add_element(ElementKind::Rule),
+            Event::Start(Tag::Table(columns)) => read.start_table(&columns),
+            Event::End(TagEnd::Table) => read.end_table(),
+            Event::Start(Tag::TableCell) => read.cell = read.text.len(),
             Event::Start(Tag::Paragraph | Tag::TableRow | Tag::TableHead) => read.flush(),
             Event::Start(Tag::CodeBlock(_)) => {
                 read.flush();
@@ -1320,10 +1484,10 @@ pub fn markdown_document(markdown: &str) -> (Vec<Block>, Vec<DocumentImage>) {
                 read.flush_code(&mut blanks);
                 code = false;
             }
-            Event::End(
-                TagEnd::Heading(_) | TagEnd::Paragraph | TagEnd::TableRow | TagEnd::TableHead,
-            ) => read.flush(),
-            Event::End(TagEnd::TableCell) => read.push(" ", false),
+            Event::End(TagEnd::Heading(_) | TagEnd::Paragraph) => read.flush(),
+            Event::End(TagEnd::TableHead) => read.end_row(true),
+            Event::End(TagEnd::TableRow) => read.end_row(false),
+            Event::End(TagEnd::TableCell) => read.end_cell(),
             // Marks of one kind nest (`*a *b* c*`), so each is counted.
             Event::Start(Tag::Emphasis) => {
                 emphasis += 1;
@@ -1360,6 +1524,7 @@ pub fn markdown_document(markdown: &str) -> (Vec<Block>, Vec<DocumentImage>) {
                         block: 0,
                         at: read.text.len()..read.text.len(),
                         link: read.marks.link.clone(),
+                        quotes: read.quotes.clone(),
                     });
                 }
                 pictured += 1;
@@ -1388,7 +1553,7 @@ pub fn markdown_document(markdown: &str) -> (Vec<Block>, Vec<DocumentImage>) {
         }
     }
     read.flush();
-    (read.blocks, read.images)
+    (read.blocks, read.images, read.elements)
 }
 
 /// Plain text, such as a command's output, a block for each line that has
@@ -1403,6 +1568,7 @@ pub fn text_blocks(text: &str) -> Vec<Block> {
             heading: None,
             kind: BlockKind::Text,
             spans: Vec::new(),
+            quotes: Vec::new(),
         })
         .collect()
 }
@@ -1758,6 +1924,7 @@ mod tests {
                 value: "Ada".to_owned(),
             }],
             images: Vec::new(),
+            elements: Vec::new(),
         }
     }
 
