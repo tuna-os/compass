@@ -1,8 +1,8 @@
 //! Properties of the toolkit-neutral description both front ends share.
 
 use compass_ui::semantics::{
-    Block, BlockKind, Body, Document, ListPlace, Semantics, Span, markdown_blocks,
-    markdown_document,
+    Block, BlockKind, Body, ColumnAlign, Document, ElementKind, ListPlace, MAX_QUOTE_DEPTH,
+    Semantics, Span, Table, markdown_blocks, markdown_document,
 };
 use proptest::prelude::*;
 
@@ -62,6 +62,7 @@ fn block(text: &str, heading: Option<usize>, kind: BlockKind) -> Block {
         heading,
         kind,
         spans: Vec::new(),
+        quotes: Vec::new(),
     }
 }
 
@@ -423,6 +424,7 @@ fn spoken(blocks: Vec<Block>, images: Vec<compass_ui::semantics::DocumentImage>)
             blocks,
             metadata: Vec::new(),
             images,
+            elements: Vec::new(),
         }),
         status: None,
         panel: None,
@@ -476,7 +478,7 @@ proptest! {
             plain.push_str(&format!("{prefix}{}\n\n", without.join(" ")));
         }
 
-        let (blocks, images) = markdown_document(&markdown);
+        let (blocks, images, _) = markdown_document(&markdown);
         prop_assert_eq!(&blocks, &markdown_blocks(&markdown));
         let read = |blocks: &[Block]| -> Vec<_> {
             blocks.iter().map(|b| (b.text.clone(), b.heading, b.kind.clone())).collect()
@@ -496,5 +498,278 @@ proptest! {
             .collect();
         prop_assert_eq!(kept, expected, "{:?}", markdown);
         prop_assert!(images.iter().all(|image| image.block <= blocks.len()));
+    }
+}
+
+/// A paragraph, a rule or a table, in so many quotes.
+#[derive(Debug, Clone)]
+enum Drawing {
+    Paragraph(String),
+    Rule,
+    /// Each column's alignment and header, then rows of any length. A cell
+    /// may be empty, and one with `true` is bold.
+    Table(
+        Vec<(u8, Option<(String, bool)>)>,
+        Vec<Vec<Option<(String, bool)>>>,
+    ),
+}
+
+fn cell() -> impl Strategy<Value = Option<(String, bool)>> {
+    prop::option::weighted(0.7, (word(), any::<bool>()))
+}
+
+fn drawing() -> impl Strategy<Value = (usize, Drawing)> {
+    let table = (
+        prop::collection::vec((0..4u8, cell()), 1..4),
+        prop::collection::vec(prop::collection::vec(cell(), 0..5), 0..4),
+    );
+    let what = prop_oneof![
+        word().prop_map(Drawing::Paragraph),
+        Just(Drawing::Rule),
+        table.prop_map(|(header, rows)| Drawing::Table(header, rows)),
+    ];
+    (0..4usize, what)
+}
+
+/// A table row as Markdown writes it.
+fn table_row(cells: &[Option<(String, bool)>]) -> String {
+    let mut row = "|".to_owned();
+    for cell in cells {
+        match cell {
+            Some((word, true)) => row.push_str(&format!(" **{word}** |")),
+            Some((word, false)) => row.push_str(&format!(" {word} |")),
+            None => row.push_str("  |"),
+        }
+    }
+    // A bare bar is a paragraph, not a row of no cells.
+    if cells.is_empty() {
+        row.push_str("  |");
+    }
+    row
+}
+
+/// The spans a cell should keep, and what it says.
+fn kept_cell(cell: Option<&(String, bool)>) -> Vec<Span> {
+    cell.map(|(word, strong)| Span {
+        text: word.clone(),
+        strong: *strong,
+        ..Span::default()
+    })
+    .into_iter()
+    .collect()
+}
+
+proptest! {
+    /// Rules, tables and quotes are drawing data only: the blocks are the
+    /// paragraphs and the rows that say something, in order, each as deep in
+    /// quotes as it is written; each cell keeps its row and column; and each
+    /// rule and table keeps its place among the blocks.
+    #[test]
+    fn drawing_data_keeps_blocks_cells_quote_depth_and_rules_in_place(
+        drawings in prop::collection::vec(drawing(), 0..6),
+    ) {
+        let mut markdown = String::new();
+        // What each block says and how deep it is; where each element is.
+        let mut said: Vec<(String, usize)> = Vec::new();
+        let mut elements = Vec::new();
+        for (depth, drawing) in &drawings {
+            let prefix = "> ".repeat(*depth);
+            let mut line = |text: String| markdown.push_str(&format!("{prefix}{text}\n"));
+            match drawing {
+                Drawing::Paragraph(word) => {
+                    line(word.clone());
+                    said.push((word.clone(), *depth));
+                }
+                Drawing::Rule => {
+                    line("***".to_owned());
+                    elements.push((said.len(), *depth, ElementKind::Rule));
+                }
+                Drawing::Table(header, rows) => {
+                    let width = header.len();
+                    let (aligns, header): (Vec<_>, Vec<_>) = header.iter().cloned().unzip();
+                    line(table_row(&header));
+                    let mut delimiter = "|".to_owned();
+                    let mut columns = Vec::new();
+                    for align in aligns {
+                        let (written, column) = match align {
+                            0 => ("---", ColumnAlign::Start),
+                            1 => (":--", ColumnAlign::Start),
+                            2 => (":-:", ColumnAlign::Center),
+                            _ => ("--:", ColumnAlign::End),
+                        };
+                        delimiter.push_str(&format!("{written}|"));
+                        columns.push(column);
+                    }
+                    line(delimiter);
+                    for row in rows {
+                        line(table_row(row));
+                    }
+                    let first = said.len();
+                    let mut kept = Vec::new();
+                    for row in std::iter::once(&header).chain(rows) {
+                        let cells: Vec<Vec<Span>> = (0..width)
+                            .map(|at| kept_cell(row.get(at).and_then(Option::as_ref)))
+                            .collect();
+                        let words: Vec<&str> =
+                            cells.iter().flatten().map(|span| span.text.as_str()).collect();
+                        if !words.is_empty() {
+                            said.push((words.join(" "), *depth));
+                        }
+                        kept.push(cells);
+                    }
+                    let header = kept.remove(0);
+                    elements.push((first, *depth, ElementKind::Table(Table {
+                        blocks: said.len() - first,
+                        columns,
+                        header,
+                        rows: kept,
+                    })));
+                }
+            }
+            markdown.push('\n');
+        }
+
+        let (blocks, _, kept) = markdown_document(&markdown);
+        let read: Vec<_> = blocks
+            .iter()
+            .map(|block| {
+                // A row's cells are a space apart, and an empty one leaves two.
+                let words: Vec<_> = block.text.split_whitespace().collect();
+                (words.join(" "), block.quotes.len())
+            })
+            .collect();
+        prop_assert_eq!(read, said, "{:?}", markdown);
+        let kept: Vec<_> = kept
+            .into_iter()
+            .map(|element| (element.block, element.quotes.len(), element.kind))
+            .collect();
+        prop_assert_eq!(kept, elements, "{:?}", markdown);
+    }
+}
+
+#[test]
+fn quote_depth_follows_nesting_into_lists_and_code() {
+    let (blocks, _, elements) =
+        markdown_document("> a\n> > - b\n> >\n> > ```\n> > c\n> > ```\n\n> d\n\ne\n");
+    let quotes: Vec<_> = blocks
+        .iter()
+        .map(|block| {
+            let quotes: Vec<_> = block.quotes.iter().map(|quote| quote.number).collect();
+            (block.text.as_str(), quotes)
+        })
+        .collect();
+    assert_eq!(
+        quotes,
+        [
+            ("a", vec![0]),
+            ("b", vec![0, 1]),
+            ("c", vec![0, 1]),
+            ("d", vec![2]),
+            ("e", vec![]),
+        ]
+    );
+    assert!(elements.is_empty());
+}
+
+#[test]
+fn a_rule_alone_first_or_last_keeps_its_place_and_makes_no_block() {
+    for (markdown, places, count) in [
+        ("***", vec![0], 0),
+        ("***\n\na\n\n***", vec![0, 1], 1),
+        // A tight item's text around a rule stays the one block it was.
+        ("- a\n  ***\n", vec![1], 1),
+    ] {
+        let (blocks, _, elements) = markdown_document(markdown);
+        assert_eq!(blocks.len(), count, "{markdown:?}");
+        let kept: Vec<_> = elements.iter().map(|element| element.block).collect();
+        assert_eq!(kept, places, "{markdown:?}");
+    }
+}
+
+#[test]
+fn a_quote_and_an_image_record_the_lists_open_round_them() {
+    for (markdown, lists, depth) in [
+        ("> - a", 0, 0),
+        ("- > a", 1, 0),
+        ("- x\n  - > a", 2, 1),
+        ("- > - a", 1, 1),
+    ] {
+        let blocks = markdown_blocks(markdown);
+        let block = blocks
+            .iter()
+            .find(|block| block.text == "a")
+            .expect("the quoted text");
+        assert_eq!(block.quotes[0].lists, lists, "{markdown:?}");
+        let listed = matches!(&block.kind, BlockKind::ListItem(place) if place.depth == depth);
+        assert!(listed, "{markdown:?} {:?}", block.kind);
+    }
+    let (_, images, _) = markdown_document("![](a)\n\n- x\n\n  - ![](b)\n");
+    let lists: Vec<_> = images.iter().map(|image| image.list).collect();
+    assert_eq!(lists, [None, Some(1)]);
+}
+
+/// Quotes are recorded to [`MAX_QUOTE_DEPTH`] however deep the text nests
+/// them, and what follows them is outside them again.
+#[test]
+fn quotes_are_recorded_to_a_limited_depth_and_end_where_they_did() {
+    for depth in [MAX_QUOTE_DEPTH - 1, MAX_QUOTE_DEPTH, MAX_QUOTE_DEPTH + 5] {
+        for marker in [">", "> - "] {
+            let markdown = format!("{} deep\n\nafter", marker.repeat(depth));
+            let blocks = markdown_blocks(&markdown);
+            let said = |text: &str| {
+                let block = blocks.iter().find(|block| block.text == text);
+                block.expect("the text is kept").quotes.len()
+            };
+            assert_eq!(said("deep"), depth.min(MAX_QUOTE_DEPTH), "{markdown:?}");
+            assert_eq!(said("after"), 0, "{markdown:?}");
+        }
+    }
+}
+
+/// An image opens its list item when none of the item's text comes before it.
+#[test]
+fn an_image_records_whether_it_opens_its_item() {
+    for (markdown, opens) in [
+        ("- ![](a)", vec![true]),
+        ("- ![](a)\n\n  text", vec![true]),
+        ("- > ![](a)\n\n  ***", vec![true]),
+        ("- ![](a) ![](b)", vec![true, true]),
+        ("- ![alt](a) ![](b)", vec![true, false]),
+        ("- text ![](a)", vec![false]),
+        ("- text\n\n  ![](a)", vec![false]),
+        ("![](a)", vec![false]),
+    ] {
+        let (_, images, _) = markdown_document(markdown);
+        let recorded: Vec<_> = images.iter().map(|image| image.opens_item).collect();
+        assert_eq!(recorded, opens, "{markdown:?}");
+    }
+}
+
+/// A rule or a table that opens a list item names the block that took the
+/// item's marker; one that follows the item's text names none.
+#[test]
+fn an_element_that_opens_an_item_names_the_block_with_its_marker() {
+    for (markdown, named) in [
+        ("- ***", vec![Some(0)]),
+        ("- ***\n- next", vec![Some(0)]),
+        ("- ***\n  ***", vec![Some(0), None]),
+        ("- ***\n\n  text", vec![Some(0)]),
+        ("- |  |\n  |--|\n  |  |", vec![Some(0)]),
+        ("- | a |\n  |---|", vec![Some(0)]),
+        ("- > ***", vec![Some(0)]),
+        ("- text\n\n  ***", vec![None]),
+        ("- a\n  ***", vec![None]),
+        ("***", vec![None]),
+    ] {
+        let (blocks, _, elements) = markdown_document(markdown);
+        let kept: Vec<_> = elements.iter().map(|element| element.marker_of).collect();
+        assert_eq!(kept, named, "{markdown:?}");
+        for position in named.into_iter().flatten() {
+            let marked = matches!(
+                &blocks[position].kind,
+                BlockKind::ListItem(place) if !place.marker.is_empty()
+            );
+            assert!(marked, "{markdown:?} {blocks:?}");
+        }
     }
 }

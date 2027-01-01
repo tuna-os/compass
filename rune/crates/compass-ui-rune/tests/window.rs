@@ -9,7 +9,7 @@ use compass_ui::backend::{
     ScriptOutputState, StoreDetail, StoreRow,
 };
 use compass_ui::design::{Appearance, GEOMETRY, Rgb, SHADOW_PADDING};
-use compass_ui::semantics::FieldKind;
+use compass_ui::semantics::{FieldKind, MAX_QUOTE_DEPTH};
 use compass_ui::{
     AppFlags, AppearanceLink, ClockSettings, Message, PanelModel, RootBody, UiCommand, UiOutcome,
     ViewBody, ViewModel,
@@ -1352,6 +1352,78 @@ fn a_translucent_card_asks_for_its_own_rectangle_and_an_opaque_one_for_none() {
 
 const LOGO: &str = "http://127.0.0.1:1/logo.png";
 
+#[test]
+fn whatever_an_image_opens_in_an_item_it_has_the_marker_beside_it_once_it_is_drawn() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = png(&dir, "logo.png", 40, 20);
+    let quoted = format!("> ![]({LOGO})");
+    let plain = format!("![]({LOGO})");
+    // Each item's image, what follows it, and the key of what follows.
+    for (first, rest, key) in [
+        (&quoted, "text", "block-0"),
+        (&quoted, "***", "rule-0"),
+        (&plain, "***", "rule-0"),
+        (&plain, "| a |\n   |---|\n   | b |", "table-0"),
+        (&plain, "> q", "quote-bar-0"),
+        (&plain, "```\n   code\n   ```", "code-0"),
+        (&plain, "> ![]({LOGO})\n\n   text", "image-1"),
+    ] {
+        let rest = rest.replace("{LOGO}", LOGO);
+        // Shown outside the list too, so that it is asked for.
+        let markdown = format!("1. {first}\n\n   {rest}\n\nend\n\n![]({LOGO})\n");
+        let mut world = reading_markdown(&markdown);
+        // Not fetched yet: the marker is beside what is drawn.
+        let marker = marker_rect(&world, "1.");
+        if key != "image-1" {
+            assert!(
+                beside(marker, rect(&world, key)) || key == "code-0",
+                "{markdown:?}"
+            );
+        }
+        let image = arrive(&mut world, LOGO, path.clone(), "image-0");
+        let marker = marker_rect(&world, "1.");
+        assert!(beside(marker, image), "{markdown:?} {marker:?} {image:?}");
+        assert_eq!(markers(&world, "1."), 1, "{markdown:?}");
+        assert!(rect(&world, key)[1] >= image[1] + image[3], "{markdown:?}");
+    }
+}
+
+#[test]
+fn a_quote_nested_without_end_is_drawn_to_a_depth_and_keeps_its_text() {
+    // The stack of the launcher's main thread, not a test thread's quarter of
+    // it: Iced's parser, which the shared state runs, recurses on depth too.
+    std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(draw_very_deep_quotes)
+        .expect("a thread")
+        .join()
+        .expect("the quotes are drawn");
+}
+
+fn draw_very_deep_quotes() {
+    for markdown in [
+        format!("{} deep", ">".repeat(20_000)),
+        format!("{}deep", "> - ".repeat(2_000)),
+    ] {
+        let world = reading_markdown(&markdown);
+        let shown = world.runtime.elements();
+        assert!(
+            shown
+                .iter()
+                .any(|element| element.text.as_deref() == Some("deep")),
+            "the deepest text is drawn"
+        );
+        let bars = shown
+            .iter()
+            .filter(|element| {
+                let key = element.key.as_deref();
+                key.is_some_and(|key| key.starts_with("quote-bar-"))
+            })
+            .count();
+        assert_eq!(bars, MAX_QUOTE_DEPTH);
+    }
+}
+
 /// A PNG file of `width` by `height` in `dir`.
 fn png(dir: &tempfile::TempDir, name: &str, width: u32, height: u32) -> std::path::PathBuf {
     let path = dir.path().join(name);
@@ -1552,4 +1624,257 @@ fn a_raster_decoded_smaller_than_it_is_keeps_its_own_width() {
         "image-0",
     );
     assert!((tall[2] - 600.0).abs() < 1.0, "{tall:?}");
+}
+
+#[test]
+fn a_quote_is_indented_and_barred_and_a_nested_one_further() {
+    let world = reading_markdown("plain\n\n> quoted\n>\n> - item\n>\n> > deeper\n\nafter");
+    let [plain, quoted, deeper, after] =
+        ["block-0", "block-1", "block-3", "block-4"].map(|key| rect(&world, key));
+    assert!(quoted[0] > plain[0] + 8.0, "{plain:?} {quoted:?}");
+    assert!(deeper[0] > quoted[0] + 8.0, "{quoted:?} {deeper:?}");
+    assert!((after[0] - plain[0]).abs() < 0.5, "{plain:?} {after:?}");
+    // The outer bar runs beside all that is quoted, the inner beside its own.
+    let [outer, inner] = ["quote-bar-0", "quote-bar-1"].map(|key| rect(&world, key));
+    assert!(outer[0] + outer[2] <= quoted[0], "{outer:?} {quoted:?}");
+    assert!(outer[1] <= quoted[1] + 0.5, "{outer:?} {quoted:?}");
+    assert!(
+        outer[1] + outer[3] >= deeper[1] + deeper[3] - 0.5,
+        "{outer:?} {deeper:?}"
+    );
+    assert!(inner[0] > outer[0], "{outer:?} {inner:?}");
+    assert!((inner[3] - deeper[3]).abs() < 0.5, "{inner:?} {deeper:?}");
+    assert!(!painted(&world, "quote-bar-0").is_empty());
+}
+
+#[test]
+fn a_rule_is_drawn_as_a_thin_line_across_the_pane() {
+    let world = reading_markdown("above\n\n---\n\nbelow");
+    let [above, rule, below] = ["block-0", "rule-0", "block-1"].map(|key| rect(&world, key));
+    assert!(rule[3] > 0.0 && rule[3] <= 1.5, "{rule:?}");
+    assert!((rule[2] - above[2]).abs() < 0.5, "{above:?} {rule:?}");
+    assert!(above[1] + above[3] <= rule[1] + 0.5, "{above:?} {rule:?}");
+    assert!(rule[1] + rule[3] <= below[1] + 0.5, "{rule:?} {below:?}");
+    assert!(!painted(&world, "rule-0").is_empty());
+
+    let alone = reading_markdown("***");
+    assert!(drawn(&alone, "rule-0"));
+}
+
+#[test]
+fn a_tables_columns_line_up_across_rows_and_its_cells_wrap() {
+    let long = "many words that cannot fit on one line ".repeat(8);
+    let world = reading_markdown(&format!(
+        "before\n\n| Name | Count | Notes |\n|:--|--:|---|\n| a | 1 | {long} |\n|  | 22222 |\n\nafter"
+    ));
+    let pane = rect(&world, "block-0");
+    for column in 0..3 {
+        let [head, first, second] =
+            [0, 1, 2].map(|row| rect(&world, &format!("cell-0-{row}-{column}")));
+        for cell in [first, second] {
+            assert!((cell[0] - head[0]).abs() < 0.5, "{head:?} {cell:?}");
+            assert!((cell[2] - head[2]).abs() < 0.5, "{head:?} {cell:?}");
+        }
+        assert!(head[1] + head[3] <= first[1] + 0.5, "{head:?} {first:?}");
+        assert!(head[0] + head[2] <= pane[0] + pane[2] + 0.5, "{head:?}");
+    }
+    let [short, wrapped] = ["cell-0-0-2", "cell-0-1-2"].map(|key| rect(&world, key));
+    assert!(wrapped[3] > 2.0 * short[3], "{short:?} {wrapped:?}");
+    // The header is set apart, and the rows are not drawn again as lines.
+    assert!(drawn(&world, "table-header-0"));
+    assert!(!drawn(&world, "block-1"));
+    assert_eq!(shows(&world, "block-4"), "after");
+}
+
+#[test]
+fn a_tables_columns_are_aligned_as_the_markdown_says() {
+    let world =
+        reading_markdown("| wwwwwwwwww | wwwwwwwwww | wwwwwwwwww |\n|:--|:-:|--:|\n|i|i|i|");
+    // Where the glyph of the one letter starts in its cell.
+    let [left, middle, right] = [0, 1, 2].map(|column| {
+        let key = format!("cell-0-1-{column}");
+        let [x, y, width, height] = rect(&world, &key);
+        world
+            .runtime
+            .instances()
+            .iter()
+            .filter_map(|instance| {
+                let [at, top, w, h] = instance.rect;
+                let inside = w < width / 2.0
+                    && h <= height
+                    && (x..x + width).contains(&(at + w / 2.0))
+                    && (y..y + height).contains(&(top + h / 2.0));
+                inside.then_some((at - x) / width)
+            })
+            .next()
+            .expect("a glyph")
+    });
+    assert!(left < 0.25, "{left}");
+    assert!((0.3..0.7).contains(&middle), "{middle}");
+    assert!(right > 0.65, "{right}");
+}
+
+#[test]
+fn a_link_in_a_quoted_table_cell_still_opens() {
+    let browser = std::sync::Arc::new(Browser::default());
+    let mut world = World::alone(AppFlags {
+        backend: Some(browser.clone()),
+        ..AppFlags::default()
+    });
+    world.compositor.catch_up(&mut world.runtime.state);
+    show_markdown(
+        &mut world,
+        "> | a | b |\n> |---|---|\n> | x | see [the **guide**](https://example.com/cell) |",
+    );
+
+    let (x, y) = world
+        .runtime
+        .find("https://example.com/cell")
+        .expect("the link is drawn");
+    click(&mut world, x, y, PointerButton::Primary);
+    world.until("the address", |_| {
+        !browser.0.lock().expect("them").is_empty()
+    });
+    assert_eq!(
+        *browser.0.lock().expect("the addresses"),
+        ["https://example.com/cell"]
+    );
+}
+
+/// How many elements are keyed `marker-…` and show `said`.
+fn markers(world: &World, said: &str) -> usize {
+    world
+        .runtime
+        .elements()
+        .iter()
+        .filter(|element| {
+            let keyed = element.key.as_deref();
+            keyed.is_some_and(|key| key.starts_with("marker-"))
+                && !element.exiting
+                && element.text.as_deref() == Some(said)
+        })
+        .count()
+}
+
+/// Where the first marker showing `said` is.
+fn marker_rect(world: &World, said: &str) -> [f32; 4] {
+    let key = world
+        .runtime
+        .elements()
+        .into_iter()
+        .filter(|element| !element.exiting && element.text.as_deref() == Some(said))
+        .filter_map(|element| element.key)
+        .find(|key| key.starts_with("marker-"))
+        .unwrap_or_else(|| panic!("no marker {said}"));
+    rect(world, &key)
+}
+
+/// Whether two elements' tops are level.
+fn beside(marker: [f32; 4], element: [f32; 4]) -> bool {
+    (marker[1] - element[1]).abs() < 1.0
+}
+
+#[test]
+fn a_quote_in_a_list_item_is_barred_inside_the_item() {
+    let world = reading_markdown("- item\n\n  > note\n\n  after");
+    let [item, note, after] = ["block-0", "block-1", "block-2"].map(|key| rect(&world, key));
+    let bar = rect(&world, "quote-bar-0");
+    assert!((bar[0] - item[0]).abs() < 0.5, "{bar:?} {item:?}");
+    assert!(note[0] > item[0] + 8.0, "{note:?} {item:?}");
+    assert!((after[0] - item[0]).abs() < 0.5, "{after:?} {item:?}");
+    assert_eq!(markers(&world, "•"), 1);
+}
+
+#[test]
+fn an_item_opening_a_quote_is_marked_outside_its_bar_and_a_quoted_item_inside() {
+    let item = reading_markdown("- > q");
+    let quote = reading_markdown("> - q");
+    let bar = rect(&item, "quote-bar-0");
+    let marker = marker_rect(&item, "•");
+    assert!(marker[0] + marker[2] <= bar[0] + 0.5, "{marker:?} {bar:?}");
+    assert!(beside(marker, rect(&item, "block-0")));
+    let bar = rect(&quote, "quote-bar-0");
+    let marker = marker_rect(&quote, "•");
+    assert!(bar[0] + bar[2] <= marker[0] + 0.5, "{bar:?} {marker:?}");
+
+    // A quote in a nested item, with a list of its own.
+    let world = reading_markdown("- a\n  - > > - b\n");
+    let bar = rect(&world, "quote-bar-0");
+    let [outer, deep] = ["block-0", "block-2"].map(|key| rect(&world, key));
+    assert!(bar[0] > outer[0], "{bar:?} {outer:?}");
+    assert!(deep[0] > rect(&world, "quote-bar-1")[0], "{deep:?}");
+    assert_eq!(markers(&world, "•"), 3);
+}
+
+#[test]
+fn a_rule_or_a_table_that_opens_an_item_has_its_marker_beside_it() {
+    let empty = "|  |  |\n   |---|---|\n   |  |  |";
+    let full = "| a |\n   |---|\n   | b |";
+    for (first, key) in [
+        ("***", "rule-0"),
+        (empty, "table-0"),
+        (full, "table-0"),
+        ("> ***", "rule-0"),
+        ("***\n\n   text", "rule-0"),
+        ("***\n   - nested", "rule-0"),
+    ] {
+        let world = reading_markdown(&format!("1. {first}\n2. next"));
+        let marker = marker_rect(&world, "1.");
+        let element = rect(&world, key);
+        assert!(beside(marker, element), "{first:?} {marker:?} {element:?}");
+        assert!(marker[0] + marker[2] <= element[0] + 0.5, "{first:?}");
+        assert_eq!(markers(&world, "1."), 1, "{first:?}");
+        // No line is left between the element and what follows it.
+        if !first.contains("text") && !first.contains("nested") {
+            let next = marker_rect(&world, "2.");
+            let gap = next[1] - (element[1] + element[3]).max(marker[1] + marker[3]);
+            assert!(gap < marker[3], "{first:?} {element:?} {next:?}");
+        }
+    }
+}
+
+#[test]
+fn an_image_in_a_table_cell_is_drawn_under_its_table_with_its_quote_and_indent() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let table = format!("| a |\n|---|\n| ![logo]({LOGO}) |");
+
+    // Only in a cell, it is not asked for, and its words stay in the cell.
+    let mut world = reading_markdown(&table);
+    world.runtime.state.send(Message::ExtensionImageFetched {
+        url: LOGO.to_owned(),
+        result: Ok(png(&dir, "cell.png", 40, 20)),
+    });
+    world.redraw();
+    settle(&mut world);
+    assert!(!drawn(&world, "image-0"));
+
+    // Shown outside a table too, it is drawn for both.
+    let indented = table.replace('\n', "\n  ");
+    let mut world = reading_markdown(&format!(
+        "![]({LOGO})\n\n- item\n\n  {indented}\n\n> {}",
+        table.replace('\n', "\n> ")
+    ));
+    arrive(&mut world, LOGO, png(&dir, "logo.png", 40, 20), "image-1");
+    for (table, image) in [("table-0", "image-1"), ("table-1", "image-2")] {
+        let [table, image] = [table, image].map(|key| rect(&world, key));
+        assert!((image[0] - table[0]).abs() < 0.5, "{image:?} {table:?}");
+        assert!(table[1] + table[3] <= image[1] + 0.5, "{image:?} {table:?}");
+    }
+}
+
+#[test]
+fn an_image_standing_alone_in_a_list_item_keeps_the_items_indent_and_marker() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let mut world = reading_markdown(&format!(
+        "![]({LOGO})\n\n- item\n\n  ![]({LOGO})\n\nafter\n\n1. > ![]({LOGO})\n"
+    ));
+    let image = arrive(&mut world, LOGO, png(&dir, "logo.png", 40, 20), "image-2");
+    let item = rect(&world, "block-0");
+    let first = rect(&world, "image-1");
+    assert!((first[0] - item[0]).abs() < 0.5, "{first:?} {item:?}");
+    let marker = marker_rect(&world, "1.");
+    let bar = rect(&world, "quote-bar-0");
+    assert!(beside(marker, image), "{marker:?} {image:?}");
+    assert!(marker[0] + marker[2] <= bar[0] + 0.5, "{marker:?} {bar:?}");
+    assert_eq!(markers(&world, "1."), 1);
 }

@@ -31,8 +31,8 @@ use compass_ui::design::{GEOMETRY, Geometry, Palette, Rgb, SHADOW_PADDING, panel
 use compass_ui::fonts_page::SpecimenLine;
 use compass_ui::keys::{Key, KeyEvent as LauncherKey, Named};
 use compass_ui::semantics::{
-    Block, BlockKind, Document, DocumentImage, Field, FieldKind, Form, Item, ListPlace, Metadata,
-    Span,
+    Block, BlockKind, ColumnAlign, Document, DocumentImage, ElementKind, Field, FieldKind, Form,
+    Item, ListPlace, Metadata, Quote, Span, Table,
 };
 use compass_ui::task::{Effect, Size};
 use compass_ui::window::Id;
@@ -1649,6 +1649,12 @@ fn plain_row(
 struct Drawn {
     /// The bytes of its block's text it stands for.
     at: std::ops::Range<usize>,
+    /// The quotes it is in.
+    quotes: Vec<Quote>,
+    /// How deep the list it is in is nested.
+    list: Option<usize>,
+    /// As [`DocumentImage::opens_item`].
+    opens_item: bool,
     element: El,
 }
 
@@ -1672,19 +1678,23 @@ fn pictured(
     }
     Some(Drawn {
         at: image.at.clone(),
+        quotes: image.quotes.clone(),
+        list: image.list,
+        opens_item: image.opens_item,
         element,
     })
 }
 
-/// A heading, paragraph or list item of a document, with each of `images` in
-/// its alternative text's place, on a line of its own.
+/// The words of a heading, paragraph or list item of a document and their
+/// face, with each of `images` in its alternative text's place, on a line of
+/// its own.
 fn prose(
     position: usize,
-    block: Block,
+    block: &Block,
     images: Vec<Drawn>,
     palette: &Palette,
     geometry: &Geometry,
-) -> El {
+) -> (El, TextStyle) {
     let body = f32::from(geometry.title_size);
     let largest = f32::from(geometry.query_size);
     let style = match block.heading {
@@ -1735,10 +1745,7 @@ fn prose(
         }
         after(parts, from, block.text.len())
     };
-    match block.kind {
-        BlockKind::ListItem(place) => listed(position, place, style, content, palette, geometry),
-        _ => content,
-    }
+    (content, style)
 }
 
 /// The parts of `spans`, which run on from each other, that lie in `range` of
@@ -1880,8 +1887,65 @@ fn heading_type(size: f32, weight: f32) -> TextStyle {
     face(size, weight).lh(size * 1.3)
 }
 
-/// Text to read with its images, a store page's screenshots, then the facts
-/// listed with it.
+/// A piece of a document, before it is set in its lists and quotes.
+struct Part {
+    /// The quotes it is in, outermost first.
+    quotes: Vec<Quote>,
+    /// Its place in a list, when it is in one.
+    place: Option<ListPlace>,
+    /// The face of its marker.
+    style: TextStyle,
+    /// What keys its marker.
+    position: usize,
+    content: El,
+}
+
+/// The marker of the list item a block opens or belongs to.
+fn marker_of(block: &mut Block) -> Option<&mut String> {
+    match &mut block.kind {
+        BlockKind::ListItem(place)
+        | BlockKind::Code {
+            item: Some(place), ..
+        } => Some(&mut place.marker),
+        _ => None,
+    }
+}
+
+/// The marker of the item `block` opens, for the first part of the item that
+/// is drawn: empty once one has taken it.
+fn take_marker(block: Option<&mut Block>) -> String {
+    block
+        .and_then(marker_of)
+        .map(std::mem::take)
+        .unwrap_or_default()
+}
+
+/// A code block's lines, `first` and then the `rest` with their positions, in
+/// one filled box.
+fn code_box(
+    position: usize,
+    first: &str,
+    rest: Vec<(usize, String)>,
+    palette: &Palette,
+    geometry: &Geometry,
+) -> El {
+    let mut lines = col()
+        .key(format!("code-{position}"))
+        .w_full()
+        .px(10.0)
+        .py(6.0)
+        .radius(f32::from(geometry.row_radius))
+        .fill(color(palette.field))
+        .border(1.0, color(palette.border))
+        .child(code_line(position, first, palette, geometry));
+    for (next, drawn) in rest {
+        lines = lines.child(code_line(next, &drawn, palette, geometry));
+    }
+    lines
+}
+
+/// Text to read with its images, rules and tables, a store page's
+/// screenshots, then the facts listed with it.
 fn document(
     shown: Document,
     art: &DocumentArt,
@@ -1889,53 +1953,153 @@ fn document(
     palette: &Palette,
     geometry: &Geometry,
 ) -> El {
-    let mut column = col().w_full().padding(12.0).gap(6.0);
-    let mut images = shown.images.iter().enumerate().peekable();
-    let mut blocks = shown.blocks.into_iter().enumerate().peekable();
-    while let Some((position, block)) = blocks.next() {
-        let mut here = Vec::new();
-        while let Some((at, image)) = images.next_if(|(_, image)| image.block <= position) {
-            here.extend(pictured(at, image, art, pictures));
-        }
-        let BlockKind::Code { drawn, item, .. } = block.kind else {
-            column = column.child(prose(position, block, here, palette, geometry));
-            continue;
+    let plain = type_at(f32::from(geometry.title_size));
+    // An image on its own, in its place in a list, with the marker of the
+    // item it opens.
+    let alone = |image: Drawn, position: usize, block: Option<&mut Block>| {
+        let marker = if image.opens_item {
+            take_marker(block)
+        } else {
+            String::new()
         };
-        // A code block has no images of its own: these come before it.
-        for image in here {
-            column = column.child(col().w_full().items_start().child(image.element));
+        Part {
+            quotes: image.quotes,
+            place: image.list.map(|depth| ListPlace { marker, depth }),
+            style: plain,
+            position,
+            content: col().w_full().items_start().child(image.element),
         }
-        // The lines of a code block share one box.
-        let mut lines = col()
-            .key(format!("code-{position}"))
-            .w_full()
-            .px(10.0)
-            .py(6.0)
-            .radius(f32::from(geometry.row_radius))
-            .fill(color(palette.field))
-            .border(1.0, color(palette.border))
-            .child(code_line(position, &drawn, palette, geometry));
-        while let Some((next, block)) =
-            blocks.next_if(|(_, block)| matches!(block.kind, BlockKind::Code { starts: false, .. }))
+    };
+
+    let mut parts: Vec<Part> = Vec::new();
+    let end = shown.blocks.len();
+    let mut images = shown.images.iter().enumerate().peekable();
+    let mut elements = shown.elements.into_iter().enumerate().peekable();
+    let mut blocks = shown.blocks.into_iter().enumerate().peekable();
+    loop {
+        let next = blocks.peek().map_or(end, |(position, _)| *position);
+        if let Some((number, element)) = elements.next_if(|(_, element)| element.block <= next) {
+            while let Some((at, image)) =
+                images.next_if(|(at, image)| *at < element.images.start && image.block <= next)
+            {
+                if let Some(image) = pictured(at, image, art, pictures) {
+                    let block = blocks.peek_mut().map(|(_, block)| block);
+                    parts.push(alone(image, next, block));
+                }
+            }
+            // Whichever block has the marker of the item this opens is the
+            // next one, or a table's first.
+            let marker = match element.marker_of {
+                Some(_) => take_marker(blocks.peek_mut().map(|(_, block)| block)),
+                None => String::new(),
+            };
+            let drawn = match element.kind {
+                ElementKind::Rule => el()
+                    .key(format!("rule-{number}"))
+                    .w_full()
+                    .h(1.0)
+                    .fill(color(palette.border)),
+                // The table stands in place of the blocks that are its rows.
+                ElementKind::Table(shown) => {
+                    for _ in 0..shown.blocks {
+                        blocks.next();
+                    }
+                    table(number, shown, palette, geometry)
+                }
+            };
+            parts.push(Part {
+                quotes: element.quotes,
+                place: element.list.map(|depth| ListPlace { marker, depth }),
+                style: plain,
+                position: element.marker_of.unwrap_or(next),
+                content: drawn,
+            });
+            // The images in a table's cells go under it.
+            while let Some((at, image)) = images.next_if(|(at, _)| *at < element.images.end) {
+                parts.extend(
+                    pictured(at, image, art, pictures).map(|image| alone(image, next, None)),
+                );
+            }
+            continue;
+        }
+        let Some((position, mut block)) = blocks.next() else {
+            break;
+        };
+        let quotes = block.quotes.clone();
+        let depth = match &block.kind {
+            BlockKind::ListItem(place) => Some(place.depth),
+            BlockKind::Code { item, .. } => item.as_ref().map(|place| place.depth),
+            BlockKind::Text => None,
+        };
+        let mut here: Vec<Drawn> = Vec::new();
+        while let Some((at, image)) = images.next_if(|(_, image)| image.block <= position) {
+            match pictured(at, image, art, pictures) {
+                // One with no words, outside the quotes or the list item the
+                // block is in.
+                Some(image)
+                    if image.at.is_empty() && (image.quotes != quotes || image.list != depth) =>
+                {
+                    // Those before it with no words before them stay before.
+                    let earlier = here.iter().take_while(|image| image.at == (0..0)).count();
+                    for earlier in here.drain(..earlier) {
+                        parts.push(alone(earlier, position, Some(&mut block)));
+                    }
+                    parts.push(alone(image, position, Some(&mut block)));
+                }
+                image => here.extend(image),
+            }
+        }
+        // A block that only marked an item whose marker is now beside another
+        // part of it.
+        if block.text.is_empty()
+            && here.is_empty()
+            && marker_of(&mut block).is_some_and(|marker| marker.is_empty())
         {
-            if let BlockKind::Code { drawn, .. } = block.kind {
-                lines = lines.child(code_line(next, &drawn, palette, geometry));
+            continue;
+        }
+        // A code block has no images of its own: these come before it.
+        if matches!(block.kind, BlockKind::Code { .. }) {
+            for image in here.drain(..) {
+                parts.push(alone(image, position, Some(&mut block)));
             }
         }
-        column = column.child(match item {
-            Some(place) => {
-                let style = type_at(f32::from(geometry.title_size));
-                listed(position, place, style, lines, palette, geometry)
+        let (place, style, content) = if let BlockKind::Code { drawn, item, .. } = &block.kind {
+            // The lines of a code block share one box.
+            let mut rest = Vec::new();
+            while let Some((next, block)) = blocks
+                .next_if(|(_, block)| matches!(block.kind, BlockKind::Code { starts: false, .. }))
+            {
+                if let BlockKind::Code { drawn, .. } = block.kind {
+                    rest.push((next, drawn));
+                }
             }
-            None => lines,
+            let lines = code_box(position, drawn, rest, palette, geometry);
+            (item.clone(), plain, lines)
+        } else {
+            let (content, style) = prose(position, &block, here, palette, geometry);
+            let place = match block.kind {
+                BlockKind::ListItem(place) => Some(place),
+                _ => None,
+            };
+            (place, style, content)
+        };
+        parts.push(Part {
+            quotes,
+            place,
+            style,
+            position,
+            content,
         });
     }
     // Images after the last block, then the screenshots.
     for (at, image) in images {
-        if let Some(image) = pictured(at, image, art, pictures) {
-            column = column.child(col().w_full().items_start().child(image.element));
-        }
+        parts.extend(pictured(at, image, art, pictures).map(|image| alone(image, end, None)));
     }
+    let mut column = col()
+        .w_full()
+        .padding(12.0)
+        .gap(6.0)
+        .children(quoted(parts, 0, 0, palette, geometry));
     for (at, shot) in art.screenshots.iter().enumerate() {
         if let Some(shot) = pictures.document_image(shot, true) {
             column = column.child(
@@ -1947,6 +2111,149 @@ fn document(
         }
     }
     facts(column, shown.metadata, palette)
+}
+
+/// `parts` set in their lists, with each run of them that shares a quote at
+/// `level`, and the quotes inside it, set in beside a bar. The first `lists`
+/// lists are already indented by what is round them.
+fn quoted(
+    parts: Vec<Part>,
+    level: usize,
+    lists: usize,
+    palette: &Palette,
+    geometry: &Geometry,
+) -> Vec<El> {
+    let mut drawn = Vec::new();
+    let mut parts = parts.into_iter().peekable();
+    while let Some(part) = parts.next() {
+        let Some(&quote) = part.quotes.get(level) else {
+            // One no deeper than `lists` is the item's own, already set in.
+            drawn.push(match part.place {
+                Some(mut place) if place.depth >= lists => {
+                    place.depth -= lists;
+                    listed(
+                        part.position,
+                        place,
+                        part.style,
+                        part.content,
+                        palette,
+                        geometry,
+                    )
+                }
+                _ => part.content,
+            });
+            continue;
+        };
+        let mut inside = vec![part];
+        while let Some(next) = parts.next_if(|next| {
+            next.quotes
+                .get(level)
+                .is_some_and(|q| q.number == quote.number)
+        }) {
+            inside.push(next);
+        }
+        // The item the quote is in is marked outside its bar.
+        let item = inside.iter_mut().find_map(|part| {
+            let place = part.place.as_mut().filter(|_| quote.lists > lists)?;
+            (place.depth + 1 == quote.lists && !place.marker.is_empty())
+                .then(|| (std::mem::take(&mut place.marker), part.position, part.style))
+        });
+        let barred = row()
+            .key(format!("quote-{}", quote.number))
+            .w_full()
+            .items_stretch()
+            .gap(9.0)
+            .child(
+                el().key(format!("quote-bar-{}", quote.number))
+                    .w(3.0)
+                    .fill(color(palette.border)),
+            )
+            .child(col().grow(1.0).min_w(0.0).gap(6.0).children(quoted(
+                inside,
+                level + 1,
+                quote.lists,
+                palette,
+                geometry,
+            )));
+        drawn.push(if quote.lists > lists {
+            let (marker, position, style) = item.unwrap_or_else(|| {
+                let style = type_at(f32::from(geometry.title_size));
+                (String::new(), 0, style)
+            });
+            let place = ListPlace {
+                marker,
+                depth: quote.lists - 1 - lists,
+            };
+            listed(position, place, style, barred, palette, geometry)
+        } else {
+            barred
+        });
+    }
+    drawn
+}
+
+/// A table: a header set apart, then rows whose cells share out the width the
+/// same way, so the columns line up.
+fn table(number: usize, shown: Table, palette: &Palette, geometry: &Geometry) -> El {
+    let body = f32::from(geometry.title_size);
+    // Wider for a column that has more to say, within limits.
+    let shares: Vec<f32> = (0..shown.columns.len())
+        .map(|column| {
+            let longest = std::iter::once(&shown.header)
+                .chain(&shown.rows)
+                .filter_map(|cells| cells.get(column))
+                .map(|cell| cell.iter().map(|span| span.text.chars().count()).sum())
+                .max()
+                .unwrap_or(0_usize);
+            f32::from(u16::try_from(longest.clamp(4, 32)).unwrap_or(32))
+        })
+        .collect();
+    let line = |position: usize, cells: Vec<Vec<Span>>| {
+        let header = position == 0;
+        let mut line = row()
+            .w_full()
+            .items_start()
+            .border_sides([0.0, 0.0, 1.0, 0.0], color(palette.border));
+        for (column, cell) in cells.into_iter().enumerate() {
+            let said: String = cell.iter().map(|span| span.text.as_str()).collect();
+            let align = match shown.columns.get(column) {
+                Some(ColumnAlign::Center) => Align::Center,
+                Some(ColumnAlign::End) => Align::End,
+                _ => Align::Start,
+            };
+            let style = if header {
+                face(body, 700.0)
+            } else {
+                type_at(body)
+            };
+            let words = text(said)
+                .font(style)
+                .color(color(palette.text))
+                .align(align)
+                .wrap()
+                .w_full();
+            line = line.child(
+                col()
+                    .key(format!("cell-{number}-{position}-{column}"))
+                    .grow(shares.get(column).copied().unwrap_or(1.0))
+                    .flex_basis(0.0)
+                    .min_w(0.0)
+                    .px(8.0)
+                    .py(4.0)
+                    .child(marked(words, &cell, 700.0, palette)),
+            );
+        }
+        line
+    };
+    let mut drawn = col().key(format!("table-{number}")).w_full().child(
+        line(0, shown.header)
+            .key(format!("table-header-{number}"))
+            .fill(color(palette.field)),
+    );
+    for (position, cells) in shown.rows.into_iter().enumerate() {
+        drawn = drawn.child(line(position + 1, cells));
+    }
+    drawn
 }
 
 /// A file's or a copied text as it is, monospace, in place of the blocks

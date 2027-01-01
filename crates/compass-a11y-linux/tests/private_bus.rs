@@ -381,6 +381,7 @@ fn builtin_view() -> compass_ui::semantics::Semantics {
             blocks: markdown_blocks("# Usage\n\nPick a font."),
             metadata: Vec::new(),
             images: Vec::new(),
+            elements: Vec::new(),
         }),
         ..Semantics::default()
     }

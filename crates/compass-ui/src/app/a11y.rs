@@ -130,6 +130,7 @@ pub(super) fn file_preview_document(
             Vec::new()
         },
         images: Vec::new(),
+        elements: Vec::new(),
     }
 }
 
@@ -779,7 +780,8 @@ fn extension_detail(
         )),
         MetadataItem::Separator => None,
     });
-    let (blocks, images) = markdown_document(detail.markdown.as_deref().unwrap_or_default());
+    let (blocks, images, elements) =
+        markdown_document(detail.markdown.as_deref().unwrap_or_default());
     Document {
         label: detail
             .navigation_title
@@ -788,6 +790,7 @@ fn extension_detail(
         blocks,
         metadata: metadata(entries),
         images,
+        elements,
     }
 }
 

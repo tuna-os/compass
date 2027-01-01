@@ -494,6 +494,7 @@ impl LauncherApp {
                 blocks,
                 metadata: Vec::new(),
                 images: Vec::new(),
+                elements: Vec::new(),
             }),
             status: None,
             detail: None,
