@@ -653,7 +653,10 @@ fn quote_depth_follows_nesting_into_lists_and_code() {
         markdown_document("> a\n> > - b\n> >\n> > ```\n> > c\n> > ```\n\n> d\n\ne\n");
     let quotes: Vec<_> = blocks
         .iter()
-        .map(|block| (block.text.as_str(), block.quotes.clone()))
+        .map(|block| {
+            let quotes: Vec<_> = block.quotes.iter().map(|quote| quote.number).collect();
+            (block.text.as_str(), quotes)
+        })
         .collect();
     assert_eq!(
         quotes,
@@ -680,5 +683,56 @@ fn a_rule_alone_first_or_last_keeps_its_place_and_makes_no_block() {
         assert_eq!(blocks.len(), count, "{markdown:?}");
         let kept: Vec<_> = elements.iter().map(|element| element.block).collect();
         assert_eq!(kept, places, "{markdown:?}");
+    }
+}
+
+#[test]
+fn a_quote_and_an_image_record_the_lists_open_round_them() {
+    for (markdown, lists, depth) in [
+        ("> - a", 0, 0),
+        ("- > a", 1, 0),
+        ("- x\n  - > a", 2, 1),
+        ("- > - a", 1, 1),
+    ] {
+        let blocks = markdown_blocks(markdown);
+        let block = blocks
+            .iter()
+            .find(|block| block.text == "a")
+            .expect("the quoted text");
+        assert_eq!(block.quotes[0].lists, lists, "{markdown:?}");
+        let listed = matches!(&block.kind, BlockKind::ListItem(place) if place.depth == depth);
+        assert!(listed, "{markdown:?} {:?}", block.kind);
+    }
+    let (_, images, _) = markdown_document("![](a)\n\n- x\n\n  - ![](b)\n");
+    let lists: Vec<_> = images.iter().map(|image| image.list).collect();
+    assert_eq!(lists, [None, Some(1)]);
+}
+
+/// A rule or a table that opens a list item names the block that took the
+/// item's marker; one that follows the item's text names none.
+#[test]
+fn an_element_that_opens_an_item_names_the_block_with_its_marker() {
+    for (markdown, named) in [
+        ("- ***", vec![Some(0)]),
+        ("- ***\n- next", vec![Some(0)]),
+        ("- ***\n  ***", vec![Some(0), None]),
+        ("- ***\n\n  text", vec![Some(0)]),
+        ("- |  |\n  |--|\n  |  |", vec![Some(0)]),
+        ("- | a |\n  |---|", vec![Some(0)]),
+        ("- > ***", vec![Some(0)]),
+        ("- text\n\n  ***", vec![None]),
+        ("- a\n  ***", vec![None]),
+        ("***", vec![None]),
+    ] {
+        let (blocks, _, elements) = markdown_document(markdown);
+        let kept: Vec<_> = elements.iter().map(|element| element.marker_of).collect();
+        assert_eq!(kept, named, "{markdown:?}");
+        for position in named.into_iter().flatten() {
+            let marked = matches!(
+                &blocks[position].kind,
+                BlockKind::ListItem(place) if !place.marker.is_empty()
+            );
+            assert!(marked, "{markdown:?} {blocks:?}");
+        }
     }
 }

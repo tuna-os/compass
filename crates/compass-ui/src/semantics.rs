@@ -165,9 +165,12 @@ pub struct DocumentElement {
     /// when none follows.
     pub block: usize,
     /// The quotes it is in, as [`Block::quotes`].
-    pub quotes: Vec<usize>,
+    pub quotes: Vec<Quote>,
     /// How many lists the list it is in is nested inside, when it is in one.
     pub list: Option<usize>,
+    /// The block that took the marker of the list item this opens, which is
+    /// drawn beside this instead.
+    pub marker_of: Option<usize>,
     /// The [`Document::images`] that are in it, by position. The ones before
     /// the start come before it.
     pub images: std::ops::Range<usize>,
@@ -223,7 +226,19 @@ pub struct DocumentImage {
     /// Where pressing it leads, when it is inside a link.
     pub link: Option<String>,
     /// The quotes it is in, as [`Block::quotes`].
-    pub quotes: Vec<usize>,
+    pub quotes: Vec<Quote>,
+    /// How many lists the list it is in is nested inside, when it is in one.
+    pub list: Option<usize>,
+}
+
+/// A block quote something is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Quote {
+    /// Its place in the order the text opens them.
+    pub number: usize,
+    /// How many lists were open round it: none when it is outside any list,
+    /// so a list in a quote is told from a quote in a list.
+    pub lists: usize,
 }
 
 /// A paragraph, a heading, a list item or a line of code.
@@ -239,9 +254,9 @@ pub struct Block {
     /// gave it any; empty otherwise, and for code blocks. The accessibility
     /// tree does not read it.
     pub spans: Vec<Span>,
-    /// The block quotes it is in, outermost first, each numbered in the order
-    /// the text opens them. The accessibility tree does not read them.
-    pub quotes: Vec<usize>,
+    /// The block quotes it is in, outermost first. The accessibility tree
+    /// does not read them.
+    pub quotes: Vec<Quote>,
 }
 
 /// A run of a [`Block`]'s text drawn one way.
@@ -1183,12 +1198,14 @@ struct Blocks {
     /// The images of the block being gathered, placed in `text` untrimmed.
     pending: Vec<DocumentImage>,
     /// The open quotes, and how many have been opened.
-    quotes: Vec<usize>,
+    quotes: Vec<Quote>,
     quoted: usize,
     /// The quotes `text` and `marker` started in.
-    text_quotes: Vec<usize>,
-    marker_quotes: Vec<usize>,
+    text_quotes: Vec<Quote>,
+    marker_quotes: Vec<Quote>,
     elements: Vec<DocumentElement>,
+    /// The element that opens the item whose marker no block has yet taken.
+    opening: Option<usize>,
     /// The cells of the table row being gathered, and where the open one
     /// starts in `text`.
     row: Vec<Vec<Span>>,
@@ -1259,11 +1276,15 @@ impl Blocks {
     /// Adds a rule or a table where the reading has got to.
     fn add_element(&mut self, kind: ElementKind) {
         let images = self.images.len() + self.pending.len();
+        if self.marker.is_some() && self.opening.is_none() && self.text.trim().is_empty() {
+            self.opening = Some(self.elements.len());
+        }
         self.elements.push(DocumentElement {
             // Text not yet ended makes a block that comes first.
             block: self.blocks.len() + usize::from(!self.text.trim().is_empty()),
             quotes: self.quotes.clone(),
             list: self.lists.len().checked_sub(1),
+            marker_of: None,
             images: images..images,
             kind,
         });
@@ -1329,6 +1350,10 @@ impl Blocks {
     /// Where the next block stands in the open lists; takes the marker.
     fn place(&mut self) -> Option<ListPlace> {
         let depth = self.lists.len().checked_sub(1)?;
+        // Every caller pushes the block that takes this place next.
+        if let Some(element) = self.opening.take() {
+            self.elements[element].marker_of = Some(self.blocks.len());
+        }
         Some(ListPlace {
             marker: self.marker.take().unwrap_or_default(),
             depth,
@@ -1464,7 +1489,10 @@ pub fn markdown_document(markdown: &str) -> (Vec<Block>, Vec<DocumentImage>, Vec
             // Neither end flushes: a quote's own blocks do, and text a tight
             // item has either side of an empty one stays one block.
             Event::Start(Tag::BlockQuote(_)) => {
-                read.quotes.push(read.quoted);
+                read.quotes.push(Quote {
+                    number: read.quoted,
+                    lists: read.lists.len(),
+                });
                 read.quoted += 1;
             }
             Event::End(TagEnd::BlockQuote(_)) => {
@@ -1525,6 +1553,7 @@ pub fn markdown_document(markdown: &str) -> (Vec<Block>, Vec<DocumentImage>, Vec
                         at: read.text.len()..read.text.len(),
                         link: read.marks.link.clone(),
                         quotes: read.quotes.clone(),
+                        list: read.lists.len().checked_sub(1),
                     });
                 }
                 pictured += 1;

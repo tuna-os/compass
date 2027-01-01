@@ -1668,3 +1668,141 @@ fn a_link_in_a_quoted_table_cell_still_opens() {
         ["https://example.com/cell"]
     );
 }
+
+/// How many elements are keyed `marker-…` and show `said`.
+fn markers(world: &World, said: &str) -> usize {
+    world
+        .runtime
+        .elements()
+        .iter()
+        .filter(|element| {
+            let keyed = element.key.as_deref();
+            keyed.is_some_and(|key| key.starts_with("marker-"))
+                && !element.exiting
+                && element.text.as_deref() == Some(said)
+        })
+        .count()
+}
+
+/// Where the first marker showing `said` is.
+fn marker_rect(world: &World, said: &str) -> [f32; 4] {
+    let key = world
+        .runtime
+        .elements()
+        .into_iter()
+        .filter(|element| !element.exiting && element.text.as_deref() == Some(said))
+        .filter_map(|element| element.key)
+        .find(|key| key.starts_with("marker-"))
+        .unwrap_or_else(|| panic!("no marker {said}"));
+    rect(world, &key)
+}
+
+/// Whether two elements' tops are level.
+fn beside(marker: [f32; 4], element: [f32; 4]) -> bool {
+    (marker[1] - element[1]).abs() < 1.0
+}
+
+#[test]
+fn a_quote_in_a_list_item_is_barred_inside_the_item() {
+    let world = reading_markdown("- item\n\n  > note\n\n  after");
+    let [item, note, after] = ["block-0", "block-1", "block-2"].map(|key| rect(&world, key));
+    let bar = rect(&world, "quote-bar-0");
+    assert!((bar[0] - item[0]).abs() < 0.5, "{bar:?} {item:?}");
+    assert!(note[0] > item[0] + 8.0, "{note:?} {item:?}");
+    assert!((after[0] - item[0]).abs() < 0.5, "{after:?} {item:?}");
+    assert_eq!(markers(&world, "•"), 1);
+}
+
+#[test]
+fn an_item_opening_a_quote_is_marked_outside_its_bar_and_a_quoted_item_inside() {
+    let item = reading_markdown("- > q");
+    let quote = reading_markdown("> - q");
+    let bar = rect(&item, "quote-bar-0");
+    let marker = marker_rect(&item, "•");
+    assert!(marker[0] + marker[2] <= bar[0] + 0.5, "{marker:?} {bar:?}");
+    assert!(beside(marker, rect(&item, "block-0")));
+    let bar = rect(&quote, "quote-bar-0");
+    let marker = marker_rect(&quote, "•");
+    assert!(bar[0] + bar[2] <= marker[0] + 0.5, "{bar:?} {marker:?}");
+
+    // A quote in a nested item, with a list of its own.
+    let world = reading_markdown("- a\n  - > > - b\n");
+    let bar = rect(&world, "quote-bar-0");
+    let [outer, deep] = ["block-0", "block-2"].map(|key| rect(&world, key));
+    assert!(bar[0] > outer[0], "{bar:?} {outer:?}");
+    assert!(deep[0] > rect(&world, "quote-bar-1")[0], "{deep:?}");
+    assert_eq!(markers(&world, "•"), 3);
+}
+
+#[test]
+fn a_rule_or_a_table_that_opens_an_item_has_its_marker_beside_it() {
+    let empty = "|  |  |\n   |---|---|\n   |  |  |";
+    let full = "| a |\n   |---|\n   | b |";
+    for (first, key) in [
+        ("***", "rule-0"),
+        (empty, "table-0"),
+        (full, "table-0"),
+        ("> ***", "rule-0"),
+        ("***\n\n   text", "rule-0"),
+        ("***\n   - nested", "rule-0"),
+    ] {
+        let world = reading_markdown(&format!("1. {first}\n2. next"));
+        let marker = marker_rect(&world, "1.");
+        let element = rect(&world, key);
+        assert!(beside(marker, element), "{first:?} {marker:?} {element:?}");
+        assert!(marker[0] + marker[2] <= element[0] + 0.5, "{first:?}");
+        assert_eq!(markers(&world, "1."), 1, "{first:?}");
+        // No line is left between the element and what follows it.
+        if !first.contains("text") && !first.contains("nested") {
+            let next = marker_rect(&world, "2.");
+            let gap = next[1] - (element[1] + element[3]).max(marker[1] + marker[3]);
+            assert!(gap < marker[3], "{first:?} {element:?} {next:?}");
+        }
+    }
+}
+
+#[test]
+fn an_image_in_a_table_cell_is_drawn_under_its_table_with_its_quote_and_indent() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let table = format!("| a |\n|---|\n| ![logo]({LOGO}) |");
+
+    // Only in a cell, it is not asked for, and its words stay in the cell.
+    let mut world = reading_markdown(&table);
+    world.runtime.state.send(Message::ExtensionImageFetched {
+        url: LOGO.to_owned(),
+        result: Ok(png(&dir, "cell.png", 40, 20)),
+    });
+    world.redraw();
+    settle(&mut world);
+    assert!(!drawn(&world, "image-0"));
+
+    // Shown outside a table too, it is drawn for both.
+    let indented = table.replace('\n', "\n  ");
+    let mut world = reading_markdown(&format!(
+        "![]({LOGO})\n\n- item\n\n  {indented}\n\n> {}",
+        table.replace('\n', "\n> ")
+    ));
+    arrive(&mut world, LOGO, png(&dir, "logo.png", 40, 20), "image-1");
+    for (table, image) in [("table-0", "image-1"), ("table-1", "image-2")] {
+        let [table, image] = [table, image].map(|key| rect(&world, key));
+        assert!((image[0] - table[0]).abs() < 0.5, "{image:?} {table:?}");
+        assert!(table[1] + table[3] <= image[1] + 0.5, "{image:?} {table:?}");
+    }
+}
+
+#[test]
+fn an_image_standing_alone_in_a_list_item_keeps_the_items_indent_and_marker() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let mut world = reading_markdown(&format!(
+        "![]({LOGO})\n\n- item\n\n  ![]({LOGO})\n\nafter\n\n1. > ![]({LOGO})\n"
+    ));
+    let image = arrive(&mut world, LOGO, png(&dir, "logo.png", 40, 20), "image-2");
+    let item = rect(&world, "block-0");
+    let first = rect(&world, "image-1");
+    assert!((first[0] - item[0]).abs() < 0.5, "{first:?} {item:?}");
+    let marker = marker_rect(&world, "1.");
+    let bar = rect(&world, "quote-bar-0");
+    assert!(beside(marker, image), "{marker:?} {image:?}");
+    assert!(marker[0] + marker[2] <= bar[0] + 0.5, "{marker:?} {bar:?}");
+    assert_eq!(markers(&world, "1."), 1);
+}

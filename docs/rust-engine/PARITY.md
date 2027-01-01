@@ -1246,12 +1246,17 @@ inside a list item is not asked for (`markdown_images` does not look in lists), 
 if the same address is also shown outside one.
 
 Block quotes are indented beside a bar, one inside another's for a nested quote, and a rule is a
-thin line across the pane. A table is drawn as rows and columns: the header filled and bold, each
+thin line across the pane. A quote in a list item is barred inside the item, and a quote, rule or
+table that opens an item has the marker beside it (an item that starts with a list, quoted or not,
+still has it on a line of its own). In a tight item, text either side of a rule or an empty quote is
+read as one run (`above` and `below` join as `abovebelow`), and the rule is drawn after it; Iced
+does not split it either. A table is drawn as rows and columns: the header filled and bold, each
 column aligned as the Markdown says, cells wrapping inside the pane, and inline styles and links
 kept. Where tables differ from Iced: columns share the pane's width in proportion to their longest
 cell (within limits) rather than being sized to their content, so a wide table wraps instead of
-scrolling sideways; and an image in a cell is drawn on its own line under the table, the cell
-keeping its alternative text.
+scrolling sideways; and an image in a cell keeps its alternative text there. As in a list item, and
+in both launchers, an image in a table cell is not asked for, so it is drawn (in Rune, on its own
+line under the table) only if the same address is also shown outside a list and a table.
 
 Still not drawn, unlike the Iced launcher: syntax highlighting.
 `rune/crates/compass-ui-rune/tests/window.rs` checks this on a headless runtime; no real compositor
