@@ -24,8 +24,6 @@ jobs:
           docker run --rm \
             -v "$RUNNER_TEMP/pkg:/pkg:ro" -v "$PWD/.github/test-build:/check:ro" -v "$RUNNER_TEMP/screens:/out" \
             ghcr.io/tuna-os/yellowfin:gnome bash -c '
-              echo "== graphics packages in the image"
-              rpm -q vulkan-loader mesa-vulkan-drivers mesa-libEGL mesa-libGL mesa-dri-drivers libglvnd-egl || true
-              ls /usr/share/vulkan/icd.d/ || true
-              if ! ls /usr/share/vulkan/icd.d/lvp* >/dev/null 2>&1; then dnf -y -q install mesa-vulkan-drivers vulkan-loader; echo "== installed lavapipe"; ls /usr/share/vulkan/icd.d/; fi
+              rpm -q mesa-vulkan-drivers || echo "== no Vulkan drivers: OpenGL only, drawn in software"
+              export LIBGL_ALWAYS_SOFTWARE=1
               bash /check/check-on-image.sh'
