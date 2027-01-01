@@ -2,6 +2,10 @@
 /// background fetch/stage/install dispatch, event-loop cadence ticks, and launcher commands.
 namespace switchblade
 
+/// Off in this fork: upstream's release service would replace Compass with
+/// Switchblade. Not in `build_info.blood`, which every build regenerates.
+priv const SWITCHBLADE_UPDATES: bool = false
+
 priv fn host_update_env() -> UpdateEnv needs { Updater } {
     Updater.env()
 }

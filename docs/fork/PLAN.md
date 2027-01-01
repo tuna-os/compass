@@ -57,7 +57,7 @@ Not done yet:
 
 1. **Identity and updates.** Done: the app calls itself Compass, its Linux
    window is `org.tunaos.compass` with a compass mark, and the updater is off
-   (`SWITCHBLADE_UPDATES` in `src/build_info.blood`). Still named after
+   (`SWITCHBLADE_UPDATES` in `src/updater/updater_host.blood`). Still named after
    Switchblade until packaging and the data move: the `switchblade` command, the
    `~/.config/switchblade` folders, `switchblade://` links, the macOS and Windows
    art, and the "What's New" notes.
