@@ -6,6 +6,13 @@ Start
      The first time, it may install the Compass GNOME extension and ask you to log out.
      Log back in and run it again.
 
+If no window opens
+  The window needs a Vulkan driver, and the TunaOS Yellowfin image has none.
+  These two commands add one until your next restart:
+    sudo bootc usr-overlay
+    sudo dnf install mesa-vulkan-drivers
+  Then run ./compass.sh again.
+
 A keyboard shortcut
   GNOME may ask whether Compass can set one. If it does not, add one under
   Settings > Keyboard > View and Customize Shortcuts > Custom Shortcuts,

@@ -77,6 +77,9 @@ Not done yet:
    (clipboard, snippets, shortcuts, settings).
 7. **dmenu, Rhai scripts, the `compass` command line.**
 8. **Packaging.** Flatpak (FlatPark), Homebrew, AppImage, Nix.
+   A test build (a tarball with a start script) is made by Fork CI's `Test build` job. The app
+   needs a Vulkan driver: the TunaOS Yellowfin GNOME image has none, and the OpenGL fallback did
+   not open a window on it without a graphics card. A Flatpak brings its own drivers.
 
 Check by use, because Switchblade has them but we have not tried them: screen
 reader support, input methods (Wayland only), speed and memory.
