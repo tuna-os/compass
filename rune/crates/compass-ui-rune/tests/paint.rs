@@ -95,6 +95,41 @@ fn rect(world: &World, key: &str) -> [f32; 4] {
     element(world, key).rect
 }
 
+fn card_padding_pixel(world: &World, card: [f32; 4]) -> [u32; 2] {
+    let radius = f32::from(world.runtime.state.app().card_geometry().card_radius);
+    let elements = world.runtime.elements();
+    let x0 = (card[0] + radius + 3.0).ceil() as u32;
+    let x1 = (card[0] + card[2] - radius - 3.0).floor() as u32;
+    let y0 = (card[1] + 3.0).ceil() as u32;
+
+    for y in y0..y0 + 5 {
+        for x in x0..x1 {
+            let point = [x as f32 + 0.5, y as f32 + 0.5];
+            let covered_by_child = elements
+                .iter()
+                .filter(|child| {
+                    let rect = child.rect;
+                    child.key.as_deref() != Some(CARD)
+                        && !(rect[0] <= card[0]
+                            && rect[1] <= card[1]
+                            && rect[0] + rect[2] >= card[0] + card[2]
+                            && rect[1] + rect[3] >= card[1] + card[3])
+                })
+                .any(|child| {
+                    point[0] >= child.rect[0]
+                        && point[0] < child.rect[0] + child.rect[2]
+                        && point[1] >= child.rect[1]
+                        && point[1] < child.rect[1] + child.rect[3]
+                });
+            if !covered_by_child {
+                return [x, y];
+            }
+        }
+    }
+
+    panic!("no unoccupied card padding pixel near its top edge");
+}
+
 fn element(world: &World, key: &str) -> ElementInfo {
     world
         .runtime
@@ -147,28 +182,39 @@ fn paint(world: &mut World) -> Frame {
 fn rune_paints_the_card_inside_its_layout_bounds_in_each_appearance() {
     let mut frames = Vec::new();
     let mut card_colours = Vec::new();
+    let mut cards = Vec::new();
     for appearance in [Appearance::Light, Appearance::Dark] {
         let mut world = launcher(appearance);
         let palette = world.runtime.state.app().card_palette();
         let card = rect(&world, CARD);
+        let padding_pixel = card_padding_pixel(&world, card);
         let frame = paint(&mut world);
         let share = frame.share(card, palette.card());
         assert!(
-            share > 0.05,
+            share > 0.5,
             "{appearance:?}: only {share:.3} of the laid-out card has its card fill"
         );
+        assert!(
+            Frame::matches(
+                frame.pixel(padding_pixel[0], padding_pixel[1]),
+                palette.card()
+            ),
+            "{appearance:?}: card padding pixel {padding_pixel:?} does not have the card fill"
+        );
+        cards.push(card);
         card_colours.push(palette.card());
         frames.push(frame);
     }
 
     assert_ne!(card_colours[0], card_colours[1]);
-    for (frame, own, other) in [
-        (&frames[0], card_colours[0], card_colours[1]),
-        (&frames[1], card_colours[1], card_colours[0]),
-    ] {
+    for ((frame, card), (own, other)) in frames.iter().zip(&cards).zip([
+        (card_colours[0], card_colours[1]),
+        (card_colours[1], card_colours[0]),
+    ]) {
+        let card_area_share = card[2] * card[3] / (frame.width as f32 * frame.height as f32);
         assert!(
-            frame.share(frame.whole(), own) > 0.05,
-            "the frame does not paint its own appearance's card colour"
+            frame.share(frame.whole(), own) > 0.5 * card_area_share,
+            "the frame does not paint enough of its own appearance's card colour"
         );
         assert!(
             frame.share(frame.whole(), other) < 0.05,
