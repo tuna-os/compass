@@ -13,10 +13,13 @@ If no window opens
     sudo dnf install mesa-vulkan-drivers
   Then run ./compass.sh again.
 
-A keyboard shortcut
-  GNOME may ask whether Compass can set one. If it does not, add one under
-  Settings > Keyboard > View and Customize Shortcuts > Custom Shortcuts,
-  with this folder's compass.sh --toggle as the command.
+The keyboard shortcut
+  The first time it starts, GNOME shows "Add Keyboard Shortcuts" with Super+Space.
+  Press Add. Super+Space then opens and closes Compass. "Compass test build" also
+  appears among your apps, which GNOME needs before it offers a shortcut.
+  To change the key, open Settings > Apps > Compass test build.
+  If GNOME does not ask, add one under Settings > Keyboard > View and Customize
+  Shortcuts > Custom Shortcuts, with this folder's compass.sh --toggle as the command.
 
 Stop
   Run: ./compass.sh stop
@@ -33,7 +36,8 @@ What to know
   - Only for text: copied images and files do not show in clipboard history yet.
   - Windows cannot be minimized or quit from the window list yet.
   - It needs GNOME 50 or 51 for window switching and clipboard history.
-  - To remove it, delete this folder. Its data is in ~/.config/switchblade,
-    ~/.config/compass and ~/.local/share/compass.
+  - To remove it, delete this folder and
+    ~/.local/share/applications/org.tunaos.compass.TestBuild.desktop.
+    Its data is in ~/.config/switchblade, ~/.config/compass and ~/.local/share/compass.
 
 If something goes wrong, send compass.log from this folder.

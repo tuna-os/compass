@@ -1,8 +1,9 @@
 // Types into the GNOME session as a keyboard would, through Mutter's remote desktop service.
-// Each argument is typed in turn; "Return" and "Escape" press that key.
+// Each argument is typed in turn; "Return" and "Escape" press that key, and "super+space" presses a
+// shortcut.
 const {Gio, GLib} = imports.gi;
 
-const NAMED = {Return: 0xff0d, Escape: 0xff1b, Tab: 0xff09, space: 0x20, super: 0xffeb, alt: 0xffe9};
+const NAMED = {Return: 0xff0d, Escape: 0xff1b, space: 0x20, super: 0xffeb};
 const call = (path, iface, method, params) => Gio.DBus.session.call_sync(
     'org.gnome.Mutter.RemoteDesktop', path, iface, method, params, null,
     Gio.DBusCallFlags.NONE, -1, null);
@@ -20,7 +21,7 @@ if (ARGV[0] === '--hold') {
     new GLib.MainLoop(null, false).run();
 }
 for (const word of ARGV) {
-    // "super+space" holds the first keys down while it presses the last.
+    // A shortcut holds the first keys down while it presses the last.
     if (word.length > 1 && word.includes('+')) {
         const chord = word.split('+').map(name => NAMED[name] ?? name.codePointAt(0));
         for (const down of [true, false]) {

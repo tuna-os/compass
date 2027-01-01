@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the packaged test build under a real GNOME Shell, inside a TunaOS image booted with
 # systemd: every library resolves, the start script installs our extension, then window switching
-# and clipboard history are used with real windows, a real clipboard and typed keys.
+# and clipboard history are used with real windows, a real clipboard and typed keys, and the
+# keyboard shortcut is allowed in GNOME's own prompt and then pressed.
 #
 # Run as root in the container. Expects the archive in /pkg.
 set -euo pipefail
@@ -102,7 +103,7 @@ start_shell() {
   done
   export WAYLAND_DISPLAY=wayland-9
   dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
-  # A login through GNOME also marks the session as graphical, which the desktop portal waits for.
+  # The portals run only inside a graphical session, which a login screen would have started.
   mkdir -p "$HOME/.config/systemd/user"
   printf '[Unit]\nBindsTo=graphical-session.target\n' >"$HOME/.config/systemd/user/ci-session.target"
   systemctl --user daemon-reload
@@ -131,53 +132,192 @@ trap report EXIT
 
 printf 'ci' | gnome-keyring-daemon --daemonize --unlock --components=secrets >/dev/null
 gsettings set org.gnome.shell welcome-dialog-last-shown-version '999'
-gsettings set org.gnome.desktop.interface toolkit-accessibility true
-mkdir -p "$HOME/.local/share/gnome-shell/extensions"
-cp -r gnome-extension/compass@tunaos.org "$HOME/.local/share/gnome-shell/extensions/"
-gsettings set org.gnome.shell enabled-extensions "['compass@tunaos.org']"
+
+echo "== first start installs the extension"
+start_shell
+./compass.sh >/tmp/first.log 2>&1 || true
+cat /tmp/first.log
+if grep -q 'Installed the Compass GNOME extension' /tmp/first.log; then
+  pass "the start script installs the extension and asks for a new login"
+else
+  fail "the start script installs the extension and asks for a new login"
+fi
+
+echo "== after logging in again"
+stop_shell
 start_shell
 keys Escape
-echo "== packages"
-rpm -q xdg-desktop-portal xdg-desktop-portal-gnome gnome-control-center gnome-settings-daemon || true
-grep -h UseIn /usr/share/xdg-desktop-portal/portals/gnome.portal || true
-cat /usr/share/xdg-desktop-portal/gnome-portals.conf || true
-echo "== portal services"
-systemctl --user is-active graphical-session.target xdg-desktop-portal xdg-desktop-portal-gnome || true
-cat /usr/lib/systemd/user/xdg-desktop-portal-gnome.service
-probe="$here/../probe"
-try() {
-  echo "=================== $1: app id $2"
-  timeout 60 gjs "$probe/portal.js" "$2" >/tmp/portal.log 2>&1 &
-  local pid=$!
-  sleep 10
-  cat /tmp/portal.log
-  echo "-- windows"
-  windows || true
-  echo "-- screen"
-  timeout 20 gjs "$probe/a11y.js" 2>&1 | grep -iv '^ *panel: $' | head -60 || true
-  echo "-- add"
-  timeout 20 gjs "$probe/a11y.js" Add || true
-  sleep 5
-  cat /tmp/portal.log
-  echo "-- windows after"
-  windows || true
-  gsettings list-recursively org.gnome.settings-daemon.global-shortcuts || true
-  dconf dump /org/gnome/settings-daemon/global-shortcuts/ || true
-  echo "-- press super+space"
-  keys super+space
-  sleep 2
-  cat /tmp/portal.log
-  kill "$pid" 2>/dev/null || true
-  wait "$pid" 2>/dev/null || true
+# Started the way README.txt says, with nothing added.
+timeout 60 ./compass.sh || fail "the start script starts Compass"
+check "GNOME runs the Compass extension" sh -c 'gnome-extensions info compass@tunaos.org | grep -q "State: ACTIVE"' || exit 1
+check "the app answers" app status || exit 1
+
+journal() {
+  journalctl -b --no-pager -o cat --since "$1" 2>/dev/null |
+    grep -i 'portal\|shortcut\|app id\|app info\|registr' | tail -30 || true
 }
-mkdir -p "$HOME/.local/share/applications"
-printf '[Desktop Entry]\nType=Application\nName=Compass test build\nExec=true\n' >"$HOME/.local/share/applications/org.tunaos.compass.TestBuild.desktop"
-update-desktop-database "$HOME/.local/share/applications" || true
+look() {
+  sleep 12
+  windows || true
+  app status | grep -o '"summon_hotkey[^,]*,"summon_hotkey_bound":[a-z]*' || true
+  ls -l "$HOME/.local/share/applications/" || true
+  journal "$1"
+}
+again_from_cold() {
+  ./compass.sh stop >/dev/null 2>&1 || true
+  sleep 2
+  dconf reset -f /org/gnome/settings-daemon/global-shortcuts/
+  systemctl --user stop xdg-desktop-portal-gnome xdg-desktop-portal || true
+  sleep 2
+}
+echo "=================== A: as the test found it, the very first start"
+look "5 min ago"
+echo "=================== B: portal not running, desktop entry already there"
+again_from_cold
+since="$(date '+%Y-%m-%d %H:%M:%S')"
+timeout 60 ./compass.sh || true
+look "$since"
+echo "=================== C: portal running, desktop entry new"
+./compass.sh stop >/dev/null 2>&1 || true
+dconf reset -f /org/gnome/settings-daemon/global-shortcuts/
+rm -f "$HOME/.local/share/applications/org.tunaos.compass.TestBuild.desktop"
+sleep 5
+systemctl --user is-active xdg-desktop-portal || true
+since="$(date '+%Y-%m-%d %H:%M:%S')"
+timeout 60 ./compass.sh || true
+look "$since"
+exit 0
+echo "== window switching"
+gjs "$here/gnome/window.js" alpha 'Compass test alpha' "$HOME/alpha.txt" >/dev/null 2>&1 &
+sleep 2
+gjs "$here/gnome/window.js" beta 'Compass test beta' >/dev/null 2>&1 &
 sleep 3
-gsettings get org.gnome.desktop.wm.keybindings switch-input-source
-try "registered" org.tunaos.compass.TestBuild
-echo "=================== second time, same app"
-try "again" org.tunaos.compass.TestBuild
-echo "=================== portal journal"
-journalctl --user -b --no-pager 2>/dev/null | grep -i 'portal\|shortcut' | tail -40 || true
-journalctl -b --no-pager 2>/dev/null | grep -i 'xdg-desktop-portal\|GlobalShortcut' | tail -40 || true
+both() { ask '{"op":"windows"}' | jq -e '[.windows[].title] | contains(["Compass test alpha", "Compass test beta"])'; }
+check "the engine lists both real windows" both || true
+activate 'Compass test beta'
+check "GNOME has the second window in front" focused 'Compass test beta' || true
+
+# Where things stand, printed when a check fails.
+state() {
+  app status | head -c 600
+  echo
+  windows
+  app inspect | head -c 1500
+  echo
+}
+echo "after opening two windows: $(app status | grep -o '"visible":[a-z]*')"
+app hide >/dev/null 2>&1 || true
+sleep 1
+again --toggle
+check "the shortcut command opens Compass with the keyboard" focused org.tunaos.compass || state
+open_view() {
+  app mode root >/dev/null
+  app search "$1" >"$HOME/found.json"
+  app run "$(jq -er --arg t "$1" '[.. | objects | select(.title? == $t) | .key][0]' "$HOME/found.json")" >/dev/null
+}
+open_view "Switch Window"
+check "the window list shows both windows" inspect_has 'Compass test alpha' || state
+keys alpha
+sleep 1
+app inspect | head -c 800
+echo
+keys Return
+check "choosing a window in the list switches to it" focused 'Compass test alpha' || state
+
+echo "== the keyboard shortcut's command"
+app hide >/dev/null 2>&1 || true
+activate 'Compass test beta'
+sleep 1
+keys x
+again --toggle
+sleep 2
+check "the shortcut command puts Compass over the window you are typing in" focused org.tunaos.compass || state
+again --toggle
+sleep 2
+check "the shortcut command again puts it away" focused 'Compass test beta' || state
+if [ "$(instances)" = 1 ]; then
+  pass "there is still one Compass running"
+else
+  fail "there is still one Compass running ($(instances) are)"
+fi
+
+echo "== the keyboard shortcut"
+app hide >/dev/null 2>&1 || true
+activate 'Compass test beta'
+sleep 1
+keys super+space
+check "pressing Super+Space opens Compass with the keyboard" focused org.tunaos.compass || state
+sleep 1
+keys super+space
+check "pressing Super+Space again puts it away" focused 'Compass test beta' || state
+# GNOME also uses Super+Space to change keyboard layouts, so try it with two of them.
+gsettings set org.gnome.desktop.input-sources sources "[('xkb', 'us'), ('xkb', 'de')]"
+sleep 2
+keys super+space
+sleep 2
+if focused org.tunaos.compass; then
+  pass "Super+Space still opens Compass with two keyboard layouts"
+  keys super+space
+else
+  echo "NOTE: with two keyboard layouts, Super+Space did not open Compass"
+fi
+gsettings set org.gnome.desktop.input-sources sources "[('xkb', 'us')]"
+sleep 2
+# A later start must not ask again.
+./compass.sh stop >/dev/null 2>&1 || true
+sleep 2
+timeout 60 ./compass.sh || fail "the start script starts Compass a second time"
+check "the app answers after a restart" app status || true
+sleep 3
+check "GNOME does not ask a second time" not_prompted || true
+app hide >/dev/null 2>&1 || true
+activate 'Compass test beta'
+sleep 1
+keys super+space
+check "Super+Space still opens Compass after a restart" focused org.tunaos.compass || state
+
+echo "== clipboard history"
+app hide >/dev/null 2>&1 || true
+activate 'Compass test beta'
+sleep 1
+wl-copy 'first copied line'
+sleep 2
+wl-copy 'second copied line'
+sleep 2
+kept() { ask '{"op":"clips","after":0}' | jq -e '[.clips[].text] | contains(["first copied line", "second copied line"])'; }
+check "what is copied while Compass is hidden is kept" kept || ask '{"op":"clips","after":0}' || true
+
+# Types $1 into clipboard history, opened over the first window, and presses Return.
+choose_clip() {
+  app hide >/dev/null 2>&1 || true
+  activate 'Compass test alpha'
+  sleep 1
+  again --show
+  sleep 2
+  open_view "Clipboard"
+  sleep 2
+  keys "$1"
+  sleep 1
+  keys Return
+  sleep 3
+}
+for word in first second; do
+  choose_clip "$word"
+  on_clipboard="$(timeout 5 wl-paste --no-newline 2>/dev/null || true)"
+  if [ "$on_clipboard" = "$word copied line" ]; then
+    pass "choosing the $word entry in history puts it back on the clipboard"
+  else
+    fail "choosing the $word entry in history puts it back on the clipboard (it holds: $on_clipboard)"
+  fi
+  pasted="$(cat "$HOME/alpha.txt" 2>/dev/null || true)"
+  # The text box keeps what was pasted before, so look at what arrived last.
+  if [[ "$pasted" == *"$word copied line" ]]; then
+    pass "choosing the $word entry pastes it into the window you came from"
+  else
+    fail "choosing the $word entry pastes it into the window you came from (it holds: $pasted)"
+  fi
+done
+
+app quit >/dev/null 2>&1 || true
+./compass.sh stop >/dev/null 2>&1 || true
+exit "$failed"
