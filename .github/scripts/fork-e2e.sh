@@ -23,23 +23,67 @@ done
 
 echo "== The app socket runs the extension and its action"
 ask() { printf '%s\n' "$1" | socat -t 10 - "UNIX-CONNECT:$appsock"; }
+# The first view of session $1 that satisfies the jq filter $2.
+view_when() {
+  local now=''
+  for _ in $(seq 1 30); do
+    now=$(ask "{\"op\":\"view\",\"session\":$1}")
+    jq -e "$2" <<<"$now" >/dev/null && break
+    sleep 1
+  done
+  echo "$now"
+}
+file_when_there() {
+  for _ in $(seq 1 30); do
+    test -f "$1" && return
+    sleep 1
+  done
+  return 1
+}
 session=$(ask '{"op":"run","id":"@someone/hello:show"}' | tee /dev/stderr | jq -e .session)
-view=''
-for _ in $(seq 1 30); do
-  view=$(ask "{\"op\":\"view\",\"session\":$session}")
-  jq -e '.view.sections[0].items[0]' <<<"$view" >/dev/null && break
-  sleep 1
-done
+view=$(view_when "$session" '.view.sections[0].items[0]')
 echo "$view"
 jq -e '.view.sections[0].items[0].title == "hello from the extension"' <<<"$view"
 handler=$(jq -er '.view.sections[0].items[0].actions[0].id' <<<"$view")
 ask "{\"op\":\"event\",\"session\":$session,\"handler\":\"$handler\"}"
-for _ in $(seq 1 30); do
-  test -f "$ext/acted.txt" && break
-  sleep 1
-done
+file_when_there "$ext/acted.txt"
 test "$(cat "$ext/acted.txt")" = acted
 ask "{\"op\":\"close\",\"session\":$session}"
+
+echo "== A detail"
+session=$(ask '{"op":"run","id":"@someone/hello:read"}' | jq -e .session)
+view=$(view_when "$session" '.view.markdown')
+echo "$view"
+jq -e '.view.kind == "detail" and .view.markdown == "A detail from the extension"' <<<"$view"
+ask "{\"op\":\"close\",\"session\":$session}"
+
+echo "== A grid"
+session=$(ask '{"op":"run","id":"@someone/hello:tiles"}' | jq -e .session)
+view=$(view_when "$session" '.view.items[0]')
+echo "$view"
+jq -e '.view.kind == "grid" and .view.columns == 4 and .view.items[0].title == "a blue tile"' <<<"$view"
+ask "{\"op\":\"close\",\"session\":$session}"
+
+echo "== A form, filled in and sent"
+session=$(ask '{"op":"run","id":"@someone/hello:compose"}' | jq -e .session)
+view=$(view_when "$session" '.view.fields[0]')
+echo "$view"
+jq -e '[.view.fields[].input] == ["text", "checkbox"]' <<<"$view"
+handler=$(jq -er '.view.actions[0].id' <<<"$view")
+ask "{\"op\":\"submit\",\"session\":$session,\"handler\":\"$handler\",\"values\":[{\"id\":\"who\",\"text\":\"Ada\"},{\"id\":\"loud\",\"checked\":true}]}"
+file_when_there "$ext/submitted.json"
+cat "$ext/submitted.json"
+echo
+jq -e '.who == "Ada" and .loud == true' "$ext/submitted.json"
+ask "{\"op\":\"close\",\"session\":$session}"
+
+echo "== A command that asks for its argument first"
+asked=$(ask '{"op":"run","id":"@someone/hello:greet"}')
+echo "$asked"
+jq -e '.needs == "arguments" and .view.fields[0].id == "name"' <<<"$asked"
+ask '{"op":"run","id":"@someone/hello:greet","values":[{"id":"name","text":"Ada"}]}'
+file_when_there "$ext/greeted.txt"
+test "$(cat "$ext/greeted.txt")" = 'hi Ada'
 
 echo "== The app lists the engine's commands"
 "$engine" cmd ls --switchblade-pack >"$pack"
@@ -59,20 +103,30 @@ done
 "$app" ctl --socket "$ctl" search "browse fonts" | tee "$HOME/search.json"
 grep -q '"title":"Browse Fonts"' "$HOME/search.json"
 
-echo "== The app draws the extension's list"
-"$app" ctl --socket "$ctl" search "show greeting" | tee "$HOME/greeting.json"
-key=$(jq -er '[.. | objects | select(.title? == "Show Greeting") | .key][0]' "$HOME/greeting.json")
-"$app" ctl --socket "$ctl" show
-"$app" ctl --socket "$ctl" run "$key"
-for _ in $(seq 1 30); do
-  "$app" ctl --socket "$ctl" inspect >"$HOME/inspect.json"
-  grep -q 'hello from the extension' "$HOME/inspect.json" && break
-  sleep 1
-done
-"$app" ctl --socket "$ctl" screenshot "$screens/extension-list.png" || echo "no screenshot"
-head -c 6000 "$HOME/inspect.json"
-echo
-grep -q 'hello from the extension' "$HOME/inspect.json"
+# Opens the command titled $1 in the app and waits until the text $2 is on screen.
+draws() {
+  "$app" ctl --socket "$ctl" mode root >/dev/null
+  "$app" ctl --socket "$ctl" search "$1" >"$HOME/found.json"
+  local key
+  key=$(jq -er --arg title "$1" '[.. | objects | select(.title? == $title) | .key][0]' "$HOME/found.json")
+  "$app" ctl --socket "$ctl" show >/dev/null
+  "$app" ctl --socket "$ctl" run "$key"
+  for _ in $(seq 1 30); do
+    "$app" ctl --socket "$ctl" inspect >"$HOME/inspect.json"
+    grep -q "$2" "$HOME/inspect.json" && break
+    sleep 1
+  done
+  "$app" ctl --socket "$ctl" screenshot "$screens/$3.png" || echo "no screenshot"
+  head -c 6000 "$HOME/inspect.json"
+  echo
+  grep -q "$2" "$HOME/inspect.json"
+}
+
+echo "== The app draws the extension's list, detail, grid and form"
+draws "Show Greeting" "hello from the extension" list
+draws "Read Greeting" "Reading a greeting" detail
+draws "Greeting Tiles" "a blue tile" grid
+draws "Compose Greeting" "Who to greet" form
 
 "$app" ctl --socket "$ctl" quit
 wait "$app_pid"

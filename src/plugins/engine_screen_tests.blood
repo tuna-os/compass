@@ -19,7 +19,7 @@ test "an engine list is drawn as a plugin list with its actions" {
     let .Some(reply) = engine_reply_decode(text) else { assert false; return () }
     assert reply.version == 2
     let .Some(v) = reply.view else { assert false; return () }
-    let .List(list) = engine_list_view(v, reply.depth) else { assert false; return () }
+    let .List(list) = engine_view(v, reply.depth) else { assert false; return () }
     assert list.filter is .Host
     assert list.can_go_back
     assert list.placeholder == "Search…"
@@ -28,10 +28,31 @@ test "an engine list is drawn as a plugin list with its actions" {
     assert list.sections[0].items[0].actions[0].id == "h1"
 }
 
-test "a screen that is not a list says so" {
-    let .Some(reply) = engine_reply_decode("{\"version\":1,\"view\":{\"kind\":\"unsupported\",\"name\":\"grid\"}}") else { assert false; return () }
-    let .Some(v) = reply.view else { assert false; return () }
-    let .List(list) = engine_list_view(v, reply.depth) else { assert false; return () }
+priv fn engine_test_view(json: str) -> plugin.View {
+    let .Some(reply) = engine_reply_decode(json) else { return .None }
+    let .Some(v) = reply.view else { return .None }
+    engine_view(v, reply.depth)
+}
+
+test "an engine grid, detail and form are drawn as the plugin ones" {
+    let grid = engine_test_view("{\"view\":{\"kind\":\"grid\",\"columns\":3,\"items\":[{\"id\":\"a\",\"title\":\"A\"}]}}")
+    let .Grid(g) = grid else { assert false; return () }
+    assert g.columns == 3
+    assert g.items[0].title == "A"
+
+    let detail = engine_test_view("{\"view\":{\"kind\":\"detail\",\"markdown\":\"# Hi\",\"metadata\":[{\"row\":\"tags\",\"title\":\"T\",\"tags\":[\"x\"]},{\"row\":\"separator\"}]}}")
+    let .Detail(d) = detail else { assert false; return () }
+    assert d.markdown == "# Hi"
+    assert d.metadata.len() == 2
+
+    let form = engine_test_view("{\"view\":{\"kind\":\"form\",\"fields\":[{\"id\":\"n\",\"input\":\"text\",\"label\":\"Name\"},{\"id\":\"ok\",\"input\":\"checkbox\",\"checked\":true}],\"actions\":[{\"id\":\"h\",\"title\":\"Send\"}]}}")
+    let .Form(f) = form else { assert false; return () }
+    assert f.fields.len() == 2
+    assert f.submit_label == "Send"
+}
+
+test "a view the app does not know says so" {
+    let .List(list) = engine_test_view("{\"view\":{\"kind\":\"unsupported\",\"name\":\"unreadable\"}}") else { assert false; return () }
     assert list.empty is .Some(_)
     assert list.sections.len() == 0
 }

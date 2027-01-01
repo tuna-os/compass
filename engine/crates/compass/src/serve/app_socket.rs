@@ -11,8 +11,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use compass_extension_api::View;
-use compass_extension_api::action::{ActionItem, ActionPanel, ActionStyle, KeyModifier, Shortcut};
-use compass_extension_api::view::{ListItem, ListView};
 use compass_ipc::{ErrorKind, Request, Response};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -20,6 +18,7 @@ use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, Buf
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::RwLock;
 
+use super::app_screens::{self, Entered};
 use super::{EngineState, extensions, handle};
 
 /// The socket's file name, beside the engine socket.
@@ -31,8 +30,21 @@ const MAX_REQUEST: u64 = 1024 * 1024;
 #[derive(Debug, Deserialize, PartialEq)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Ask {
-    /// Run a command by its id.
-    Run { id: String },
+    /// Run a command by its id, with the arguments entered if it asked for them.
+    Run {
+        id: String,
+        #[serde(default)]
+        values: Option<Vec<Entered>>,
+    },
+    /// Keep the preferences entered for a command, then run it.
+    Preferences { id: String, values: Vec<Entered> },
+    /// Run a form's handler with what is in its fields.
+    Submit {
+        session: u64,
+        handler: String,
+        #[serde(default)]
+        values: Vec<Entered>,
+    },
     /// The view now, if it is newer than `after`. Answered at once.
     View {
         session: u64,
@@ -114,9 +126,21 @@ async fn answer(state: &Arc<RwLock<EngineState>>, stream: UnixStream) -> std::io
 
 async fn reply_to(state: &Arc<RwLock<EngineState>>, ask: Ask) -> Value {
     let request = match ask {
-        Ask::Run { id } => Request::RunExtensionCommand {
-            id,
-            arguments_json: None,
+        Ask::Run { id, values } => return run_reply(run_command(state, id, values).await),
+        Ask::Preferences { id, values } => {
+            return run_reply(save_preferences(state, id, &values).await);
+        }
+        Ask::Submit {
+            session,
+            handler,
+            values,
+        } => match current_form(state, session).await {
+            Some(form) => Request::ExtensionEvent {
+                session,
+                handler,
+                args_json: json!([app_screens::form_values(&form, &values)]).to_string(),
+            },
+            None => return json!({ "error": "That form is no longer on screen" }),
         },
         Ask::View { session, after } => {
             let held = Duration::ZERO;
@@ -150,22 +174,93 @@ async fn reply_to(state: &Arc<RwLock<EngineState>>, ask: Ask) -> Value {
     plain_reply(handle(state, request).await)
 }
 
-/// The answer to everything but a view.
-fn plain_reply(response: Response) -> Value {
+async fn run_command(
+    state: &Arc<RwLock<EngineState>>,
+    id: String,
+    values: Option<Vec<Entered>>,
+) -> Response {
+    let first = Request::RunExtensionCommand {
+        id: id.clone(),
+        arguments_json: None,
+    };
+    let response = handle(state, first).await;
+    match (response, values) {
+        (Response::ExtensionNeedsArguments { fields, .. }, Some(values)) => {
+            let arguments = Value::Object(app_screens::prompt_values(&fields, &values));
+            let again = Request::RunExtensionCommand {
+                id,
+                arguments_json: Some(arguments.to_string()),
+            };
+            handle(state, again).await
+        }
+        (response, _) => response,
+    }
+}
+
+async fn save_preferences(
+    state: &Arc<RwLock<EngineState>>,
+    id: String,
+    values: &[Entered],
+) -> Response {
+    // Asked again for the fields: what each is decides how its value is kept.
+    let response = run_command(state, id.clone(), None).await;
+    let Response::ExtensionNeedsPreferences { fields, .. } = response else {
+        return response;
+    };
+    let kept = Value::Object(app_screens::prompt_values(&fields, values));
+    let save = Request::SetExtensionPreferences {
+        id: id.clone(),
+        values_json: kept.to_string(),
+    };
+    match handle(state, save).await {
+        Response::Ack => run_command(state, id, None).await,
+        refused => refused,
+    }
+}
+
+async fn current_form(
+    state: &Arc<RwLock<EngineState>>,
+    session: u64,
+) -> Option<compass_extension_api::view::FormView> {
+    let now = extensions::extension_view_within(state, session, 0, Duration::ZERO).await;
+    let Response::ExtensionView {
+        view_json: Some(view),
+        ..
+    } = now
+    else {
+        return None;
+    };
+    match serde_json::from_str::<View>(&view) {
+        Ok(View::Form(form)) => Some(form),
+        _ => None,
+    }
+}
+
+/// The answer to running a command.
+fn run_reply(response: Response) -> Value {
     match response {
-        Response::ExtensionStarted { session } => json!({ "session": session }),
-        Response::Ack => json!({ "done": true }),
+        Response::ExtensionNeedsPreferences { title, fields } => json!({
+            "needs": "preferences",
+            "view": app_screens::prompt_screen(&title, &fields),
+        }),
+        Response::ExtensionNeedsArguments { title, fields } => json!({
+            "needs": "arguments",
+            "view": app_screens::prompt_screen(&title, &fields),
+        }),
         // Not an extension command: the app launches it the ordinary way.
         Response::Error(err) if err.kind == ErrorKind::BadRequest => {
             json!({ "fallback": true, "error": err.message })
         }
+        other => plain_reply(other),
+    }
+}
+
+/// The answer to everything but a run or a view.
+fn plain_reply(response: Response) -> Value {
+    match response {
+        Response::ExtensionStarted { session } => json!({ "session": session }),
+        Response::Ack => json!({ "done": true }),
         Response::Error(err) => json!({ "error": err.message }),
-        Response::ExtensionNeedsArguments { .. } => json!({
-            "error": "This command asks for arguments, which this app cannot show yet"
-        }),
-        Response::ExtensionNeedsPreferences { .. } => json!({
-            "error": "This command needs settings first, which this app cannot show yet"
-        }),
         _ => json!({ "error": "The engine gave an answer this app does not know" }),
     }
 }
@@ -182,7 +277,7 @@ fn view_reply(response: Response, after: u64) -> Value {
             toast,
         } => json!({
             "version": version,
-            "view": view_json.filter(|_| version > after).map(|view| screen(&view)),
+            "view": view_json.filter(|_| version > after).map(|view| app_screens::screen(&view)),
             "problem": problem,
             "ended": ended,
             "depth": depth,
@@ -202,180 +297,9 @@ fn view_reply(response: Response, after: u64) -> Value {
     }
 }
 
-/// An extension's view, as the fields the app draws.
-fn screen(view_json: &str) -> Value {
-    let kind = match serde_json::from_str::<View>(view_json) {
-        Ok(View::List(list)) => return list_screen(&list),
-        Ok(View::Grid(_)) => "grid",
-        Ok(View::Detail(_)) => "detail",
-        Ok(View::Form(_)) => "form",
-        Err(err) => {
-            tracing::warn!(error = %err, "an extension view could not be read");
-            "unreadable"
-        }
-    };
-    json!({ "kind": "unsupported", "name": kind })
-}
-
-fn list_screen(list: &ListView) -> Value {
-    let sections: Vec<Value> = list
-        .sections
-        .iter()
-        .enumerate()
-        .map(|(number, section)| {
-            let items: Vec<Value> = section
-                .items
-                .iter()
-                .enumerate()
-                .map(|(row, item)| list_item(item, number, row))
-                .collect();
-            json!({
-                "title": section.title.as_deref().unwrap_or_default(),
-                "items": items,
-            })
-        })
-        .collect();
-    // With no change handler there is nobody to ask, so the app filters.
-    let on_search = list
-        .search
-        .on_change
-        .as_ref()
-        .filter(|_| !list.search.host_filtering);
-    json!({
-        "kind": "list",
-        "title": list.navigation_title.as_deref().unwrap_or_default(),
-        "placeholder": list.search.placeholder.as_deref().unwrap_or_default(),
-        "loading": list.is_loading,
-        "on_search": on_search.map(|handler| handler.as_str()),
-        "show_detail": list.show_detail,
-        "empty": list.empty_state.as_ref().map(|empty| json!({
-            "title": empty.title,
-            "message": empty.description.as_deref().unwrap_or_default(),
-        })),
-        "sections": sections,
-        "actions": actions(list.actions.as_ref()),
-    })
-}
-
-fn list_item(item: &ListItem, section: usize, row: usize) -> Value {
-    let accessory: Vec<&str> = item
-        .accessories
-        .iter()
-        .filter_map(|accessory| accessory.text.as_deref().or(accessory.tag.as_deref()))
-        .collect();
-    let detail = item
-        .detail
-        .as_ref()
-        .and_then(|detail| detail.markdown.as_deref());
-    json!({
-        // The extension's own key keeps the selection across renders.
-        "id": item.key.clone().unwrap_or_else(|| format!("{section}:{row}")),
-        "title": item.title,
-        "subtitle": item.subtitle.as_deref().unwrap_or_default(),
-        "accessory": accessory.join("  "),
-        "keywords": item.keywords,
-        "detail": detail.unwrap_or_default(),
-        "actions": actions(item.actions.as_ref()),
-    })
-}
-
-/// A panel as one flat list; a submenu's entries carry its title.
-fn actions(panel: Option<&ActionPanel>) -> Vec<Value> {
-    let mut found = Vec::new();
-    for section in panel.iter().flat_map(|panel| &panel.sections) {
-        push_actions(&section.items, "", &mut found);
-    }
-    found
-}
-
-fn push_actions(items: &[ActionItem], prefix: &str, found: &mut Vec<Value>) {
-    for item in items {
-        match item {
-            ActionItem::Action(action) => found.push(json!({
-                // The handler is what running the action sends back.
-                "id": action.handler.as_str(),
-                "title": format!("{prefix}{}", action.title),
-                "shortcut": action.shortcut.as_ref().map(shortcut).unwrap_or_default(),
-                "destructive": action.style == ActionStyle::Destructive,
-            })),
-            ActionItem::Submenu(menu) => {
-                let prefix = format!("{prefix}{} › ", menu.title);
-                push_actions(&menu.items, &prefix, found);
-            }
-        }
-    }
-}
-
-/// A shortcut as the app writes one, such as `primary+shift+c`.
-fn shortcut(shortcut: &Shortcut) -> String {
-    let mut parts: Vec<&str> = shortcut
-        .modifiers
-        .iter()
-        .map(|modifier| match modifier {
-            KeyModifier::Cmd => "primary",
-            KeyModifier::Ctrl => "ctrl",
-            KeyModifier::Alt => "alt",
-            KeyModifier::Shift => "shift",
-            KeyModifier::Meta => "super",
-        })
-        .collect();
-    parts.push(shortcut.key.as_str());
-    parts.join("+")
-}
-
 #[cfg(test)]
 mod tests {
-    use compass_extension_api::action::{Action, ActionSection};
-    use compass_extension_api::view::{ListItem, ListSection};
-
     use super::*;
-
-    fn list_with(item: ListItem) -> View {
-        View::List(ListView {
-            sections: vec![ListSection {
-                items: vec![item],
-                ..ListSection::default()
-            }],
-            ..ListView::default()
-        })
-    }
-
-    #[test]
-    fn a_list_keeps_its_rows_and_actions() {
-        let panel = ActionPanel {
-            sections: vec![ActionSection {
-                items: vec![ActionItem::Action(
-                    Action::new("Act", "h1")
-                        .with_shortcut(Shortcut::new([KeyModifier::Cmd], "return")),
-                )],
-                ..ActionSection::default()
-            }],
-            ..ActionPanel::default()
-        };
-        let item = ListItem::new("hello").with_key("h").with_actions(panel);
-        let json = serde_json::to_string(&list_with(item)).unwrap();
-
-        let screen = screen(&json);
-
-        assert_eq!(screen["kind"], "list");
-        let row = &screen["sections"][0]["items"][0];
-        assert_eq!(row["id"], "h");
-        assert_eq!(row["title"], "hello");
-        assert_eq!(row["actions"][0]["id"], "h1");
-        assert_eq!(row["actions"][0]["title"], "Act");
-        assert_eq!(row["actions"][0]["shortcut"], "primary+return");
-    }
-
-    #[test]
-    fn a_row_without_a_key_is_named_by_its_place() {
-        let json = serde_json::to_string(&list_with(ListItem::new("hello"))).unwrap();
-        assert_eq!(screen(&json)["sections"][0]["items"][0]["id"], "0:0");
-    }
-
-    #[test]
-    fn what_cannot_be_read_is_said_to_be_unsupported() {
-        assert_eq!(screen("{}")["kind"], "unsupported");
-    }
 
     #[test]
     fn a_view_no_newer_than_the_app_has_is_not_sent_again() {

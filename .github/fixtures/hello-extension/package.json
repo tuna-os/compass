@@ -2,5 +2,16 @@
   "name": "hello",
   "title": "Hello",
   "author": "someone",
-  "commands": [{ "name": "show", "title": "Show Greeting", "mode": "view" }]
+  "commands": [
+    { "name": "show", "title": "Show Greeting", "mode": "view" },
+    { "name": "read", "title": "Read Greeting", "mode": "view" },
+    { "name": "tiles", "title": "Greeting Tiles", "mode": "view" },
+    { "name": "compose", "title": "Compose Greeting", "mode": "view" },
+    {
+      "name": "greet",
+      "title": "Greet Someone",
+      "mode": "no-view",
+      "arguments": [{ "name": "name", "type": "text", "placeholder": "Name", "required": true }]
+    }
+  ]
 }

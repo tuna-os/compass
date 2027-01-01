@@ -42,6 +42,7 @@ use crate::engine::Engine;
 
 mod agent;
 mod app_runtime;
+mod app_screens;
 mod app_socket;
 mod browser;
 mod calculator;

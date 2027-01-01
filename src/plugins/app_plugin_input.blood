@@ -2,6 +2,10 @@
 namespace switchblade
 
 priv fn app_plugin_submit_form(mut st: LauncherState, host: HostHandle, now_ns: u64) needs { AppServices, std.sys.Clock } {
+    if st.live.plugin.engine is .Some(_) {
+        app_engine_submit(mut st, now_ns)
+        return ()
+    }
     let fields: Vec<plugin.FieldEntry> = []
     if st.live.plugin.view is .Form(fv) {
         for f in fv.fields {

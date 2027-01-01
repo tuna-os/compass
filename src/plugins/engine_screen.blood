@@ -25,6 +25,10 @@ pub struct EngineSession {
     pub toast: str = ""
     /// A confirmation is on screen in place of the view.
     pub asking: bool = false
+    /// `"preferences"` or `"arguments"` while the engine waits for them before running
+    /// `command`; there is no session yet.
+    pub needs: str = ""
+    pub command: str = ""
 }
 
 @derive(std.Json)
@@ -37,6 +41,15 @@ pub struct EngineRequest {
     pub text: str = ""
     pub count: u64 = 0
     pub confirmed: bool = false
+    pub values: Option<Vec<EngineValue>> = .None
+}
+
+/// What is in one form field.
+@derive(std.Json)
+pub struct EngineValue {
+    pub id: str
+    pub text: str = ""
+    pub checked: bool = false
 }
 
 @derive(std.Json)
@@ -71,6 +84,35 @@ pub struct EngineEmpty {
 }
 
 @derive(std.Json)
+pub struct EngineOption {
+    pub value: str
+    pub label: str = ""
+}
+
+@derive(std.Json)
+pub struct EngineField {
+    pub id: str
+    /// `text`, `secret`, `textarea`, `checkbox` or `dropdown`.
+    pub input: str = "text"
+    pub label: str = ""
+    pub placeholder: str = ""
+    pub value: str = ""
+    pub checked: bool = false
+    pub error: str = ""
+    pub options: Vec<EngineOption> = []
+}
+
+@derive(std.Json)
+pub struct EngineMeta {
+    /// `label`, `link`, `tags` or `separator`.
+    pub row: str
+    pub title: str = ""
+    pub text: str = ""
+    pub url: str = ""
+    pub tags: Vec<str> = []
+}
+
+@derive(std.Json)
 pub struct EngineView {
     pub kind: str
     pub name: str = ""
@@ -82,6 +124,14 @@ pub struct EngineView {
     pub empty: Option<EngineEmpty>
     pub sections: Vec<EngineSection> = []
     pub actions: Vec<EngineAction> = []
+    /// A grid's tiles.
+    pub items: Vec<EngineItem> = []
+    pub columns: u8 = 5
+    /// A detail's text and the rows beside it.
+    pub markdown: str = ""
+    pub metadata: Vec<EngineMeta> = []
+    /// A form's inputs.
+    pub fields: Vec<EngineField> = []
 }
 
 @derive(std.Json)
@@ -103,6 +153,7 @@ pub struct EngineReply {
     pub session: Option<u64>
     pub done: bool = false
     pub fallback: bool = false
+    pub needs: Option<str>
     pub error: Option<str>
     pub version: u64 = 0
     pub view: Option<EngineView>
@@ -144,45 +195,178 @@ priv fn engine_actions(actions: Vec<EngineAction>) -> Vec<plugin.Action> {
     out
 }
 
-/// The list the plugin renderer draws for an engine view.
-pub fn engine_list_view(v: EngineView, depth: u64) -> plugin.View {
-    if v.kind != "list" {
-        return .List(plugin.ListView {
-            empty: .Some(plugin.EmptyState { title: "This screen isn't in the new app yet", message: "It is a ${v.name} screen, which only the old window draws." }),
-            can_go_back: depth > 1,
+priv fn engine_items(items: Vec<EngineItem>) -> Vec<plugin.ListItem> {
+    let out: Vec<plugin.ListItem> = []
+    for i in items {
+        out.push(plugin.ListItem {
+            id: i.id.clone(),
+            title: i.title.clone(),
+            subtitle: i.subtitle.clone(),
+            accessory: i.accessory.clone(),
+            keywords: i.keywords.clone(),
+            detail_md: i.detail.clone(),
+            actions: engine_actions(i.actions),
         })
     }
-    let sections: Vec<plugin.Section> = []
-    for s in v.sections {
-        let items: Vec<plugin.ListItem> = []
-        for i in s.items {
-            items.push(plugin.ListItem {
-                id: i.id.clone(),
-                title: i.title.clone(),
-                subtitle: i.subtitle.clone(),
-                accessory: i.accessory.clone(),
-                keywords: i.keywords.clone(),
-                detail_md: i.detail.clone(),
-                actions: engine_actions(i.actions),
-            })
-        }
-        sections.push(plugin.Section { title: s.title.clone(), items })
-    }
-    let empty: Option<plugin.EmptyState> = if v.empty is .Some(e) {
+    out
+}
+
+priv fn engine_empty(empty: Option<EngineEmpty>) -> Option<plugin.EmptyState> {
+    if empty is .Some(e) {
         .Some(plugin.EmptyState { title: e.title.clone(), message: e.message.clone() })
     } else {
         .None
     }
+}
+
+priv fn engine_list_view(v: EngineView, depth: u64) -> plugin.View {
+    let sections: Vec<plugin.Section> = []
+    for s in v.sections {
+        sections.push(plugin.Section { title: s.title.clone(), items: engine_items(s.items) })
+    }
     .List(plugin.ListView {
-        placeholder: if v.placeholder.len() > 0 { v.placeholder.clone() } else { "Search…" },
-        filter: if v.on_search is .Some(_) { plugin.FilterMode.Plugin } else { plugin.FilterMode.Host },
+        placeholder: engine_placeholder(v.placeholder),
+        filter: engine_filter(v.on_search),
         loading: v.loading,
         sections,
-        empty,
+        empty: engine_empty(v.empty),
         show_detail: v.show_detail,
         can_go_back: depth > 1,
         actions: engine_actions(v.actions),
     })
+}
+
+priv fn engine_placeholder(text: str) -> str {
+    if text.len() > 0 { text.clone() } else { "Search…" }
+}
+
+priv fn engine_filter(on_search: Option<str>) -> plugin.FilterMode {
+    if on_search is .Some(_) { plugin.FilterMode.Plugin } else { plugin.FilterMode.Host }
+}
+
+priv fn engine_grid_view(v: EngineView, depth: u64) -> plugin.View {
+    let items: Vec<plugin.GridItem> = []
+    for i in v.items {
+        items.push(plugin.GridItem {
+            id: i.id.clone(),
+            title: i.title.clone(),
+            subtitle: i.subtitle.clone(),
+            keywords: i.keywords.clone(),
+            actions: engine_actions(i.actions),
+        })
+    }
+    .Grid(plugin.GridView {
+        placeholder: engine_placeholder(v.placeholder),
+        filter: engine_filter(v.on_search),
+        loading: v.loading,
+        columns: v.columns,
+        items,
+        empty: engine_empty(v.empty),
+        can_go_back: depth > 1,
+        actions: engine_actions(v.actions),
+    })
+}
+
+priv fn engine_detail_view(v: EngineView, depth: u64) -> plugin.View {
+    let metadata: Vec<plugin.MetaRow> = []
+    for m in v.metadata {
+        let row: plugin.MetaRow = match m.row {
+            "label" => .Label { title: m.title.clone(), text: m.text.clone(), icon: "" },
+            "link" => .Link { title: m.title.clone(), text: m.text.clone(), url: m.url.clone() },
+            "tags" => .Tags { title: m.title.clone(), tags: m.tags.clone() },
+            _ => .Separator,
+        }
+        metadata.push(row)
+    }
+    .Detail(plugin.DetailView {
+        title: v.title.clone(),
+        loading: v.loading,
+        markdown: v.markdown.clone(),
+        metadata,
+        can_go_back: depth > 1,
+        actions: engine_actions(v.actions),
+    })
+}
+
+priv fn engine_field(f: EngineField) -> plugin.FormField {
+    match f.input {
+        "secret" => .Secret { id: f.id.clone(), label: f.label.clone(), placeholder: f.placeholder.clone(), error: f.error.clone() },
+        "textarea" => .TextArea { id: f.id.clone(), label: f.label.clone(), placeholder: f.placeholder.clone(), value: f.value.clone(), error: f.error.clone() },
+        "checkbox" => .Checkbox { id: f.id.clone(), label: f.label.clone(), value: f.checked, error: f.error.clone() },
+        "dropdown" => {
+            let options: Vec<plugin.ChoiceOption> = []
+            for o in f.options {
+                options.push(plugin.ChoiceOption { value: o.value.clone(), label: o.label.clone() })
+            }
+            .Dropdown { id: f.id.clone(), label: f.label.clone(), options, value: f.value.clone(), error: f.error.clone() }
+        }
+        _ => .Text { id: f.id.clone(), label: f.label.clone(), placeholder: f.placeholder.clone(), value: f.value.clone(), error: f.error.clone() },
+    }
+}
+
+priv fn engine_form_view(v: EngineView, depth: u64) -> plugin.View {
+    let fields: Vec<plugin.FormField> = []
+    for f in v.fields {
+        fields.push(engine_field(f.clone()))
+    }
+    let actions = engine_actions(v.actions)
+    // Enter submits with the form's first action, as in the old window.
+    let submit_label = if actions.len() > 0 { actions[0].title.clone() } else { "Submit" }
+    .Form(plugin.FormView {
+        title: v.title.clone(),
+        submit_label,
+        loading: v.loading,
+        fields,
+        can_go_back: depth > 1,
+        actions,
+    })
+}
+
+/// The view the plugin renderer draws for an engine view.
+pub fn engine_view(v: EngineView, depth: u64) -> plugin.View {
+    match v.kind {
+        "list" => engine_list_view(v, depth),
+        "grid" => engine_grid_view(v, depth),
+        "detail" => engine_detail_view(v, depth),
+        "form" => engine_form_view(v, depth),
+        _ => .List(plugin.ListView {
+            empty: .Some(plugin.EmptyState { title: "This screen can't be drawn", message: "The engine sent a ${v.name} view." }),
+            can_go_back: depth > 1,
+        }),
+    }
+}
+
+/// What is in each field of the form on screen.
+priv fn engine_form_values(ps: PluginState) -> Vec<EngineValue> {
+    let out: Vec<EngineValue> = []
+    let .Form(fv) = ps.view else { return out }
+    for f in fv.fields {
+        match f {
+            .Text { id, value, .. } | .TextArea { id, value, .. } => {
+                let text = match plugin_form_get_value(ps, id) {
+                    .Some(.Text(s)) => s
+                    _ => value.clone()
+                }
+                out.push(EngineValue { id: id.clone(), text })
+            }
+            .Secret { id, .. } => out.push(EngineValue { id: id.clone(), text: plugin_form_get_secret(ps, id) }),
+            .Checkbox { id, value, .. } => {
+                let checked = match plugin_form_get_value(ps, id) {
+                    .Some(.Bool(b)) => b
+                    _ => value
+                }
+                out.push(EngineValue { id: id.clone(), checked })
+            }
+            .Dropdown { id, value, .. } => {
+                let text = match plugin_form_get_value(ps, id) {
+                    .Some(.Choice(s)) => s
+                    _ => value.clone()
+                }
+                out.push(EngineValue { id: id.clone(), text })
+            }
+        }
+    }
+    out
 }
 
 /// An extension's confirmation, as two rows to choose between.
@@ -200,7 +384,33 @@ pub fn engine_alert_view(a: EngineAlert) -> plugin.View {
 /// End the engine session behind the plugin view, if any.
 priv fn app_engine_close(mut st: LauncherState) needs { ControlSocket } {
     let .Some(es) = std.mem.replace(mut st.live.plugin.engine, Option<EngineSession>.None) else { return () }
-    let _ = engine_ask(st.rt.engine_sock, EngineRequest { op: "close", session: es.session })
+    st.live.plugin.form_secrets.clear()
+    if es.needs.len() == 0 {
+        let _ = engine_ask(st.rt.engine_sock, EngineRequest { op: "close", session: es.session })
+    }
+}
+
+/// Show a new engine screen for `cmd`, on `session` or on the prompt for what it needs.
+priv fn app_engine_open(mut st: LauncherState, mut vs: LauncherViewState, host: HostHandle, cmd: ExtCmd, es: EngineSession, view: plugin.View, now_ns: u64) needs { AppServices, std.sys.Clock } {
+    app_engine_close(mut st)
+    app_plugin_close(mut st, host)
+    st.live.plugin = PluginState {
+        slug: ENGINE_PACK_SLUG,
+        title: cmd.title.clone(),
+        symbol: cmd.symbol.clone(),
+        tint: cmd.tint,
+        engine: .Some(es.clone()),
+    }
+    if st.mode is ViewMode.Plugin {
+        app_set_query_plain(mut st, "")
+    } else {
+        app_enter_mode(mut st, mut vs, host, ViewMode.Plugin)
+    }
+    st.selected = 0
+    st.scroll_y = 0.0
+    app_plugin_apply_view(mut st, view)
+    st.dirty = true
+    app_engine_poll(mut st, now_ns)
 }
 
 /// Open command `id` as an engine screen. False leaves it to the ordinary launch: there is no
@@ -217,27 +427,39 @@ priv fn app_engine_launch(mut st: LauncherState, mut vs: LauncherViewState, host
         app_set_toast(mut st, "Ran ${cmd.title}", now_ns)
         return true
     }
+    if reply.needs is .Some(needs) {
+        let .Some(v) = reply.view else { return false }
+        app_engine_open(mut st, mut vs, host, cmd, EngineSession { needs: needs.clone(), command: id.clone() }, engine_view(v, 1), now_ns)
+        return true
+    }
     let .Some(session) = reply.session else { return false }
-    app_engine_close(mut st)
-    app_plugin_close(mut st, host)
-    st.live.plugin = PluginState {
-        slug: ENGINE_PACK_SLUG,
-        title: cmd.title.clone(),
-        symbol: cmd.symbol.clone(),
-        tint: cmd.tint,
-        view: .List(plugin.ListView { loading: true }),
-        engine: .Some(EngineSession { session }),
-    }
-    if st.mode is ViewMode.Plugin {
-        app_set_query_plain(mut st, "")
-    } else {
-        app_enter_mode(mut st, mut vs, host, ViewMode.Plugin)
-    }
-    st.selected = 0
-    st.scroll_y = 0.0
-    st.dirty = true
-    app_engine_poll(mut st, now_ns)
+    app_engine_open(mut st, mut vs, host, cmd, EngineSession { session }, .List(plugin.ListView { loading: true }), now_ns)
     true
+}
+
+/// Send what was entered at a prompt, then show the command it was for.
+priv fn app_engine_answer_prompt(mut st: LauncherState, es: EngineSession, now_ns: u64) needs { ControlSocket, std.sys.Clock } {
+    let op = if es.needs == "preferences" { "preferences" } else { "run" }
+    let values = engine_form_values(st.live.plugin)
+    let .Some(reply) = engine_ask(st.rt.engine_sock, EngineRequest { op, id: es.command.clone(), values: .Some(values) }) else {
+        app_engine_fail(mut st, "Lost the connection to the Compass engine")
+        return ()
+    }
+    st.live.plugin.form_secrets.clear()
+    if reply.error is .Some(why) {
+        app_set_toast(mut st, why, now_ns)
+        st.live.plugin.engine = .Some(EngineSession { needs: es.needs.clone(), command: es.command.clone() })
+    } else if reply.needs is .Some(needs) {
+        // Something is still missing: show what the engine asks for now.
+        st.live.plugin.engine = .Some(EngineSession { needs: needs.clone(), command: es.command.clone() })
+        if reply.view is .Some(v) { app_plugin_apply_view(mut st, engine_view(v, 1)) }
+    } else if reply.session is .Some(session) {
+        st.live.plugin.engine = .Some(EngineSession { session })
+        app_plugin_apply_view(mut st, .List(plugin.ListView { loading: true }))
+        app_engine_poll(mut st, now_ns)
+    } else {
+        app_plugin_apply_view(mut st, .List(plugin.ListView { empty: .Some(plugin.EmptyState { title: "Done" }) }))
+    }
 }
 
 priv fn app_engine_fail(mut st: LauncherState, why: str) {
@@ -250,7 +472,7 @@ priv fn app_engine_fail(mut st: LauncherState, why: str) {
 priv fn app_engine_poll(mut st: LauncherState, now_ns: u64) needs { ControlSocket, std.sys.Clock } {
     let .Some(es) = std.mem.replace(mut st.live.plugin.engine, Option<EngineSession>.None) else { return () }
     let mono_ms = now_ns / 1_000_000
-    if mono_ms < es.next_poll_ms {
+    if es.needs.len() > 0 || mono_ms < es.next_poll_ms {
         st.live.plugin.engine = .Some(es)
         return ()
     }
@@ -278,7 +500,7 @@ priv fn app_engine_poll(mut st: LauncherState, now_ns: u64) needs { ControlSocke
     } else if reply.view is .Some(v) {
         es.asking = false
         es.on_search = v.on_search.clone() ?? ""
-        .Some(engine_list_view(v, reply.depth))
+        .Some(engine_view(v, reply.depth))
     } else {
         // The confirmation was answered elsewhere: ask for the view again.
         if es.asking {
@@ -306,10 +528,17 @@ priv fn app_engine_query(mut st: LauncherState, now_ns: u64) needs { ControlSock
 /// Run the action whose id is the extension's handler, or answer a confirmation.
 priv fn app_engine_action(mut st: LauncherState, action_id: str, now_ns: u64) needs { ControlSocket, std.sys.Clock } {
     let .Some(es) = std.mem.replace(mut st.live.plugin.engine, Option<EngineSession>.None) else { return () }
+    if es.needs.len() > 0 {
+        app_engine_answer_prompt(mut st, es, now_ns)
+        return ()
+    }
     let req = if action_id == ENGINE_ALERT_YES || action_id == ENGINE_ALERT_NO {
         es.asking = false
         es.version = 0
         EngineRequest { op: "alert", session: es.session, confirmed: action_id == ENGINE_ALERT_YES }
+    } else if st.live.plugin.view is .Form(_) {
+        // A form's action gets what is in the fields.
+        EngineRequest { op: "submit", session: es.session, handler: action_id.clone(), values: .Some(engine_form_values(st.live.plugin)) }
     } else {
         EngineRequest { op: "event", session: es.session, handler: action_id.clone() }
     }
@@ -320,6 +549,14 @@ priv fn app_engine_action(mut st: LauncherState, action_id: str, now_ns: u64) ne
         if r.error is .Some(why) { app_set_toast(mut st, why, now_ns) }
     }
     app_engine_poll(mut st, now_ns)
+}
+
+/// Enter on a form: its first action.
+priv fn app_engine_submit(mut st: LauncherState, now_ns: u64) needs { ControlSocket, std.sys.Clock } {
+    let .Form(fv) = st.live.plugin.view else { return () }
+    if fv.actions.len() == 0 { return () }
+    let action_id = fv.actions[0].id.clone()
+    app_engine_action(mut st, action_id, now_ns)
 }
 
 /// Escape on an engine screen: back one view, or end the command. True when it went back.
