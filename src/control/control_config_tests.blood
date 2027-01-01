@@ -780,14 +780,17 @@ test "live ctl config reset --all rejects summon hotkey conflicts and rolls back
                 std.os.remove_all(glass_path)?
                 assert host_write_config_text(home, "glass.tsv", GlassConfig.encode_tsv(st.panel.glass))
 
-                // Once free and writable, reset --all succeeds, saves auto, and activates Alt+Space.
+                // Once free and writable, reset --all succeeds, saves auto, and activates the default:
+                // Super+Space on Linux, Alt+Space on Windows.
+                let dflt = if platform.is_linux() { SummonHotkey.CtrlSpace } else { SummonHotkey.OptSpace }
+                let dflt_name = if platform.is_linux() { "super+space" } else { "alt+space" }
                 let ok = ctl_dispatch_live(mut st, mut vs, host, rst_all, 60)
                 assert ctl_response_is_ok(ok) && json_bool(cfg_test_data(ok), "changed", false)
                 assert ok.contains("\"summon_hotkey\"")
-                assert st.overrides.summon_hotkey == SummonHotkey.Auto && st.panel.active_summon_hotkey == SummonHotkey.OptSpace
+                assert st.overrides.summon_hotkey == SummonHotkey.Auto && st.panel.active_summon_hotkey == dflt
                 assert st.overrides.ui_scale == "default" && st.panel.glass.preset == GlassPreset.Dusk
                 assert json_str(cfg_test_data(ctl_dispatch_live(mut st, mut vs, host, cfg_test_get_req("summon_hotkey"), 70)), "value") == "auto"
-                assert json_str(cfg_test_data(ctl_dispatch_live(mut st, mut vs, host, ctl_op_req_json("status"), 75)), "summon_hotkey") == "alt+space"
+                assert json_str(cfg_test_data(ctl_dispatch_live(mut st, mut vs, host, ctl_op_req_json("status"), 75)), "summon_hotkey") == dflt_name
                 let disk_ok = load_override_store(home)
                 assert disk_ok.summon_hotkey == SummonHotkey.Auto && disk_ok.ui_scale == "default"
             }

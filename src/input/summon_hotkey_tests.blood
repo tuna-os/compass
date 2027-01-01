@@ -247,15 +247,15 @@ test "Linux summon hotkey parses, labels, registers with fallback, and reports u
         let host = HostHandle { raw: 0 }
         let opts = CliOptions {}
         let (def_hk, def_note) = register_preferred_hotkey(host, Platform.Linux, opts, SummonHotkey.Auto, false)
-        assert def_hk == SummonHotkey.OptSpace && def_note == "Alt+Space"
+        assert def_hk == SummonHotkey.CtrlSpace && def_note == "Super+Space"
 
         let (sup_hk, sup_note) = register_preferred_hotkey(host, Platform.Linux, opts, SummonHotkey.CtrlSpace, false)
         assert sup_hk == SummonHotkey.CtrlSpace && sup_note == "Super+Space"
 
-        // If Alt+Space is taken on X11, Auto falls back to Ctrl+Space.
+        // If Super+Space is taken on X11, Auto falls back to Ctrl+Space.
         provide { Input.Stub(InputStubConfig { summon: InputSummonPolicy.OnlyChord { keycode: KEYCODE_SPACE, mods: MOD_CMD } }) } {
             let (fb_hk, fb_note) = register_preferred_hotkey(host, Platform.Linux, opts, SummonHotkey.Auto, false)
-            assert fb_hk == SummonHotkey.CmdSpace && fb_note == "Ctrl+Space (Alt+Space taken)"
+            assert fb_hk == SummonHotkey.CmdSpace && fb_note == "Ctrl+Space (Super+Space taken)"
         }
 
         // If registration is unsupported (no GlobalShortcuts portal), report unavailable.
