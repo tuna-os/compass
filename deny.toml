@@ -1,8 +1,8 @@
 # cargo-deny: advisories, licences, bans and sources for the Rust workspace.
 # CI runs `cargo deny check` (rust.yaml, `deny` job). Run it locally the same way.
 #
-# An advisory that cannot be fixed by a lockfile bump goes in
-# [advisories].ignore with the reason and a link, never silently.
+# An advisory being carried goes in [advisories].ignore with its reason and a
+# link, never silently.
 
 [graph]
 # Linux is the only target (ADR-0007), on both architectures the Flatpak ships.
@@ -16,10 +16,8 @@ all-features = true
 unmaintained = "all"
 yanked = "warn"
 #
-# All but one of the ignored advisories are unmaintained notices. The exception
-# is RUSTSEC-2026-0733, a vulnerability (see its entry). None has a
-# semver-compatible release that a lockfile bump can reach, so each goes when the
-# crate that pulls it in moves on.
+# Most ignored advisories are unmaintained notices. The BOM panic is worked
+# around; vulnerabilities otherwise need a fix, not an ignore.
 ignore = [
   # ttf-parser: used directly by compass and by Iced's text stack (fontdb,
   # cosmic-text). Goes when Iced moves to skrifa.
@@ -62,8 +60,8 @@ multiple-versions = "warn"
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# Cargo.lock has no git sources. Add one here only with the reason.
-allow-git = []
+# Rune has no crates.io release; rune/Cargo.toml pins its git source by rev (ADR-0025).
+allow-git = ["https://github.com/anomalyco/rune"]
 
 [licenses]
 # The project is GPL-3.0-only, so everything here must be GPL-3.0 compatible.
@@ -94,5 +92,7 @@ confidence-threshold = 0.8
 # public domain under its blessing, and the bundled libtomcrypt is WTFPL.
 # Both are GPL-3.0 compatible. Scoped to this one crate, not to the graph.
 exceptions = [
+  # rune-text-fonts bundles fonts under OFL-1.1, which permits bundling with other software.
+  { crate = "rune-text-fonts", allow = ["OFL-1.1"] },
   { crate = "sqlcipher-src", allow = ["blessing", "WTFPL"] },
 ]
