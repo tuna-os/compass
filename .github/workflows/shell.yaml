@@ -203,6 +203,11 @@ jobs:
       - name: The headless spike bounds its probes and notices a dead compositor
         run: python3 scripts/tier2/spike-selftest.py
 
+      # And Tier 2's resident-window check on a binary, against a stub
+      # launcher: it must fail one with no live window (ADR-0025).
+      - name: The session check cannot pass without a live window
+        run: python3 scripts/tier2/session-selftest.py
+
       # What auto-release.yaml counts as shipped and how big a bump it makes:
       # checked on every PR rather than first at 04:00 on main.
       - name: The release decision still counts what ships
