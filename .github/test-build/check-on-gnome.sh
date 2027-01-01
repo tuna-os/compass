@@ -213,7 +213,6 @@ check "what is copied while Compass is hidden is kept" kept || ask '{"op":"clips
 
 # Types $1 into clipboard history, opened over the first window, and presses Return.
 choose_clip() {
-  rm -f "$HOME/alpha.txt"
   app hide >/dev/null 2>&1 || true
   activate 'Compass test alpha'
   sleep 1
@@ -235,7 +234,8 @@ for word in first second; do
     fail "choosing the $word entry in history puts it back on the clipboard (it holds: $on_clipboard)"
   fi
   pasted="$(cat "$HOME/alpha.txt" 2>/dev/null || true)"
-  if [ "$pasted" = "$word copied line" ]; then
+  # The text box keeps what was pasted before, so look at what arrived last.
+  if [[ "$pasted" == *"$word copied line" ]]; then
     pass "choosing the $word entry pastes it into the window you came from"
   else
     fail "choosing the $word entry pastes it into the window you came from (it holds: $pasted)"
