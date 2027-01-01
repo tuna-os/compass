@@ -58,7 +58,7 @@ priv fn windows_confirms_async(st: LauncherState) -> bool {
 /// Refresh a resumed live Switch Window view so windows closed while hidden are dropped promptly.
 priv fn app_windows_resume(mut st: LauncherState, host: HostHandle, now_s: i64) needs { AppServices } {
     let prev_sel = windows_selected_win(st.live.windows)
-    windows_refresh(mut st.live.windows, host, st.run_mode(), st.query, now_s)
+    app_windows_load(mut st, host, st.query, now_s)
     if st.overlay.actions.open
         && !windows_same_action_target(prev_sel, windows_selected_win(st.live.windows), st.platform.is_macos()) {
         app_close_stale_actions(mut st, host)
@@ -179,7 +179,7 @@ priv fn app_cmd_tab_step(mut st: LauncherState, mut vs: LauncherViewState, host:
         st.overlay.card = PanelCard.None
         st.selected = 0
         st.scroll_y = 0.0
-        windows_refresh(mut st.live.windows, host, st.run_mode(), "", now_epoch_s())
+        app_windows_load(mut st, host, "", now_epoch_s())
         // Live runs keep WINDOWS_SAME_APP_PENDING until the fresh scan lands so a warm cache from
         // the previous app never locks the filter or commits against the wrong app.
         if same_app && !st.live.windows.refresh_pending && st.live.windows.items.len() > 0 {
@@ -275,9 +275,14 @@ priv fn build_windows_view_actions(w: WindowsState, platform: Platform) -> Vec<R
         if platform.is_macos() {
             out.push(RowAction { keywords: "split tile side by side half left right pair", ..act_make(RowActionKind.WinPairCurrent, "Pair with Current", "rectangle.split.2x1", "⌘J") })
         }
-        out.push(act_make(RowActionKind.WinMinimize, if win.minimized { "Restore Window" } else { "Minimize Window" }, "minus.rectangle", "⌘M"))
+        // The engine can switch and close windows on Linux, and no more.
+        if !platform.is_linux() {
+            out.push(act_make(RowActionKind.WinMinimize, if win.minimized { "Restore Window" } else { "Minimize Window" }, "minus.rectangle", "⌘M"))
+        }
         out.push(act_make(RowActionKind.WinClose, "Close Window", "xmark", "⌘W"))
-        out.push(act_make(RowActionKind.WinQuitApp, "Quit ${win.app}", "power", "⌘Q"))
+        if !platform.is_linux() {
+            out.push(act_make(RowActionKind.WinQuitApp, "Quit ${win.app}", "power", "⌘Q"))
+        }
     }
     act_push_refresh(mut out, RowActionKind.WinRefresh, "Refresh Windows")
     out
@@ -285,13 +290,13 @@ priv fn build_windows_view_actions(w: WindowsState, platform: Platform) -> Vec<R
 
 priv fn app_exec_window_action(mut st: LauncherState, host: HostHandle, act: RowActionKind, now_ns: u64) needs { AppServices, std.sys.Clock } {
     if act is RowActionKind.WinRefresh {
-        windows_refresh(mut st.live.windows, host, st.run_mode(), st.query, now_epoch_s())
+        app_windows_load(mut st, host, st.query, now_epoch_s())
         st.dirty = true
     } else if windows_selected_win(st.live.windows) is .Some(win) {
         match act {
             RowActionKind.WinFocus => {
                 st.live.windows.cmd_tab_hold = false
-                if !host_window_focus(host, win.wid, win.pid) {
+                if !app_window_focus(st, host, win.wid, win.pid) {
                     app_notify_hud(mut st, host, "Couldn't focus window", AUDIO_TOAST_TTL_MS, now_ns)
                 } else {
                     app_hide(mut st, host)
@@ -300,7 +305,7 @@ priv fn app_exec_window_action(mut st: LauncherState, host: HostHandle, act: Row
             RowActionKind.WinPairCurrent => app_windows_pair_with_current(mut st, host, win, now_ns)
             RowActionKind.WinClose => {
                 let async_confirm = windows_confirms_async(st)
-                if !host_window_close(host, win.wid, win.pid) {
+                if !app_window_close(st, host, win.wid, win.pid) {
                     app_set_toast(mut st, "Couldn't close window", now_ns)
                     if async_confirm {
                         let _ = host_windows_request(host)

@@ -158,7 +158,7 @@ test "Linux builtin commands, programs, and fallback toasts have zero macOS leak
         SystemAction.SleepDisplays, SystemAction.ToggleSummonHotkey, SystemAction.RestoreSpotlightHotkey,
         SystemAction.ToggleDockIcon, SystemAction.ToggleMenuBarIcon, SystemAction.OpenAppIconStudio,
         SystemAction.OpenGlassSettings, SystemAction.OpenCamera,
-        SystemAction.OpenTabs, SystemAction.OpenWindows, SystemAction.OpenStorage, SystemAction.OpenMenuItems, SystemAction.SaveCurrentPage, SystemAction.OpenSchedule,
+        SystemAction.OpenTabs, SystemAction.OpenStorage, SystemAction.OpenMenuItems, SystemAction.SaveCurrentPage, SystemAction.OpenSchedule,
         SystemAction.EjectAllDisks, SystemAction.KeepAwake, SystemAction.ToggleHiddenFiles,
         SystemAction.ShowDesktop, SystemAction.HideOtherApps, SystemAction.UnhideAllApps,
         SystemAction.QuitFrontmostApp, SystemAction.RestartFrontmostApp, SystemAction.DismissNotifications,

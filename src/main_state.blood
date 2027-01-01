@@ -33,6 +33,11 @@ pub struct HostRuntimeState {
     pub engine_phase: EngineLinkPhase = .Unchecked
     pub engine_tries: u64 = 0
     pub engine_next_ms: u64 = 0
+    /// Unix milliseconds the clipboard history is caught up to with the engine's.
+    pub engine_clips_after: u64 = 0
+    pub engine_clips_loaded: bool = false
+    /// Whether history was recording at the last look.
+    pub engine_clips_recording: bool = true
     pub ctl_started: bool = false
     pub watching: bool = false
     pub idx_stale: bool = false

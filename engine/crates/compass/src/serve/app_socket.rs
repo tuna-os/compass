@@ -27,6 +27,10 @@ pub(super) const FILE_NAME: &str = "app.sock";
 /// The longest request read: a form's values are the largest thing sent.
 const MAX_REQUEST: u64 = 1024 * 1024;
 
+/// The most history entries looked through, and the most text sent, at once.
+const CLIP_LIMIT: u32 = 200;
+const CLIP_BYTES: usize = 1024 * 1024;
+
 #[derive(Debug, Deserialize, PartialEq)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Ask {
@@ -75,6 +79,23 @@ enum Ask {
     Pop { session: u64 },
     /// End the command.
     Close { session: u64 },
+    /// The open windows, for the app's switcher.
+    Windows,
+    /// Switch to a window, or close it.
+    Switch {
+        window: u32,
+        #[serde(default)]
+        close: bool,
+    },
+    /// The text copied since `after` (Unix milliseconds), for the app's history.
+    Clips {
+        #[serde(default)]
+        after: i64,
+    },
+    /// Drop the kept copies of `text`, which the app's history deleted.
+    ClipForget { text: String },
+    /// Drop the kept history, which the app cleared.
+    ClipsClear,
 }
 
 /// Serves `path` until the engine stops. A failure costs the app its
@@ -173,8 +194,115 @@ async fn reply_to(state: &Arc<RwLock<EngineState>>, ask: Ask) -> Value {
         Ask::Alert { session, confirmed } => Request::ExtensionAlertAnswer { session, confirmed },
         Ask::Pop { session } => Request::ExtensionPop { session },
         Ask::Close { session } => Request::CloseExtension { session },
+        Ask::Windows => return windows_reply(handle(state, Request::ListWindows).await),
+        Ask::Switch {
+            window: id,
+            close: false,
+        } => Request::ActivateWindow { id },
+        Ask::Switch {
+            window: id,
+            close: true,
+        } => Request::CloseWindow { id },
+        Ask::Clips { after } => return clips(state, after).await,
+        Ask::ClipForget { text } => return forget_clip(state, &text).await,
+        Ask::ClipsClear => Request::ClipboardRemoveAll,
     };
     plain_reply(handle(state, request).await)
+}
+
+/// The windows the switcher offers: every one but the app's own.
+fn windows_reply(response: Response) -> Value {
+    let Response::Windows { windows } = response else {
+        return plain_reply(response);
+    };
+    let rows: Vec<Value> = windows
+        .iter()
+        .filter(|window| !window.wm_class.eq_ignore_ascii_case(compass_ui::APP_ID))
+        .map(|window| {
+            json!({
+                "window": window.id,
+                "title": window.title,
+                "app": window.app_name.as_deref().unwrap_or(&window.wm_class),
+                "bundle": window.wm_class,
+                "pid": window.pid.unwrap_or(0),
+                "focused": window.focused,
+            })
+        })
+        .collect();
+    json!({ "windows": rows })
+}
+
+/// The newest history entries, as the engine lists them.
+async fn history(state: &Arc<RwLock<EngineState>>) -> Response {
+    let request = Request::ClipboardHistory {
+        query: String::new(),
+        limit: CLIP_LIMIT,
+    };
+    handle(state, request).await
+}
+
+/// The text of one history entry, or `None` for anything that is not plain text.
+async fn clip_text(state: &Arc<RwLock<EngineState>>, id: String) -> Option<String> {
+    let response = handle(state, Request::ClipboardContent { id }).await;
+    let Response::ClipboardContent { mime_type, data } = response else {
+        return None;
+    };
+    if mime_type.starts_with("text/html") {
+        return None;
+    }
+    String::from_utf8(data).ok()
+}
+
+fn holds_text(kind: compass_ipc::ClipboardKind) -> bool {
+    matches!(
+        kind,
+        compass_ipc::ClipboardKind::Text | compass_ipc::ClipboardKind::Link
+    )
+}
+
+/// The text and links copied after `after`, oldest first, and the time to ask
+/// after next.
+async fn clips(state: &Arc<RwLock<EngineState>>, after: i64) -> Value {
+    let mut entries = match history(state).await {
+        Response::ClipboardHistory { entries } => entries,
+        other => return plain_reply(other),
+    };
+    let latest = entries
+        .iter()
+        .fold(after, |latest, entry| latest.max(entry.updated_at));
+    entries.retain(|entry| entry.updated_at > after && holds_text(entry.kind));
+    // Newest first, so the size limit drops the oldest.
+    entries.sort_by_key(|entry| std::cmp::Reverse(entry.updated_at));
+    let mut clips = Vec::new();
+    let mut size = 0;
+    for entry in entries {
+        let Some(text) = clip_text(state, entry.id).await else {
+            continue;
+        };
+        if size + text.len() > CLIP_BYTES {
+            break;
+        }
+        size += text.len();
+        clips.push(json!({ "text": text, "at": entry.updated_at }));
+    }
+    clips.reverse();
+    json!({ "clips": clips, "latest": latest })
+}
+
+async fn forget_clip(state: &Arc<RwLock<EngineState>>, text: &str) -> Value {
+    let entries = match history(state).await {
+        Response::ClipboardHistory { entries } => entries,
+        other => return plain_reply(other),
+    };
+    for entry in entries.into_iter().filter(|entry| holds_text(entry.kind)) {
+        if clip_text(state, entry.id.clone()).await.as_deref() == Some(text) {
+            let response = handle(state, Request::ClipboardRemove { id: entry.id }).await;
+            if !matches!(response, Response::Ack) {
+                return plain_reply(response);
+            }
+        }
+    }
+    json!({ "done": true })
 }
 
 async fn run_command(
@@ -317,6 +445,46 @@ fn view_reply(response: Response, after: u64) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_switcher_and_history_requests_are_read() {
+        let ask = |line: &str| serde_json::from_str::<Ask>(line).expect("a request");
+        assert_eq!(ask(r#"{"op":"windows","id":""}"#), Ask::Windows);
+        assert_eq!(
+            ask(r#"{"op":"switch","window":7,"close":true}"#),
+            Ask::Switch {
+                window: 7,
+                close: true
+            }
+        );
+        assert_eq!(ask(r#"{"op":"clips","after":5}"#), Ask::Clips { after: 5 });
+        assert_eq!(
+            ask(r#"{"op":"clip_forget","text":"x"}"#),
+            Ask::ClipForget { text: "x".into() }
+        );
+        assert_eq!(ask(r#"{"op":"clips_clear"}"#), Ask::ClipsClear);
+    }
+
+    #[test]
+    fn the_switcher_leaves_out_the_app_itself() {
+        let window = |id, wm_class: &str| compass_ipc::WindowInfo {
+            id,
+            title: "t".into(),
+            wm_class: wm_class.into(),
+            app_name: None,
+            app_icon: None,
+            pid: None,
+            workspace: None,
+            focused: false,
+            can_close: true,
+        };
+        let reply = windows_reply(Response::Windows {
+            windows: vec![window(1, compass_ui::APP_ID), window(2, "firefox")],
+        });
+        assert_eq!(reply["windows"].as_array().map(Vec::len), Some(1));
+        assert_eq!(reply["windows"][0]["window"], 2);
+        assert_eq!(reply["windows"][0]["app"], "firefox");
+    }
 
     #[test]
     fn a_view_no_newer_than_the_app_has_is_not_sent_again() {

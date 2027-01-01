@@ -54,6 +54,27 @@ pub struct EngineRequest {
     pub count: u64 = 0
     pub confirmed: bool = false
     pub values: Option<Vec<EngineValue>> = .None
+    /// The window to switch to or close.
+    pub window: u64 = 0
+    pub close: bool = false
+}
+
+/// An open window, as the engine lists it.
+@derive(std.Json)
+pub struct EngineWindow {
+    pub window: u64
+    pub title: str = ""
+    pub app: str = ""
+    pub bundle: str = ""
+    pub pid: u64 = 0
+    pub focused: bool = false
+}
+
+/// Text the engine saw copied, and when in Unix milliseconds.
+@derive(std.Json)
+pub struct EngineClip {
+    pub text: str
+    pub at: u64 = 0
 }
 
 /// What is in one form field.
@@ -175,6 +196,10 @@ pub struct EngineReply {
     pub depth: u64 = 1
     pub alert: Option<EngineAlert>
     pub toast: Option<EngineToast>
+    pub windows: Vec<EngineWindow> = []
+    pub clips: Vec<EngineClip> = []
+    /// The newest history time, to ask for clips after next.
+    pub latest: u64 = 0
 }
 
 /// Where the engine listens for this app: `$COMPASS_APP_SOCKET`, else beside its own socket.

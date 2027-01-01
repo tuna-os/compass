@@ -13,15 +13,19 @@ use compass_ipc::CommandInfo;
 /// The longest command name Switchblade accepts.
 const NAME_MAX: usize = 64;
 
+/// Commands the app has screens of its own for.
+const IN_THE_APP: [&str; 2] = ["commands:clipboard-history", "commands:switch-windows"];
+
 /// The command pack for `commands`, with `program` as the `compass` to run.
 ///
-/// Applications are left out: the app lists those itself.
+/// Applications are left out: the app lists those itself, as it does clipboard
+/// history and window switching.
 #[must_use]
 pub fn render(commands: &[CommandInfo], program: &str) -> String {
     let mut pack = String::from("schema = 1\nslug = \"compass\"\ntitle = \"Compass\"\n");
     let mut taken = HashSet::new();
     for command in commands {
-        if command.id.starts_with("applications:") {
+        if command.id.starts_with("applications:") || IN_THE_APP.contains(&command.id.as_str()) {
             continue;
         }
         let title = if command.name.trim().is_empty() {
@@ -97,19 +101,23 @@ mod tests {
     }
 
     #[test]
-    fn a_command_launches_through_the_engine_and_applications_are_left_out() {
+    fn a_command_launches_through_the_engine_and_what_the_app_has_is_left_out() {
         let pack = render(
             &[
                 command("applications:firefox", "Firefox"),
                 command("commands:clipboard-history", "Clipboard History"),
+                command("commands:switch-windows", "Switch Windows"),
+                command("commands:browse-fonts", "Browse Fonts"),
             ],
             "/usr/bin/compass",
         );
         assert!(!pack.contains("firefox"));
-        assert!(pack.contains("name = \"commands-clipboard-history\"\n"));
-        assert!(pack.contains("title = \"Clipboard History\"\n"));
+        assert!(!pack.contains("Clipboard History"));
+        assert!(!pack.contains("Switch Windows"));
+        assert!(pack.contains("name = \"commands-browse-fonts\"\n"));
+        assert!(pack.contains("title = \"Browse Fonts\"\n"));
         assert!(pack.contains(
-            "argv = [\"/usr/bin/compass\", \"cmd\", \"launch\", \"commands:clipboard-history\"]\n"
+            "argv = [\"/usr/bin/compass\", \"cmd\", \"launch\", \"commands:browse-fonts\"]\n"
         ));
     }
 

@@ -189,9 +189,10 @@ priv fn deep_link_view_support(mode: ViewMode) -> PlatformSupport {
         | ViewMode.Processes | ViewMode.Weather | ViewMode.Chat | ViewMode.Widgets
         | ViewMode.Audio | ViewMode.Snippets | ViewMode.Quicklinks | ViewMode.Dictionary
         | ViewMode.Timers | ViewMode.CalcHistory | ViewMode.Settings | ViewMode.SystemMonitor
-        | ViewMode.Translate | ViewMode.Scratchpad | ViewMode.Onboarding | ViewMode.Speedtest | ViewMode.Plugin => PlatformSupport.All
+        | ViewMode.Translate | ViewMode.Scratchpad | ViewMode.Onboarding | ViewMode.Speedtest | ViewMode.Plugin
+        | ViewMode.Windows => PlatformSupport.All
         ViewMode.Camera | ViewMode.Schedule | ViewMode.Bluetooth | ViewMode.Tabs
-        | ViewMode.Windows | ViewMode.MenuItems | ViewMode.AppIcon | ViewMode.Contacts => PlatformSupport.MacAndWindows
+        | ViewMode.MenuItems | ViewMode.AppIcon | ViewMode.Contacts => PlatformSupport.MacAndWindows
         ViewMode.Storage | ViewMode.Uninstall => PlatformSupport.MacOnly
     }
 }

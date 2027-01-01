@@ -95,7 +95,7 @@ priv fn windows_empty_message(w: WindowsState, query: str) -> str {
     match w.status {
         WindowsStatus.Idle => "Open an application window to see it here",
         WindowsStatus.Loading => "Reading open windows",
-        WindowsStatus.Unsupported => "Window switching is currently available on macOS",
+        WindowsStatus.Unsupported => if w.problem.len() > 0 { w.problem.clone() } else { "Window switching isn't available here" },
         WindowsStatus.Ready => if query.len() > 0 { "Try another window title or app name" } else { "No open application windows found" },
     }
 }

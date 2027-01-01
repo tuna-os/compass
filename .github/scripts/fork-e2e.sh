@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Runs the engine and the new app together: search finds the engine's commands, and a sample
-# extension's list opens in the app. Run it inside dbus-run-session, with HOME,
+# Runs the engine and the new app together: search finds the engine's commands, a sample
+# extension's screens open in the app, and window switching and clipboard history work through a
+# stand-in for the GNOME Shell extension. Run it inside dbus-run-session, with HOME,
 # XDG_RUNTIME_DIR, XDG_DATA_HOME and SWITCHBLADE_HOME set to scratch directories.
 set -euo pipefail
 
@@ -20,6 +21,10 @@ export COMPASS_ENGINE_PROGRAM="$engine" COMPASS_EXTENSION_RUNTIME="$bin/runtime.
 Xvfb :99 -screen 0 1920x1080x24 &
 xvfb=$!
 sleep 2
+# The engine keeps its clipboard history under a key in the keyring.
+printf 'ci' | gnome-keyring-daemon --daemonize --unlock --components=secrets >/dev/null
+"$bin/mock_shell" >"$HOME/shell-calls.txt" &
+shell_pid=$!
 DISPLAY=:99 "$app" --background --socket "$ctl" &
 app_pid=$!
 
@@ -127,9 +132,31 @@ draws "Read Greeting" "Reading a greeting" detail
 draws "Greeting Tiles" "a blue tile" grid
 draws "Compose Greeting" "Who to greet" form
 
+echo "== The app lists and switches windows through the engine"
+ask '{"op":"windows"}' | tee /dev/stderr | jq -e '[.windows[].title] | index("A mock browser window") != null'
+draws "Switch Window" "A mock browser window" windows
+ask '{"op":"switch","window":1}' | jq -e .done
+for _ in $(seq 1 10); do
+  grep -q '^ActivateWindow 1$' "$HOME/shell-calls.txt" && break
+  sleep 1
+done
+grep -q '^ActivateWindow 1$' "$HOME/shell-calls.txt"
+
+echo "== The app shows what was copied while it was hidden"
+for _ in $(seq 1 30); do
+  ask '{"op":"clips","after":0}' >"$HOME/clips.json"
+  jq -e '[.clips[]?.text] | index("copied while the app was hidden") != null' "$HOME/clips.json" && break
+  sleep 1
+done
+cat "$HOME/clips.json"
+jq -e '[.clips[].text] | index("copied while the app was hidden") != null' "$HOME/clips.json"
+# The app catches up when it is next shown.
+"$app" ctl --socket "$ctl" hide >/dev/null
+draws "Clipboard History" "copied while the app was hidden" clipboard
+
 "$app" ctl --socket "$ctl" quit
 wait "$app_pid"
-kill "$xvfb"
+kill "$shell_pid" "$xvfb"
 # The engine is meant to outlive the app.
 "$engine" ping
 "$engine" shutdown

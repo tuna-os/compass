@@ -60,6 +60,7 @@ priv fn app_exec_clip_action(mut st: LauncherState, host: HostHandle, action: Ro
                 app_set_toast(mut st, CLIP_SAVE_FAILED_TOAST, now_ns)
                 return ()
             }
+            app_engine_clips_clear(st)
             app_unlink_evicted_clip_files(mut st)
             app_refresh_clip_keep(mut st, .None)
             st.selected = 0
@@ -150,12 +151,14 @@ priv fn app_exec_clip_action(mut st: LauncherState, host: HostHandle, action: Ro
         }
         RowActionKind.DeleteClip => {
             let prev = st.clipboard.clone()
+            let text = st.clipboard.items[ci].text.clone()
             if !ClipboardHistory.delete(mut st.clipboard, cid) { return () }
             if !app_save_clipboard(st) {
                 st.clipboard = prev
                 app_set_toast(mut st, CLIP_SAVE_FAILED_TOAST, now_ns)
                 return ()
             }
+            app_engine_clip_forget(st, text)
             app_unlink_evicted_clip_files(mut st)
             app_refresh_clip_keep(mut st, .None)
             app_clamp_clip_selection(mut st)

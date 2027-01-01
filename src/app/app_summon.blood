@@ -202,6 +202,7 @@ priv fn app_post_summon_refresh(mut st: LauncherState, mut vs: LauncherViewState
     let was_dirty = st.dirty
     let before = SummonFingerprint.capture(st)
     st.live.last_clip_poll_ns = now_ns
+    app_engine_clips_sync(mut st)
     app_poll_clipboard(mut st, host, mut clip_buf)
     if st.mode is ViewMode.Snippets { app_snippets_refresh_clip(mut st, host) }
     host_refresh_running_apps(mut st.catalog.cat)

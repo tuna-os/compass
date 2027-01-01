@@ -1,0 +1,138 @@
+/// GNOME gives an app no way to list windows, or to watch the clipboard while it is hidden. The
+/// Compass engine does both through its Shell extension, so on Linux the Switch Window list and
+/// the clipboard history's catch-up ask it over `app.sock`.
+namespace switchblade
+
+/// Where the history was last caught up to, in Unix milliseconds.
+priv const ENGINE_CLIPS_FILE: str = "engine-clips-at"
+
+priv fn engine_desktop(st: LauncherState) -> bool {
+    st.is_live() && st.platform.is_linux() && st.rt.engine_sock.len() > 0
+}
+
+priv fn engine_windows(reply: EngineReply) -> Vec<OpenWindow> {
+    let out: Vec<OpenWindow> = []
+    for w in reply.windows {
+        if out.len() >= WINDOWS_MAX_ITEMS { break () }
+        let app = w.app.clone()
+        let title = w.title.clone()
+        out.push(OpenWindow {
+            wid: w.window,
+            // Rows without a process are dropped elsewhere; the engine acts by window id.
+            pid: if w.pid > 0 { w.pid } else { 1 },
+            bundle: w.bundle.clone(),
+            app: app.clone(),
+            app_lower: idx_lower(app),
+            title: title.clone(),
+            title_lower: idx_lower(title),
+            frontmost_app: w.focused,
+            mru_rank: out.len(),
+        })
+    }
+    out
+}
+
+/// Refresh the Switch Window list from wherever this session can list windows.
+priv fn app_windows_load(mut st: LauncherState, host: HostHandle, query: str, now_s: i64) needs { AppServices } {
+    if !engine_desktop(st) {
+        windows_refresh(mut st.live.windows, host, st.run_mode(), query, now_s)
+        return ()
+    }
+    let sock = st.rt.engine_sock.clone()
+    let reply = engine_ask(sock, EngineRequest { op: "windows" })
+    let problem = match reply {
+        .Some(r) => r.error.clone() ?? "",
+        .None => "The Compass engine isn't answering",
+    }
+    st.live.windows.refresh_pending = false
+    st.live.windows.last_fetched_s = now_s
+    st.live.windows.problem = problem.clone()
+    if problem.len() > 0 {
+        st.live.windows.status = WindowsStatus.Unsupported
+        st.live.windows.items = []
+    } else if reply is .Some(r) {
+        st.live.windows.status = WindowsStatus.Ready
+        st.live.windows.items = engine_windows(r)
+    }
+    st.live.windows.filtered = windows_filter(st.live.windows.items, query, st.live.windows.same_app_pid)
+    if st.live.windows.selected >= st.live.windows.filtered.len() { st.live.windows.selected = 0 }
+}
+
+/// Switch to window `wid`, or close it.
+priv fn engine_switch(sock: str, wid: u64, close: bool) -> bool needs { ControlSocket } {
+    match engine_ask(sock, EngineRequest { op: "switch", window: wid, close }) {
+        .Some(reply) => reply.done,
+        .None => false,
+    }
+}
+
+priv fn app_window_focus(st: LauncherState, host: HostHandle, wid: u64, pid: u64) -> bool needs { AppServices } {
+    if !engine_desktop(st) { return host_window_focus(host, wid, pid) }
+    let sock = st.rt.engine_sock.clone()
+    engine_switch(sock, wid, false)
+}
+
+priv fn app_window_close(st: LauncherState, host: HostHandle, wid: u64, pid: u64) -> bool needs { AppServices } {
+    if !engine_desktop(st) { return host_window_close(host, wid, pid) }
+    let sock = st.rt.engine_sock.clone()
+    engine_switch(sock, wid, true)
+}
+
+priv fn app_engine_clips_mark(mut st: LauncherState, at_ms: u64) needs { Store, std.sys.Fs } {
+    if at_ms <= st.rt.engine_clips_after { return () }
+    st.rt.engine_clips_after = at_ms
+    if !host_write_private_config(st.home, ENGINE_CLIPS_FILE, "$at_ms") {
+        host_log(mut st.logs, "switchblade: could not save how far the clipboard history was read")
+    }
+}
+
+priv fn app_engine_clips_load(mut st: LauncherState) needs { std.sys.Fs } {
+    if st.rt.engine_clips_loaded { return () }
+    st.rt.engine_clips_loaded = true
+    let text = host_read_config_text(st.home, ENGINE_CLIPS_FILE)
+    st.rt.engine_clips_after = std.num.parse_u64(std.text.trim(text)) ?? 0
+}
+
+/// Pausing or resuming history moves the mark to now, so nothing copied while paused is read later.
+priv fn app_engine_clips_tick(mut st: LauncherState) needs { Store, std.sys.Fs, std.sys.Clock } {
+    if !engine_desktop(st) || st.clipboard.recording == st.rt.engine_clips_recording { return () }
+    st.rt.engine_clips_recording = st.clipboard.recording
+    app_engine_clips_load(mut st)
+    app_engine_clips_mark(mut st, now_epoch_ms().to_u64())
+}
+
+/// Record what was copied while the app was not watching, which on GNOME only the engine sees.
+priv fn app_engine_clips_sync(mut st: LauncherState) needs { AppServices, std.sys.Fs, std.sys.Clock } {
+    if !engine_desktop(st) || !st.clipboard.recording || st.clipboard.read_failed { return () }
+    app_engine_clips_load(mut st)
+    let sock = st.rt.engine_sock.clone()
+    let reply = engine_ask(sock, EngineRequest { op: "clips", after: st.rt.engine_clips_after }) ?? return ()
+    if reply.error is .Some { return () }
+    let keep = app_selected_clip_id(st)
+    let added = false
+    for clip in reply.clips {
+        if clip_should_skip_text(st.overrides, clip.text) { continue }
+        if ClipboardHistory.record(mut st.clipboard, clip.text.clone(), (clip.at / 1000).to_i64()) {
+            added = true
+        }
+    }
+    if added {
+        app_after_clip_recorded(mut st, keep)
+        st.dirty = true
+    }
+    app_engine_clips_mark(mut st, reply.latest)
+}
+
+/// Drop the engine's copy of a clip the history deleted.
+priv fn app_engine_clip_forget(st: LauncherState, text: str) needs { ControlSocket } {
+    if !engine_desktop(st) || text.len() == 0 { return () }
+    let sock = st.rt.engine_sock.clone()
+    let _ = engine_ask(sock, EngineRequest { op: "clip_forget", text: text.clone() })
+}
+
+/// Drop the engine's history when this one is cleared.
+priv fn app_engine_clips_clear(st: LauncherState) needs { ControlSocket } {
+    if !engine_desktop(st) { return () }
+    let sock = st.rt.engine_sock.clone()
+    let _ = engine_ask(sock, EngineRequest { op: "clips_clear" })
+}

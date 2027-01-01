@@ -359,7 +359,7 @@ priv fn app_enter_mode(mut st: LauncherState, mut vs: LauncherViewState, host: H
             st.live.windows.same_app_pid = 0
             st.live.windows.pending_step = 0
             st.live.windows.commit_on_ready = false
-            windows_refresh(mut st.live.windows, host, st.run_mode(), st.query, now_epoch_s())
+            app_windows_load(mut st, host, st.query, now_epoch_s())
         }
         ViewMode.MenuItems => menu_items_refresh(mut st.live.menu_items, host, st.run_mode(), st.query, false, now_epoch_s())
         ViewMode.CalcHistory => if !st.is_live() && st.calc_history.items.len() == 0 {

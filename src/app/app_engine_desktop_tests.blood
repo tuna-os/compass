@@ -1,0 +1,41 @@
+/// Windows and clipboard history through the engine, for desktops the app cannot reach itself.
+namespace switchblade
+
+test "only a live Linux session with an engine socket asks the engine" {
+    let st = test_launcher(ViewMode.Root, false)
+    st.platform = Platform.Linux
+    assert !engine_desktop(st)
+    st.rt.engine_sock = "/run/user/1/compass/app.sock"
+    assert engine_desktop(st)
+    st.platform = Platform.MacOS
+    assert !engine_desktop(st)
+    st.platform = Platform.Linux
+    st.demo = true
+    assert !engine_desktop(st)
+}
+
+test "the engine's windows become switcher rows that keep their window ids" {
+    let text = "{\"windows\":[{\"window\":7,\"title\":\"Notes\",\"app\":\"Text Editor\",\"bundle\":\"org.gnome.TextEditor\",\"pid\":0,\"focused\":false},{\"window\":9,\"title\":\"Web\",\"app\":\"Firefox\",\"bundle\":\"firefox\",\"pid\":42,\"focused\":true}]}"
+    let .Some(reply) = engine_reply_decode(text) else { assert false; return () }
+    let rows = engine_windows(reply)
+    assert rows.len() == 2
+    assert rows[0].wid == 7 && rows[0].pid == 1 && rows[0].app == "Text Editor" && rows[0].title_lower == "notes"
+    assert rows[1].wid == 9 && rows[1].pid == 42 && rows[1].frontmost_app && rows[1].mru_rank == 1
+}
+
+test "a Linux window row offers only switching, closing and refresh" {
+    let w = WindowsState {}
+    w.items = [OpenWindow { wid: 7, pid: 1, app: "Firefox", title: "Web" }]
+    w.filtered = [0]
+    let acts = build_windows_view_actions(w, Platform.Linux)
+    assert acts.len() == 3
+    assert acts[0].title == "Switch to Window"
+    assert acts[1].title == "Close Window"
+}
+
+test "clips from the engine carry their time" {
+    let .Some(reply) = engine_reply_decode("{\"clips\":[{\"text\":\"one\",\"at\":1700000000000}],\"latest\":1700000000001}") else { assert false; return () }
+    assert reply.clips.len() == 1
+    assert reply.clips[0].text == "one" && reply.clips[0].at == 1700000000000
+    assert reply.latest == 1700000000001
+}

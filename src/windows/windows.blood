@@ -64,6 +64,8 @@ pub struct WindowsState {
     pub pending_action: PendingWindowAction = PendingWindowAction.None
     /// Save-layout naming editor over the Switch Window list (macOS ⌘K).
     pub layout_ed: WinLayoutEditorState = WinLayoutEditorState {}
+    /// Why the list could not be read, when the engine says.
+    pub problem: str = ""
 }
 
 /// An in-flight live macOS or Windows Close/Quit request waiting on a fresh `WINS_V1` snapshot

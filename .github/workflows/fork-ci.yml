@@ -95,10 +95,10 @@ jobs:
 
       # The headless daemon reads a built-in demo catalog, never the packs on
       # disk, so this runs the real app on a virtual X display.
-      - name: The engine's commands and an extension's list work in the app
+      - name: The engine's commands, extensions, windows and clipboard work in the app
         run: |
-          chmod +x "$RUNNER_TEMP/engine-bin/compass"
-          sudo apt-get install -y -q dbus xvfb socat
+          chmod +x "$RUNNER_TEMP/engine-bin/compass" "$RUNNER_TEMP/engine-bin/mock_shell"
+          sudo apt-get install -y -q dbus xvfb socat gnome-keyring
           export HOME="$RUNNER_TEMP/bridge-home" XDG_RUNTIME_DIR="$RUNNER_TEMP/bridge-run"
           export XDG_DATA_HOME="$HOME/.local/share"
           mkdir -p "$HOME" "$XDG_RUNTIME_DIR" "$SWITCHBLADE_HOME/config/providers.d"
@@ -136,6 +136,9 @@ jobs:
       - name: Test the command pack and the app socket
         run: cargo test --locked -p compass --lib -- switchblade_pack app_socket
 
+      - name: Build the stand-in GNOME extension
+        run: cargo build --locked -p compass-shell --example mock_shell
+
       - name: Build the extension runtime
         run: bash scripts/build-extension-runtime.sh
 
@@ -162,7 +165,7 @@ jobs:
       - name: Collect what the app job needs
         run: |
           mkdir -p "$RUNNER_TEMP/out"
-          cp target/debug/compass src/typescript/extension-manager/dist/runtime.js "$RUNNER_TEMP/out/"
+          cp target/debug/compass target/debug/examples/mock_shell src/typescript/extension-manager/dist/runtime.js "$RUNNER_TEMP/out/"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
