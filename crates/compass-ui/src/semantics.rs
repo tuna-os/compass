@@ -321,6 +321,8 @@ pub enum BlockKind {
         drawn: String,
         /// Whether it is its block's first line.
         starts: bool,
+        /// The language its block's fence names, on the first line only.
+        language: Option<String>,
         /// Where it is, when its block is inside a list item.
         item: Option<ListPlace>,
     },
@@ -1409,7 +1411,7 @@ impl Blocks {
 
     /// Ends a line of code; `blanks` counts the empty ones since the last
     /// line of its block, or is `None` before the block's first.
-    fn flush_code(&mut self, blanks: &mut Option<usize>) {
+    fn flush_code(&mut self, blanks: &mut Option<usize>, language: &mut Option<String>) {
         if self.text.trim().is_empty() {
             if let Some(blanks) = blanks.as_mut().filter(|_| !self.text.is_empty()) {
                 *blanks += 1;
@@ -1425,6 +1427,7 @@ impl Blocks {
                 kind: BlockKind::Code {
                     drawn: format!("{gap}{}", self.text.trim_end()),
                     starts,
+                    language: language.take(),
                     item,
                 },
                 spans: Vec::new(),
@@ -1432,6 +1435,14 @@ impl Blocks {
             });
         }
         self.text.clear();
+    }
+}
+
+/// The language a code block's fence names, when it names one.
+fn fence_language(kind: pulldown_cmark::CodeBlockKind<'_>) -> Option<String> {
+    match kind {
+        pulldown_cmark::CodeBlockKind::Fenced(name) if !name.is_empty() => Some(name.into_string()),
+        _ => None,
     }
 }
 
@@ -1450,6 +1461,7 @@ pub fn markdown_document(markdown: &str) -> (Vec<Block>, Vec<DocumentImage>, Vec
     let mut read = Blocks::default();
     let mut code = false;
     let mut blanks = None;
+    let mut language = None;
     let mut metadata = false;
     // Images open: one in another's alternative text is not drawn.
     let mut pictured = 0_u32;
@@ -1521,13 +1533,13 @@ pub fn markdown_document(markdown: &str) -> (Vec<Block>, Vec<DocumentImage>, Vec
             Event::End(TagEnd::Table) => read.end_table(),
             Event::Start(Tag::TableCell) => read.cell = read.text.len(),
             Event::Start(Tag::Paragraph | Tag::TableRow | Tag::TableHead) => read.flush(),
-            Event::Start(Tag::CodeBlock(_)) => {
+            Event::Start(Tag::CodeBlock(kind)) => {
                 read.flush();
                 code = true;
-                blanks = None;
+                (blanks, language) = (None, fence_language(kind));
             }
             Event::End(TagEnd::CodeBlock) => {
-                read.flush_code(&mut blanks);
+                read.flush_code(&mut blanks, &mut language);
                 code = false;
             }
             Event::End(TagEnd::Heading(_) | TagEnd::Paragraph) => read.flush(),
@@ -1590,7 +1602,7 @@ pub fn markdown_document(markdown: &str) -> (Vec<Block>, Vec<DocumentImage>, Vec
                 for line in chunk.split_inclusive('\n') {
                     read.text.push_str(line);
                     if line.ends_with('\n') {
-                        read.flush_code(&mut blanks);
+                        read.flush_code(&mut blanks, &mut language);
                     }
                 }
             }

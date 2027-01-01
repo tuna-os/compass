@@ -39,6 +39,7 @@ pub mod files_page;
 pub mod focus;
 pub mod fonts_page;
 pub mod grants_page;
+pub mod highlight;
 pub mod hud;
 pub mod icons;
 pub mod interface;

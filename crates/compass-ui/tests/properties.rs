@@ -1,5 +1,6 @@
 //! Properties of the toolkit-neutral description both front ends share.
 
+use compass_ui::highlight::highlight;
 use compass_ui::semantics::{
     Block, BlockKind, Body, ColumnAlign, Document, ElementKind, ListPlace, MAX_QUOTE_DEPTH,
     Semantics, Span, Table, markdown_blocks, markdown_document,
@@ -184,6 +185,7 @@ fn code(text: &str, drawn: String, starts: bool, item: Option<ListPlace>) -> Blo
     let kind = BlockKind::Code {
         drawn,
         starts,
+        language: None,
         item,
     };
     block(text, None, kind)
@@ -772,4 +774,51 @@ fn an_element_that_opens_an_item_names_the_block_with_its_marker() {
             assert!(marked, "{markdown:?} {blocks:?}");
         }
     }
+}
+
+proptest! {
+    /// Colouring cuts a code block's lines and never changes them: each line's
+    /// runs join back to it, and naming a language on a fence changes no
+    /// block's text, and neither the number of blocks nor their order.
+    #[test]
+    fn highlighting_a_code_block_never_changes_its_text(
+        lines in prop::collection::vec("([a-z0-9 _é👍\t\"'(){}#<>=;:.]|/\\*|\\*/|//|fn |let |def ){0,24}", 0..8),
+        language in prop_oneof![
+            prop::sample::select(vec!["", "rust", "rs", "python", "sh", "html", "md", "rust,ignore"])
+                .prop_map(str::to_owned),
+            "[a-z+#-]{0,10}",
+        ],
+    ) {
+        let code: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let runs = highlight(&code, &language);
+        prop_assert_eq!(runs.len(), code.len());
+        for (line, runs) in code.iter().zip(&runs) {
+            let joined: String = runs.iter().map(|run| run.text.as_str()).collect();
+            prop_assert_eq!(&joined, line);
+            prop_assert!(runs.iter().all(|run| !run.text.is_empty()));
+        }
+
+        let body = format!("{}\n```\n\nafter\n", lines.join("\n"));
+        let read = |fence: &str| {
+            markdown_blocks(&format!("before\n\n```{fence}\n{body}"))
+                .into_iter()
+                .map(|block| block.text)
+                .collect::<Vec<_>>()
+        };
+        prop_assert_eq!(read(&language), read(""));
+    }
+}
+
+/// A fence's language is kept on its block's first line and nowhere else.
+#[test]
+fn a_code_blocks_language_is_on_its_first_line_only() {
+    let languages: Vec<Option<String>> =
+        markdown_blocks("```rust\na\nb\n```\n\n```\nc\n```\n\n    d\n")
+            .into_iter()
+            .filter_map(|block| match block.kind {
+                BlockKind::Code { language, .. } => Some(language),
+                _ => None,
+            })
+            .collect();
+    assert_eq!(languages, [Some("rust".to_owned()), None, None, None]);
 }

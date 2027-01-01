@@ -29,6 +29,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use compass_core::AppIndex;
 use compass_ui::design::{GEOMETRY, Geometry, Palette, Rgb, SHADOW_PADDING, panel_metric};
 use compass_ui::fonts_page::SpecimenLine;
+use compass_ui::highlight::{self, Run};
 use compass_ui::keys::{Key, KeyEvent as LauncherKey, Named};
 use compass_ui::semantics::{
     Block, BlockKind, ColumnAlign, Document, DocumentImage, ElementKind, Field, FieldKind, Form,
@@ -51,6 +52,7 @@ use rune::{
 };
 use rune::{SecretInput, secret_input};
 
+use crate::highlights::Highlights;
 use crate::keys;
 use crate::pictures::Pictures;
 use crate::tasks::{self, Post, Step};
@@ -322,6 +324,7 @@ pub struct Launcher {
     runtime: tokio::runtime::Handle,
     post: Post,
     pictures: Pictures,
+    highlights: Highlights,
     /// Sends the second's tick while the clock shows.
     clock: Option<tokio::task::AbortHandle>,
     /// The HUD's surface as the state knows it, and what is on it.
@@ -402,6 +405,7 @@ impl Launcher {
             link,
             runtime,
             pictures: Pictures::new(Arc::clone(&post)),
+            highlights: Highlights::default(),
             post,
             clock: None,
             hud: None,
@@ -1088,6 +1092,7 @@ impl Launcher {
 /// The overlay's view: the card in the middle of the output.
 pub fn view(launcher: &Launcher, _: &mut Cx<Launcher>) -> El {
     let app = &launcher.app;
+    launcher.highlights.sweep();
     // A family Rune cannot find falls back to its sans.
     FAMILY.set(
         app.font_family()
@@ -1286,7 +1291,7 @@ fn page(
             LIST,
         )),
         ViewBody::Document(shown) => Some(scrolls(
-            document(shown, &model.art, &launcher.pictures, palette, geometry),
+            document(shown, &model.art, launcher, palette, geometry),
             LIST,
         )),
         ViewBody::Specimen {
@@ -1360,7 +1365,7 @@ fn page(
         let words = model.detail.map(|detail| {
             let shown = match quoted {
                 Some(text) => quoted_document(&text, detail, palette),
-                None => document(detail, &model.art, &launcher.pictures, palette, geometry),
+                None => document(detail, &model.art, launcher, palette, geometry),
             };
             scrolls(shown, DETAIL)
         });
@@ -1846,36 +1851,71 @@ fn listed(
         .child(col().grow(1.0).min_w(0.0).child(content))
 }
 
-/// A line of code, in a monospace face with its indentation.
-fn code_line(position: usize, drawn: &str, palette: &Palette, geometry: &Geometry) -> El {
+/// A line of code, in a monospace face with its indentation, and in its
+/// syntax colours when `runs` has them: one list of runs for each line of
+/// `drawn`.
+fn code_line(
+    position: usize,
+    drawn: &str,
+    runs: Option<&[Vec<Run>]>,
+    palette: &Palette,
+    geometry: &Geometry,
+) -> El {
     let mut style = type_at(f32::from(geometry.subtitle_size));
     style.family = Family::Mono;
-    text(expand_tabs(drawn))
+    let mut column = 0;
+    let mut spans = Vec::new();
+    let words = match runs {
+        None => expand_tabs(drawn, &mut column),
+        Some(lines) => {
+            let mut words = String::new();
+            for (number, line) in lines.iter().enumerate() {
+                if number > 0 {
+                    words.push_str(&expand_tabs("\n", &mut column));
+                }
+                for run in line {
+                    let start = words.len();
+                    words.push_str(&expand_tabs(&run.text, &mut column));
+                    if let Some(rgb) = run.color {
+                        spans.push(TextSpan::new(start, words.len()).color(exact(rgb)));
+                    }
+                }
+            }
+            words
+        }
+    };
+    let ink = runs.map_or(color(palette.text), |_| exact(highlight::TEXT));
+    let line = text(words)
         .key(format!("block-{position}"))
         .font(style)
-        .color(color(palette.text))
+        .color(ink)
         .wrap()
-        .w_full()
+        .w_full();
+    if spans.is_empty() {
+        line
+    } else {
+        line.spans(spans)
+    }
 }
 
-/// `line` with each tab taken to the next stop of four, as Rune draws none.
-fn expand_tabs(line: &str) -> String {
-    let mut expanded = String::with_capacity(line.len());
-    let mut column = 0;
-    for character in line.chars() {
+/// `text` with each tab taken to the next stop of four, as Rune draws none.
+/// `column` is where the line has got to, for text that comes in pieces.
+fn expand_tabs(text: &str, column: &mut usize) -> String {
+    let mut expanded = String::with_capacity(text.len());
+    for character in text.chars() {
         match character {
             '\t' => {
-                let spaces = 4 - column % 4;
+                let spaces = 4 - *column % 4;
                 expanded.extend(std::iter::repeat_n(' ', spaces));
-                column += spaces;
+                *column += spaces;
             }
             '\n' => {
                 expanded.push(character);
-                column = 0;
+                *column = 0;
             }
             _ => {
                 expanded.push(character);
-                column += 1;
+                *column += 1;
             }
         }
     }
@@ -1920,26 +1960,65 @@ fn take_marker(block: Option<&mut Block>) -> String {
         .unwrap_or_default()
 }
 
+/// Takes the lines of the code block whose first line was just taken, each with
+/// its position.
+fn rest_of_code(
+    blocks: &mut std::iter::Peekable<impl Iterator<Item = (usize, Block)>>,
+) -> Vec<(usize, String)> {
+    let mut rest = Vec::new();
+    while let Some((next, block)) =
+        blocks.next_if(|(_, block)| matches!(block.kind, BlockKind::Code { starts: false, .. }))
+    {
+        if let BlockKind::Code { drawn, .. } = block.kind {
+            rest.push((next, drawn));
+        }
+    }
+    rest
+}
+
 /// A code block's lines, `first` and then the `rest` with their positions, in
-/// one filled box.
+/// one filled box: the dark one the colours are made for when it has them.
 fn code_box(
     position: usize,
     first: &str,
     rest: Vec<(usize, String)>,
+    language: Option<(&Highlights, &str)>,
     palette: &Palette,
     geometry: &Geometry,
 ) -> El {
+    let colours = language.and_then(|(highlights, language)| {
+        let mut code = first.to_owned();
+        for (_, drawn) in &rest {
+            code.push('\n');
+            code.push_str(drawn);
+        }
+        highlights.runs(language, &code)
+    });
+    let fill = colours
+        .as_ref()
+        .map_or(color(palette.field), |_| exact(highlight::FILL));
+    // The runs of the lines not yet drawn; each `drawn` takes as many as it
+    // has lines, blank ones above it included.
+    let mut left = colours.as_deref();
+    let mut line = |position, drawn: &str| {
+        let runs = left.map(|runs| {
+            let (these, after) = runs.split_at(drawn.split('\n').count().min(runs.len()));
+            left = Some(after);
+            these
+        });
+        code_line(position, drawn, runs, palette, geometry)
+    };
     let mut lines = col()
         .key(format!("code-{position}"))
         .w_full()
         .px(10.0)
         .py(6.0)
         .radius(f32::from(geometry.row_radius))
-        .fill(color(palette.field))
+        .fill(fill)
         .border(1.0, color(palette.border))
-        .child(code_line(position, first, palette, geometry));
+        .child(line(position, first));
     for (next, drawn) in rest {
-        lines = lines.child(code_line(next, &drawn, palette, geometry));
+        lines = lines.child(line(next, &drawn));
     }
     lines
 }
@@ -1949,10 +2028,11 @@ fn code_box(
 fn document(
     shown: Document,
     art: &DocumentArt,
-    pictures: &Pictures,
+    launcher: &Launcher,
     palette: &Palette,
     geometry: &Geometry,
 ) -> El {
+    let pictures = &launcher.pictures;
     let plain = type_at(f32::from(geometry.title_size));
     // An image on its own, in its place in a list, with the marker of the
     // item it opens.
@@ -2063,17 +2143,23 @@ fn document(
                 parts.push(alone(image, position, Some(&mut block)));
             }
         }
-        let (place, style, content) = if let BlockKind::Code { drawn, item, .. } = &block.kind {
+        let (place, style, content) = if let BlockKind::Code {
+            drawn,
+            item,
+            language,
+            ..
+        } = &block.kind
+        {
             // The lines of a code block share one box.
-            let mut rest = Vec::new();
-            while let Some((next, block)) = blocks
-                .next_if(|(_, block)| matches!(block.kind, BlockKind::Code { starts: false, .. }))
-            {
-                if let BlockKind::Code { drawn, .. } = block.kind {
-                    rest.push((next, drawn));
-                }
-            }
-            let lines = code_box(position, drawn, rest, palette, geometry);
+            let rest = rest_of_code(&mut blocks);
+            let lines = code_box(
+                position,
+                drawn,
+                rest,
+                language.as_deref().map(|name| (&launcher.highlights, name)),
+                palette,
+                geometry,
+            );
             (item.clone(), plain, lines)
         } else {
             let (content, style) = prose(position, &block, here, palette, geometry);
@@ -2262,7 +2348,7 @@ fn quoted_document(quoted: &str, shown: Document, palette: &Palette) -> El {
     let mut style = type_at(12.0);
     style.family = Family::Mono;
     let column = col().w_full().padding(12.0).gap(6.0).child(
-        text(expand_tabs(&quoted.replace("\r\n", "\n")))
+        text(expand_tabs(&quoted.replace("\r\n", "\n"), &mut 0))
             .key(PREVIEW_TEXT)
             .font(style)
             .color(color(palette.text))
@@ -2845,6 +2931,12 @@ fn on_key(launcher: &mut Launcher, event: &KeyEvent, tx: &mut Tx) -> bool {
     let taken = launcher.pressed(event);
     launcher.finish(tx);
     taken
+}
+
+/// `rgb` as it is written, decoded to the linear light Rune's colours are in,
+/// so that a syntax colour is the one the Iced launcher draws.
+fn exact(rgb: Rgb) -> Color {
+    Color::srgb_u8(rgb.r, rgb.g, rgb.b)
 }
 
 pub(crate) fn color(rgb: Rgb) -> Color {
