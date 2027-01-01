@@ -438,7 +438,7 @@ priv fn app_engine_launch(mut st: LauncherState, mut vs: LauncherViewState, host
 }
 
 /// Send what was entered at a prompt, then show the command it was for.
-priv fn app_engine_answer_prompt(mut st: LauncherState, es: EngineSession, now_ns: u64) needs { ControlSocket, std.sys.Clock } {
+priv fn app_engine_answer_prompt(mut st: LauncherState, es: EngineSession, now_ns: u64) needs { ControlSocket } {
     let op = if es.needs == "preferences" { "preferences" } else { "run" }
     let values = engine_form_values(st.live.plugin)
     let .Some(reply) = engine_ask(st.rt.engine_sock, EngineRequest { op, id: es.command.clone(), values: .Some(values) }) else {
@@ -469,7 +469,7 @@ priv fn app_engine_fail(mut st: LauncherState, why: str) {
 }
 
 /// Fetch the view if it changed since the last poll.
-priv fn app_engine_poll(mut st: LauncherState, now_ns: u64) needs { ControlSocket, std.sys.Clock } {
+priv fn app_engine_poll(mut st: LauncherState, now_ns: u64) needs { ControlSocket } {
     let .Some(es) = std.mem.replace(mut st.live.plugin.engine, Option<EngineSession>.None) else { return () }
     let mono_ms = now_ns / 1_000_000
     if es.needs.len() > 0 || mono_ms < es.next_poll_ms {
@@ -514,7 +514,7 @@ priv fn app_engine_poll(mut st: LauncherState, now_ns: u64) needs { ControlSocke
 }
 
 /// The search text changed: tell an extension that filters its own list.
-priv fn app_engine_query(mut st: LauncherState, now_ns: u64) needs { ControlSocket, std.sys.Clock } {
+priv fn app_engine_query(mut st: LauncherState, now_ns: u64) needs { ControlSocket } {
     let .Some(es) = std.mem.replace(mut st.live.plugin.engine, Option<EngineSession>.None) else { return () }
     if es.on_search.len() > 0 {
         es.queries += 1
@@ -526,7 +526,7 @@ priv fn app_engine_query(mut st: LauncherState, now_ns: u64) needs { ControlSock
 }
 
 /// Run the action whose id is the extension's handler, or answer a confirmation.
-priv fn app_engine_action(mut st: LauncherState, action_id: str, now_ns: u64) needs { ControlSocket, std.sys.Clock } {
+priv fn app_engine_action(mut st: LauncherState, action_id: str, now_ns: u64) needs { ControlSocket } {
     let .Some(es) = std.mem.replace(mut st.live.plugin.engine, Option<EngineSession>.None) else { return () }
     if es.needs.len() > 0 {
         app_engine_answer_prompt(mut st, es, now_ns)
@@ -552,7 +552,7 @@ priv fn app_engine_action(mut st: LauncherState, action_id: str, now_ns: u64) ne
 }
 
 /// Enter on a form: its first action.
-priv fn app_engine_submit(mut st: LauncherState, now_ns: u64) needs { ControlSocket, std.sys.Clock } {
+priv fn app_engine_submit(mut st: LauncherState, now_ns: u64) needs { ControlSocket } {
     let .Form(fv) = st.live.plugin.view else { return () }
     if fv.actions.len() == 0 { return () }
     let action_id = fv.actions[0].id.clone()
@@ -560,7 +560,7 @@ priv fn app_engine_submit(mut st: LauncherState, now_ns: u64) needs { ControlSoc
 }
 
 /// Escape on an engine screen: back one view, or end the command. True when it went back.
-priv fn app_engine_escape(mut st: LauncherState, now_ns: u64) -> bool needs { ControlSocket, std.sys.Clock } {
+priv fn app_engine_escape(mut st: LauncherState, now_ns: u64) -> bool needs { ControlSocket } {
     let .Some(es) = std.mem.replace(mut st.live.plugin.engine, Option<EngineSession>.None) else { return false }
     let session = es.session
     let back = plugin_can_go_back(st.live.plugin)

@@ -21,9 +21,9 @@ and speaks over a Unix socket (`engine/crates/compass-ipc`). Its messages are
 postcard-encoded, so either it gains a JSON framing or the app gains a postcard
 codec. CI shows the engine runs and answers with no launcher window.
 
-## Stopgap: the engine's commands in the app
+## The engine's commands in the app
 
-Until the app has its own screens, list the engine's commands in its search:
+List the engine's commands in the app's search:
 
 ```sh
 compass start --hidden
@@ -31,9 +31,27 @@ mkdir -p ~/.config/switchblade/providers.d
 compass cmd ls --switchblade-pack > ~/.config/switchblade/providers.d/compass.toml
 ```
 
-Each entry runs `compass cmd launch`, so its view opens in the current Compass
-window, which has to be running. The file is a snapshot: write it again after
-installing or removing extensions.
+The file is a snapshot: write it again after installing or removing extensions.
+Extension commands open in the app itself and need only the engine
+(`compass serve`). Compass's own commands still run `compass cmd launch`, which
+opens them in the current Compass window.
+
+## Extension screens
+
+The engine serves `app.sock` beside its own socket: one line of JSON each way
+(`engine/crates/compass/src/serve/app_socket.rs`, `app_screens.rs`). The app
+draws the answer with the views its plugins use (`src/plugins/engine_screen.blood`).
+CI runs a sample extension through a list, a detail, a grid, a form and an
+argument prompt (`.github/scripts/fork-e2e.sh`).
+
+Not done yet:
+
+- Grid pictures and colours, and list item icons.
+- A form's static text, and `onChange` while typing in a form.
+- The search bar's dropdown, pagination and selection change events.
+- Actions that should close the window, such as paste and copy.
+- OAuth sign-in screens.
+- Saving preferences is not covered by CI, which has no keyring.
 
 ## To carry over, in order
 
@@ -45,8 +63,7 @@ installing or removing extensions.
    engine and the GNOME Shell extension.
 4. **Window control** on KDE, niri and COSMIC, through the engine.
 5. **Extensions.** Raycast and Vicinae extensions, the sandbox, the stores, and
-   OAuth stay in the engine. New Blood views for lists, grids, details, forms,
-   alerts and preferences.
+   OAuth stay in the engine. The screens are above; the gaps listed there remain.
 6. **Clipboard encryption by default**, and moving an existing Compass profile
    (clipboard, snippets, shortcuts, settings).
 7. **dmenu, Rhai scripts, the `compass` command line.**

@@ -313,10 +313,7 @@ fn stored_value(field: &PreferenceField) -> Option<Value> {
 
 /// What was entered at a prompt, by preference or argument name. What the app
 /// could not edit, or a password left empty, keeps its stored value.
-pub(super) fn prompt_values(
-    fields: &[PreferenceField],
-    entered: &[Entered],
-) -> Map<String, Value> {
+pub(super) fn prompt_values(fields: &[PreferenceField], entered: &[Entered]) -> Map<String, Value> {
     let mut values = Map::new();
     for field in fields {
         let given = entered.iter().find(|given| given.id == field.name);
@@ -325,9 +322,7 @@ pub(super) fn prompt_values(
             (PreferenceFieldKind::Password, Some(given)) if given.text.is_empty() => {
                 stored_value(field)
             }
-            (PreferenceFieldKind::Checkbox { .. }, Some(given)) => {
-                Some(Value::Bool(given.checked))
-            }
+            (PreferenceFieldKind::Checkbox { .. }, Some(given)) => Some(Value::Bool(given.checked)),
             (_, Some(given)) => Some(Value::String(given.text.clone())),
         };
         if let Some(value) = value {
