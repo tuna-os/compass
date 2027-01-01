@@ -12,7 +12,13 @@ user=tester
 if [ "${1:-}" != in-session ]; then
   grep PRETTY_NAME /etc/os-release
   gnome-shell --version
-  systemctl is-system-running --wait || true
+  # Wait for the boot to finish: it sets up /var, which the package manager needs.
+  for _ in $(seq 1 120); do
+    state="$(systemctl is-system-running 2>/dev/null || true)"
+    if [ "$state" = running ] || [ "$state" = degraded ]; then break; fi
+    sleep 1
+  done
+  echo "booted: $state"
   missing=()
   command -v wl-copy >/dev/null || missing+=(wl-clipboard)
   command -v socat >/dev/null || missing+=(socat)
