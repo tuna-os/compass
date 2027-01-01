@@ -31,7 +31,7 @@ use compass_ui::design::{GEOMETRY, Geometry, Palette, Rgb, SHADOW_PADDING, panel
 use compass_ui::fonts_page::SpecimenLine;
 use compass_ui::keys::{Key, KeyEvent as LauncherKey, Named};
 use compass_ui::semantics::{
-    Block, BlockKind, Document, Field, FieldKind, Form, Item, ListPlace, Metadata,
+    Block, BlockKind, Document, Field, FieldKind, Form, Item, ListPlace, Metadata, Span,
 };
 use compass_ui::task::{Effect, Size};
 use compass_ui::window::Id;
@@ -44,9 +44,9 @@ use futures_util::StreamExt as _;
 use rune::tok::{Family, TextStyle};
 use rune::{
     Align, App, AppHandle, AppSpec, Availability, Color, Cx, El, ExclusiveZone, KeyEvent,
-    KeyPolicy, OverlayHandle, OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec,
-    PointerPress, ScrollSpec, Side, SystemMaterial, TextEdit, Tx, WaylandLayer, WaylandSurface,
-    col, el, row, text, text_input,
+    KeyPolicy, Link, OverlayHandle, OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec,
+    PointerPress, ScrollSpec, Side, Span as TextSpan, SystemMaterial, TextEdit, Tx, WaylandLayer,
+    WaylandSurface, col, el, row, text, text_input,
 };
 use rune::{SecretInput, secret_input};
 
@@ -1656,10 +1656,67 @@ fn prose(position: usize, block: Block, palette: &Palette, geometry: &Geometry) 
         .color(color(palette.text))
         .wrap()
         .w_full();
+    // Strong text is never lighter than the heading it is in.
+    let strong = match block.heading {
+        Some(1) => 800.0,
+        _ => 700.0,
+    };
+    let words = marked(words, &block.spans, strong, palette);
     match block.kind {
         BlockKind::ListItem(place) => listed(position, place, style, words, palette, geometry),
         _ => words,
     }
+}
+
+/// `words` with its spans' styles and links. It stays one text element, so a
+/// long paragraph wraps as one flow.
+fn marked(mut words: El, spans: &[Span], strong: f32, palette: &Palette) -> El {
+    let mut styles = Vec::new();
+    let mut links: Vec<(std::ops::Range<usize>, &str)> = Vec::new();
+    let mut end = 0;
+    for span in spans {
+        let start = end;
+        end += span.text.len();
+        let mut style = TextSpan::new(start, end);
+        if span.emphasis {
+            style = style.italic();
+        }
+        if span.strong {
+            style = style.weight(strong);
+        }
+        if span.code {
+            style = style.mono().bg(color(palette.field), 2.0);
+        }
+        if span.strikethrough {
+            words = words.strike(start, end, None);
+        }
+        if let Some(url) = &span.link {
+            // The text keeps its own colour, which every theme can read.
+            style = style.underline(color(palette.accent));
+            match links.last_mut() {
+                // One link whose text changes style part way.
+                Some((range, last)) if range.end == start && *last == url => range.end = end,
+                _ => links.push((start..end, url)),
+            }
+        }
+        styles.push(style);
+    }
+    if !styles.is_empty() {
+        words = words.spans(styles);
+    }
+    if links.is_empty() {
+        return words;
+    }
+    // The keys stay the launcher's field's: a link is pressed, not focused.
+    // Rune's own link menu would open addresses itself.
+    words = words.focusable(false).link_menu(false);
+    for (range, url) in links {
+        words = words.link(Link::new(range, url));
+    }
+    words.on_link(|launcher: &mut Launcher, url: &str, tx: &mut Tx| {
+        launcher.send(Message::ExtensionLinkClicked(url.to_owned()));
+        launcher.finish(tx);
+    })
 }
 
 /// `content` set in as far as its place in a list, beside its marker.

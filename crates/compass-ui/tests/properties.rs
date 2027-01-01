@@ -1,6 +1,6 @@
 //! Properties of the toolkit-neutral description both front ends share.
 
-use compass_ui::semantics::{Block, BlockKind, ListPlace, markdown_blocks};
+use compass_ui::semantics::{Block, BlockKind, ListPlace, Span, markdown_blocks};
 use proptest::prelude::*;
 
 /// A construct of Markdown, built so that what it should be read as is known.
@@ -58,6 +58,110 @@ fn block(text: &str, heading: Option<usize>, kind: BlockKind) -> Block {
         text: text.to_owned(),
         heading,
         kind,
+        spans: Vec::new(),
+    }
+}
+
+/// What one character is drawn as: emphasis, strong, struck, code, link.
+type Look = (bool, bool, bool, bool, Option<String>);
+
+/// Each character of a block with what it is drawn as.
+fn looks(block: &Block) -> Vec<(char, Look)> {
+    if block.spans.is_empty() {
+        return block.text.chars().map(|c| (c, Look::default())).collect();
+    }
+    block
+        .spans
+        .iter()
+        .flat_map(|span| {
+            let look = (
+                span.emphasis,
+                span.strong,
+                span.strikethrough,
+                span.code,
+                span.link.clone(),
+            );
+            span.text.chars().map(move |c| (c, look.clone()))
+        })
+        .collect()
+}
+
+/// Inline Markdown, nested.
+#[derive(Debug, Clone)]
+enum Inline {
+    Word(String),
+    Code(String),
+    Emphasis(Vec<Inline>),
+    Strong(Vec<Inline>),
+    Struck(Vec<Inline>),
+    Link(String, Vec<Inline>),
+}
+
+fn inline() -> impl Strategy<Value = Inline> {
+    let leaf = prop_oneof![word().prop_map(Inline::Word), word().prop_map(Inline::Code)];
+    leaf.prop_recursive(3, 12, 3, |inner| {
+        let some = prop::collection::vec(inner, 1..3);
+        prop_oneof![
+            some.clone().prop_map(Inline::Emphasis),
+            some.clone().prop_map(Inline::Strong),
+            some.clone().prop_map(Inline::Struck),
+            (word(), some).prop_map(|(page, inner)| Inline::Link(page, inner)),
+        ]
+    })
+}
+
+/// Writes `inlines`, a space apart, as Markdown and as the characters they
+/// should be drawn as inside `look`. A mark already open is not opened again:
+/// Markdown reads `__a__` as strong, and a link holds no link.
+fn write_inline(
+    inlines: &[Inline],
+    look: &Look,
+    markdown: &mut String,
+    expected: &mut Vec<(char, Look)>,
+) {
+    for (position, inline) in inlines.iter().enumerate() {
+        if position > 0 {
+            markdown.push(' ');
+            expected.push((' ', look.clone()));
+        }
+        let mut inside = look.clone();
+        let (open, close, inner) = match inline {
+            Inline::Word(word) => {
+                markdown.push_str(word);
+                expected.extend(word.chars().map(|c| (c, look.clone())));
+                continue;
+            }
+            Inline::Code(word) => {
+                markdown.push_str(&format!("`{word}`"));
+                inside.3 = true;
+                expected.extend(word.chars().map(|c| (c, inside.clone())));
+                continue;
+            }
+            Inline::Emphasis(inner) if !look.0 => {
+                inside.0 = true;
+                ("_", "_".to_owned(), inner)
+            }
+            Inline::Strong(inner) if !look.1 => {
+                inside.1 = true;
+                ("**", "**".to_owned(), inner)
+            }
+            Inline::Struck(inner) if !look.2 => {
+                inside.2 = true;
+                ("~~", "~~".to_owned(), inner)
+            }
+            Inline::Link(page, inner) if look.4.is_none() => {
+                let url = format!("https://example.com/{page}");
+                inside.4 = Some(url.clone());
+                ("[", format!("]({url})"), inner)
+            }
+            Inline::Emphasis(inner)
+            | Inline::Strong(inner)
+            | Inline::Struck(inner)
+            | Inline::Link(_, inner) => ("", String::new(), inner),
+        };
+        markdown.push_str(open);
+        write_inline(inner, &inside, markdown, expected);
+        markdown.push_str(&close);
     }
 }
 
@@ -81,6 +185,42 @@ fn code(text: &str, drawn: String, starts: bool, item: Option<ListPlace>) -> Blo
     block(text, None, kind)
 }
 
+/// The spans of a paragraph of words, each in one style: none when no word is
+/// styled, and otherwise the plain text between styled words in one piece.
+fn spans(words: &[(String, u8)]) -> Vec<Span> {
+    let mut spans: Vec<Span> = Vec::new();
+    let mut plain = String::new();
+    for (position, (word, style)) in words.iter().enumerate() {
+        if position > 0 {
+            plain.push(' ');
+        }
+        if !(1..=3).contains(style) {
+            plain.push_str(word);
+            continue;
+        }
+        if !plain.is_empty() {
+            spans.push(Span {
+                text: std::mem::take(&mut plain),
+                ..Span::default()
+            });
+        }
+        spans.push(Span {
+            text: word.clone(),
+            strong: *style == 1,
+            emphasis: *style == 2,
+            code: *style == 3,
+            ..Span::default()
+        });
+    }
+    if !spans.is_empty() && !plain.is_empty() {
+        spans.push(Span {
+            text: plain,
+            ..Span::default()
+        });
+    }
+    spans
+}
+
 /// Writes `construct` as Markdown and as the blocks it should be read as.
 fn write(construct: &Construct, markdown: &mut String, expected: &mut Vec<Block>) {
     match construct {
@@ -97,7 +237,9 @@ fn write(construct: &Construct, markdown: &mut String, expected: &mut Vec<Block>
             markdown.push_str(&marked.join(" "));
             markdown.push('\n');
             let plain: Vec<&str> = words.iter().map(|(word, _)| word.as_str()).collect();
-            expected.push(block(&plain.join(" "), None, BlockKind::Text));
+            let mut read = block(&plain.join(" "), None, BlockKind::Text);
+            read.spans = spans(words);
+            expected.push(read);
         }
         Construct::Heading(level, text) => {
             markdown.push_str(&format!("{} {text}\n", "#".repeat(*level)));
@@ -211,4 +353,42 @@ fn code_in_a_list_keeps_its_place_and_its_block() {
             code("b", "b".to_owned(), true, None),
         ]
     );
+}
+
+proptest! {
+    /// A block's spans concatenate to its text, and each character is drawn
+    /// as the marks it is nested in, whatever paragraph, heading or list item
+    /// they are in.
+    #[test]
+    fn a_blocks_spans_concatenate_to_its_text_for_nested_styles_and_links(
+        inlines in prop::collection::vec(inline(), 1..4),
+        opening in prop_oneof![Just(""), Just("## "), Just("- ")],
+    ) {
+        let mut markdown = opening.to_owned();
+        let mut expected = Vec::new();
+        write_inline(&inlines, &Look::default(), &mut markdown, &mut expected);
+        let blocks = markdown_blocks(&markdown);
+        prop_assert_eq!(blocks.len(), 1, "{:?}", markdown);
+        let block = &blocks[0];
+        let text: String = expected.iter().map(|(c, _)| *c).collect();
+        prop_assert_eq!(&block.text, &text, "{:?}", markdown);
+        if !block.spans.is_empty() {
+            let joined: String = block.spans.iter().map(|span| span.text.as_str()).collect();
+            prop_assert_eq!(&joined, &block.text, "{:?}", markdown);
+        }
+        prop_assert_eq!(looks(block), expected, "{:?}", markdown);
+    }
+
+    /// Whatever is written, spans never disagree with the text.
+    #[test]
+    fn any_markdowns_spans_concatenate_to_its_blocks_text(
+        markdown in "([a-z é\u{a0}\n]|\\*\\*|\\*|_|~~|`|\\[|\\]\\(u\\)|# |- |\\| |<br>|!){0,60}",
+    ) {
+        for block in markdown_blocks(&markdown) {
+            if !block.spans.is_empty() {
+                let joined: String = block.spans.iter().map(|span| span.text.as_str()).collect();
+                prop_assert_eq!(joined, block.text, "{:?}", markdown);
+            }
+        }
+    }
 }

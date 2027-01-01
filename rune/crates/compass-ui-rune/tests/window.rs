@@ -4,7 +4,10 @@ mod support;
 
 use compass_extension_api::View;
 use compass_extension_api::view::Detail;
-use compass_ui::backend::{DmenuList, ExtensionStart, ExtensionViewState, ScriptOutputState};
+use compass_ui::backend::{
+    ApplicationBackend, BackendFuture, DmenuList, ExtensionStart, ExtensionViewState,
+    ScriptOutputState,
+};
 use compass_ui::design::{Appearance, GEOMETRY, Rgb, SHADOW_PADDING};
 use compass_ui::semantics::FieldKind;
 use compass_ui::{
@@ -906,6 +909,11 @@ fn home_and_end_stay_the_fields_while_it_is_being_edited() {
 /// An extension's Detail view showing `markdown`.
 fn reading_markdown(markdown: &str) -> World {
     let mut world = shown();
+    show_markdown(&mut world, markdown);
+    world
+}
+
+fn show_markdown(world: &mut World, markdown: &str) {
     world.runtime.state.send(Message::ExtensionCommandStarted {
         id: "readme".into(),
         title: "Readme".into(),
@@ -924,8 +932,7 @@ fn reading_markdown(markdown: &str) -> World {
         }),
     });
     world.redraw();
-    settle(&mut world);
-    world
+    settle(world);
 }
 
 /// What the text element keyed `key` shows.
@@ -990,6 +997,113 @@ fn a_tab_in_code_is_drawn_as_spaces() {
     let world = reading_markdown("```\n\tone\nab\ttwo\n```\n");
     assert_eq!(shows(&world, "block-0"), "    one");
     assert_eq!(shows(&world, "block-1"), "ab  two");
+}
+
+/// What is painted inside the element keyed `key`, placed from its corner.
+fn painted(world: &World, key: &str) -> Vec<String> {
+    let [x, y, width, height] = rect(world, key);
+    world
+        .runtime
+        .instances()
+        .iter()
+        .filter(|instance| {
+            let [left, top, w, h] = instance.rect;
+            let (cx, cy) = (left + w / 2.0, top + h / 2.0);
+            // The element's own glyphs and lines, not the card behind it.
+            w <= width + 8.0
+                && h <= height + 8.0
+                && (x..=x + width).contains(&cx)
+                && (y..=y + height).contains(&cy)
+        })
+        .map(|instance| {
+            let [left, top, w, h] = instance.rect;
+            let placed = [left - x, top - y, w, h].map(|v| (v * 4.0).round() / 4.0);
+            format!("{placed:?} {:?} {:?}", instance.fill, instance.uv)
+        })
+        .collect()
+}
+
+#[test]
+fn a_styled_paragraph_draws_each_of_its_styles() {
+    let plain = painted(&reading_markdown("some marked words"), "block-0");
+    assert!(!plain.is_empty());
+    for markdown in [
+        "some *marked* words",
+        "some **marked** words",
+        "some ~~marked~~ words",
+        "some `marked` words",
+        "some [marked](https://example.com) words",
+    ] {
+        let world = reading_markdown(markdown);
+        assert_eq!(shows(&world, "block-0"), "some marked words", "{markdown}");
+        assert_ne!(painted(&world, "block-0"), plain, "{markdown}");
+    }
+}
+
+#[test]
+fn a_long_styled_paragraph_wraps_as_one_flow_of_text() {
+    let markdown = "word **bold** *leaning* `code` [link](https://example.com) ".repeat(20);
+    let world = reading_markdown(&format!("short\n\n{markdown}"));
+    let [short, long] = ["block-0", "block-1"].map(|key| rect(&world, key));
+    // One text element, several lines high and no wider than the others.
+    assert_eq!(
+        shows(&world, "block-1"),
+        "word bold leaning code link ".repeat(20).trim_end()
+    );
+    assert!(long[3] > 2.5 * short[3], "{long:?} {short:?}");
+    assert!((long[2] - short[2]).abs() < 0.5, "{long:?} {short:?}");
+}
+
+/// An engine that keeps the addresses it is asked to open.
+#[derive(Debug, Default)]
+struct Browser(std::sync::Mutex<Vec<String>>);
+
+impl ApplicationBackend for Browser {
+    fn search(&self, _: String) -> BackendFuture<'_, Vec<String>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn record_launch(&self, _: String) -> BackendFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn open_url(&self, url: String) -> BackendFuture<'_, ()> {
+        self.0.lock().expect("the addresses").push(url);
+        // Refused, so the launcher stays up to be typed into.
+        Box::pin(async { Err("no browser".to_owned()) })
+    }
+}
+
+#[test]
+fn pressing_a_link_delivers_its_address_and_leaves_the_keys_with_the_launcher() {
+    let browser = std::sync::Arc::new(Browser::default());
+    let mut world = World::alone(AppFlags {
+        backend: Some(browser.clone()),
+        ..AppFlags::default()
+    });
+    world.compositor.catch_up(&mut world.runtime.state);
+    show_markdown(
+        &mut world,
+        "- read [the **whole** guide](https://example.com/guide) first",
+    );
+
+    let (x, y) = world
+        .runtime
+        .find("https://example.com/guide")
+        .expect("the link is drawn");
+    click(&mut world, x, y, PointerButton::Primary);
+    world.until("the address", |_| {
+        !browser.0.lock().expect("them").is_empty()
+    });
+    assert_eq!(
+        *browser.0.lock().expect("the addresses"),
+        ["https://example.com/guide"]
+    );
+
+    press(&mut world, Key::Escape);
+    world.until("the root again", |world| {
+        world.runtime.state.app().root_body().is_some()
+    });
 }
 
 /// The element with `key`.
