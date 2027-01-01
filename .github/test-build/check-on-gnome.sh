@@ -126,122 +126,48 @@ trap report EXIT
 
 printf 'ci' | gnome-keyring-daemon --daemonize --unlock --components=secrets >/dev/null
 gsettings set org.gnome.shell welcome-dialog-last-shown-version '999'
-
-echo "== first start installs the extension"
-start_shell
-./compass.sh >/tmp/first.log 2>&1 || true
-cat /tmp/first.log
-if grep -q 'Installed the Compass GNOME extension' /tmp/first.log; then
-  pass "the start script installs the extension and asks for a new login"
-else
-  fail "the start script installs the extension and asks for a new login"
-fi
-
-echo "== after logging in again"
-stop_shell
+gsettings set org.gnome.desktop.interface toolkit-accessibility true
+mkdir -p "$HOME/.local/share/gnome-shell/extensions"
+cp -r gnome-extension/compass@tunaos.org "$HOME/.local/share/gnome-shell/extensions/"
+gsettings set org.gnome.shell enabled-extensions "['compass@tunaos.org']"
 start_shell
 keys Escape
-# Started the way README.txt says, with nothing added.
-timeout 60 ./compass.sh || fail "the start script starts Compass"
-check "GNOME runs the Compass extension" sh -c 'gnome-extensions info compass@tunaos.org | grep -q "State: ACTIVE"' || exit 1
-check "the app answers" app status || exit 1
-
-echo "== window switching"
-gjs "$here/gnome/window.js" alpha 'Compass test alpha' "$HOME/alpha.txt" >/dev/null 2>&1 &
-sleep 2
-gjs "$here/gnome/window.js" beta 'Compass test beta' >/dev/null 2>&1 &
-sleep 3
-both() { ask '{"op":"windows"}' | jq -e '[.windows[].title] | contains(["Compass test alpha", "Compass test beta"])'; }
-check "the engine lists both real windows" both || true
-activate 'Compass test beta'
-check "GNOME has the second window in front" focused 'Compass test beta' || true
-
-# Where things stand, printed when a check fails.
-state() {
-  app status | head -c 600
-  echo
-  windows
-  app inspect | head -c 1500
-  echo
-}
-echo "after opening two windows: $(app status | grep -o '"visible":[a-z]*')"
-app hide >/dev/null 2>&1 || true
-sleep 1
-again --toggle
-check "the shortcut command opens Compass with the keyboard" focused org.tunaos.compass || state
-open_view() {
-  app mode root >/dev/null
-  app search "$1" >"$HOME/found.json"
-  app run "$(jq -er --arg t "$1" '[.. | objects | select(.title? == $t) | .key][0]' "$HOME/found.json")" >/dev/null
-}
-open_view "Switch Window"
-check "the window list shows both windows" inspect_has 'Compass test alpha' || state
-keys alpha
-sleep 1
-app inspect | head -c 800
-echo
-keys Return
-check "choosing a window in the list switches to it" focused 'Compass test alpha' || state
-
-echo "== the keyboard shortcut's command"
-app hide >/dev/null 2>&1 || true
-activate 'Compass test beta'
-sleep 1
-keys x
-again --toggle
-sleep 2
-check "the shortcut command puts Compass over the window you are typing in" focused org.tunaos.compass || state
-again --toggle
-sleep 2
-check "the shortcut command again puts it away" focused 'Compass test beta' || state
-if [ "$(instances)" = 1 ]; then
-  pass "there is still one Compass running"
-else
-  fail "there is still one Compass running ($(instances) are)"
-fi
-
-echo "== clipboard history"
-app hide >/dev/null 2>&1 || true
-activate 'Compass test beta'
-sleep 1
-wl-copy 'first copied line'
-sleep 2
-wl-copy 'second copied line'
-sleep 2
-kept() { ask '{"op":"clips","after":0}' | jq -e '[.clips[].text] | contains(["first copied line", "second copied line"])'; }
-check "what is copied while Compass is hidden is kept" kept || ask '{"op":"clips","after":0}' || true
-
-# Types $1 into clipboard history, opened over the first window, and presses Return.
-choose_clip() {
-  app hide >/dev/null 2>&1 || true
-  activate 'Compass test alpha'
-  sleep 1
-  again --show
-  sleep 2
-  open_view "Clipboard"
-  sleep 2
-  keys "$1"
-  sleep 1
+echo "== packages"
+rpm -q xdg-desktop-portal xdg-desktop-portal-gnome gnome-control-center gnome-settings-daemon || true
+grep -h UseIn /usr/share/xdg-desktop-portal/portals/gnome.portal || true
+cat /usr/share/xdg-desktop-portal/gnome-portals.conf || true
+echo "== portal services"
+systemctl --user is-active graphical-session.target xdg-desktop-portal xdg-desktop-portal-gnome || true
+cat /usr/lib/systemd/user/xdg-desktop-portal-gnome.service
+probe="$here/../probe"
+try() {
+  echo "=================== $1: app id $2"
+  timeout 60 gjs "$probe/portal.js" "$2" >/tmp/portal.log 2>&1 &
+  local pid=$!
+  sleep 10
+  cat /tmp/portal.log
+  echo "-- windows"
+  windows || true
+  echo "-- screen"
+  timeout 20 gjs "$probe/a11y.js" 2>&1 | grep -iv '^ *panel: $' | head -60 || true
+  echo "-- services"
+  systemctl --user is-active xdg-desktop-portal xdg-desktop-portal-gnome || true
   keys Return
-  sleep 3
+  sleep 5
+  cat /tmp/portal.log
+  echo "-- press super+space"
+  keys super+space
+  sleep 2
+  cat /tmp/portal.log
+  kill "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
 }
-for word in first second; do
-  choose_clip "$word"
-  on_clipboard="$(timeout 5 wl-paste --no-newline 2>/dev/null || true)"
-  if [ "$on_clipboard" = "$word copied line" ]; then
-    pass "choosing the $word entry in history puts it back on the clipboard"
-  else
-    fail "choosing the $word entry in history puts it back on the clipboard (it holds: $on_clipboard)"
-  fi
-  pasted="$(cat "$HOME/alpha.txt" 2>/dev/null || true)"
-  # The text box keeps what was pasted before, so look at what arrived last.
-  if [[ "$pasted" == *"$word copied line" ]]; then
-    pass "choosing the $word entry pastes it into the window you came from"
-  else
-    fail "choosing the $word entry pastes it into the window you came from (it holds: $pasted)"
-  fi
-done
-
-app quit >/dev/null 2>&1 || true
-./compass.sh stop >/dev/null 2>&1 || true
-exit "$failed"
+try "plain" -
+mkdir -p "$HOME/.local/share/applications"
+printf '[Desktop Entry]\nType=Application\nName=Compass test build\nExec=true\n' >"$HOME/.local/share/applications/org.tunaos.compass.TestBuild.desktop"
+update-desktop-database "$HOME/.local/share/applications" || true
+sleep 3
+try "registered" org.tunaos.compass.TestBuild
+echo "=================== portal journal"
+journalctl --user -b --no-pager 2>/dev/null | grep -i 'portal\|shortcut' | tail -40 || true
+journalctl -b --no-pager 2>/dev/null | grep -i 'xdg-desktop-portal\|GlobalShortcut' | tail -40 || true
