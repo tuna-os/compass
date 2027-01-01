@@ -16,7 +16,7 @@ mkdir -p "$screens" "$ext" "$XDG_DATA_HOME/compass/support/hello"
 cp .github/fixtures/hello-extension/* "$ext/"
 
 # Nothing is started by hand: the app finds no engine, starts this one and writes its pack.
-export COMPASS_ENGINE="$engine" COMPASS_EXTENSION_RUNTIME="$bin/runtime.js" COMPASS_EXTENSION_SANDBOX=off
+export COMPASS_ENGINE_PROGRAM="$engine" COMPASS_EXTENSION_RUNTIME="$bin/runtime.js" COMPASS_EXTENSION_SANDBOX=off
 Xvfb :99 -screen 0 1920x1080x24 &
 xvfb=$!
 sleep 2

@@ -433,7 +433,7 @@ priv fn app_engine_link_tick(mut st: LauncherState, host: HostHandle, now_ns: u6
     if st.rt.engine_phase is .Unchecked {
         if !engine_spawn(st.rt.engine_bin) {
             st.rt.engine_phase = .Unavailable
-            host_log(mut st.logs, "switchblade: no Compass engine to start; set COMPASS_ENGINE to its path")
+            host_log(mut st.logs, "switchblade: no Compass engine to start; set COMPASS_ENGINE_PROGRAM to its path")
             return ()
         }
         st.rt.engine_phase = .Starting

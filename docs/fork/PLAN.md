@@ -26,7 +26,7 @@ codec. CI shows the engine runs and answers with no launcher window.
 When the app starts it asks the engine for its command pack and writes it to
 `~/.config/switchblade/providers.d/compass.toml`. If nothing answers, it first
 starts one: `compass serve --no-hotkey --app`, with `compass` taken from `PATH`,
-or the program `COMPASS_ENGINE` names (empty starts none). The engine keeps
+or the program `COMPASS_ENGINE_PROGRAM` names (empty starts none). The engine keeps
 running after the app quits. It has to be built from this branch: a released
 Compass refuses `--app` and exits.
 
