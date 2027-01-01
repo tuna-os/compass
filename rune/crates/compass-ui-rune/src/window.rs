@@ -1364,7 +1364,8 @@ fn page(
 
 /// A font's preview: its samples, each drawn in the family.
 fn specimen(title: String, family: &str, lines: Vec<SpecimenLine>, palette: &Palette) -> El {
-    // A family Rune cannot find leaves the launcher's font.
+    // Rune's pool of names being full leaves the launcher's font; a family it
+    // cannot find falls back to its sans.
     let family = Family::try_intern(family);
     let sample = |position: usize, words: String, size: f32, weight: f32, italic: bool| {
         let mut style = face(size, weight).lh(size * 1.3);
@@ -1381,11 +1382,12 @@ fn specimen(title: String, family: &str, lines: Vec<SpecimenLine>, palette: &Pal
             .wrap()
             .w_full()
     };
-    let mut body = col()
-        .w_full()
-        .padding(14.0)
-        .gap(8.0)
-        .child(text(title).font(type_at(12.0)).color(color(palette.muted)));
+    let mut body = col().w_full().padding(14.0).gap(8.0).child(
+        text(title)
+            .key("specimen-title")
+            .font(type_at(12.0))
+            .color(color(palette.muted)),
+    );
     for (position, line) in lines.into_iter().enumerate() {
         body = body.child(match line {
             SpecimenLine::Heading(words) => sample(position, words, 28.0, 400.0, false),

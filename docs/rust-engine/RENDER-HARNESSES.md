@@ -400,9 +400,10 @@ decisions against a model, with a stand-in for the compositor that takes the
 surface away, and the card on Rune's runtime without a display. There they
 cover the window and its keys, the action panel and questions, views drawn as
 rows, forms, settings and text (Markdown and keyboard scrolling), a font
-preview's sizes, weights and slant, and a theme's swatches. They read the laid
-out elements, not pixels, and load no particular font, so nothing here says
-that a view looks right on Rune or that a family was found.
+preview's family, sizes, weights and slant, and a theme's swatches and their
+colours. The font preview test needs DejaVu Sans, Liberation Sans or Droid Sans
+installed, and fails without one. They read the laid out elements, not pixels,
+so nothing here says that a view looks right on Rune.
 
 ## The install journeys — t2, wlroots and the Arch package, per PR
 
