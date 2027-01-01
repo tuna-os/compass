@@ -379,7 +379,7 @@ test "Mac selection handoff dismisses only an explicit run and cancellation wins
             let cmd = ExtRegistry.find_uri(st.catalog.exts, "ext:ai/fix-spelling-grammar") ?? return ()
             app_ai_await_selection(mut st, host, cmd, "private argument", 0, 100)
             assert st.visible && st.live.ai.awaiting is .None
-            assert st.overlay.toast.contains("reopen Switchblade")
+            assert st.overlay.toast.contains("reopen Compass")
             assert LogRing.tail(st.logs, 1)[0] == "ai-selection stage=start result=unavailable"
             app_ai_await_selection(mut st, host, cmd, "private argument", 15, 200)
             assert !st.visible && st.panel.reset_to_root_on_show
