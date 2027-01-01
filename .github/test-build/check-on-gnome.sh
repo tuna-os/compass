@@ -154,38 +154,30 @@ check "the app answers" app status || exit 1
 
 journal() {
   journalctl -b --no-pager -o cat --since "$1" 2>/dev/null |
-    grep -i 'portal\|shortcut\|app id\|app info\|registr' | tail -30 || true
+    grep -i 'segv\|core-dump\|xdg-desktop-portal\[\|app id\|app info\|critical\|Failed with' | tail -12 || true
 }
-look() {
-  sleep 12
-  windows || true
-  app status | grep -o '"summon_hotkey[^,]*,"summon_hotkey_bound":[a-z]*' || true
-  ls -l "$HOME/.local/share/applications/" || true
-  journal "$1"
-}
-again_from_cold() {
+# trial <name> <how to prepare the portal>
+trial() {
   ./compass.sh stop >/dev/null 2>&1 || true
-  sleep 2
+  sleep 1
+  pkill -f global-shortcuts-provider || true
   dconf reset -f /org/gnome/settings-daemon/global-shortcuts/
-  systemctl --user stop xdg-desktop-portal-gnome xdg-desktop-portal || true
+  systemctl --user stop xdg-desktop-portal-gnome xdg-desktop-portal-gtk xdg-desktop-portal || true
+  systemctl --user reset-failed || true
   sleep 2
+  local since
+  since="$(date '+%Y-%m-%d %H:%M:%S')"
+  eval "$2"
+  timeout 60 ./compass.sh >/dev/null 2>&1 || true
+  sleep 12
+  echo "=== $1: $(app status | grep -o '"summon_hotkey_bound":[a-z]*'), prompts: $(windows | grep -c GlobalShortcutsProvider)"
+  journal "$since"
 }
-echo "=================== A: as the test found it, the very first start"
-look "5 min ago"
-echo "=================== B: portal not running, desktop entry already there"
-again_from_cold
-since="$(date '+%Y-%m-%d %H:%M:%S')"
-timeout 60 ./compass.sh || true
-look "$since"
-echo "=================== C: portal running, desktop entry new"
-./compass.sh stop >/dev/null 2>&1 || true
-dconf reset -f /org/gnome/settings-daemon/global-shortcuts/
-rm -f "$HOME/.local/share/applications/org.tunaos.compass.TestBuild.desktop"
-sleep 5
-systemctl --user is-active xdg-desktop-portal || true
-since="$(date '+%Y-%m-%d %H:%M:%S')"
-timeout 60 ./compass.sh || true
-look "$since"
+wake='gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.StartServiceByName org.freedesktop.portal.Desktop 0 >/dev/null'
+for i in 1 2 3; do trial "cold $i" :; done
+for i in 1 2 3; do trial "woken by name $i" "$wake"; done
+for i in 1 2; do trial "woken and left ten seconds $i" "$wake; sleep 10"; done
+dnf -v repolist >/dev/null 2>&1 || true
 exit 0
 echo "== window switching"
 gjs "$here/gnome/window.js" alpha 'Compass test alpha' "$HOME/alpha.txt" >/dev/null 2>&1 &
