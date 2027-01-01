@@ -26,9 +26,12 @@ compass-wayland = { path = "../crates/compass-wayland" }
 
 accesskit = "0.25"
 anyhow = "1"
+fontconfig = { version = "0.11", features = ["dlopen"] }
+fontdb = "0.23"
 futures-util = "0.3"
 proptest = "1"
 tokio = { version = "1", features = ["sync"] }
+ttf-parser = "0.25"
 tracing = "0.1"
 
 # One pinned revision; moving it is a pull request of its own (ADR-0025 §3).
