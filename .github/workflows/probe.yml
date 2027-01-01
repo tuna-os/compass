@@ -17,13 +17,11 @@ jobs:
         with:
           name: compass-test-build
           path: ${{ runner.temp }}/pkg
-          run-id: "53148619536"
+          run-id: "53154881770"
           github-token: ${{ github.token }}
       - run: |
-          mkdir -p "$RUNNER_TEMP/screens"
-          docker run --rm \
-            -v "$RUNNER_TEMP/pkg:/pkg:ro" -v "$PWD/.github/test-build:/check:ro" -v "$RUNNER_TEMP/screens:/out" \
-            ghcr.io/tuna-os/yellowfin:gnome bash -c '
-              rpm -q mesa-vulkan-drivers || echo "== no Vulkan drivers: OpenGL only, drawn in software"
-              export LIBGL_ALWAYS_SOFTWARE=1
-              bash /check/check-on-image.sh'
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo podman run -d --name gnome --privileged --systemd=always \
+            -v "$RUNNER_TEMP/pkg:/pkg:ro" -v "$PWD/.github/test-build:/check:ro" \
+            ghcr.io/tuna-os/yellowfin:gnome /sbin/init systemd.unit=multi-user.target
+          sudo podman exec gnome bash /check/check-on-gnome.sh
