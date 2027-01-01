@@ -40,7 +40,7 @@ its rows ran on headless Sway, with no patch to Rune.
 | Text: ellipsis, Markdown, highlighted code | `compass_ui::elided`, Iced's `markdown` and `highlighter` | Ellipsis is built in. Rune has crates for the other two; not checked against our output | Step 3, per view |
 | Icons | PNG, JPEG, and SVG, which Iced draws with the system's fonts | Has all three. **SVG text is left out unless we ask for it**: it needs the `svg-text` feature and fonts we supply, see below | Step 3, the root list |
 | Machines without Vulkan | tiny-skia | **Missing for layer surfaces on Linux.** Windows have a CPU fallback, behind the default `cpu-boot` feature. Mesa's software Vulkan works | Before step 4 |
-| Tests without a display (t0, t1) | `iced_test`, forced onto wgpu and tiny-skia | `App::headless_runtime` for clicks, keys and layout; `--snap` for pixels | Step 3, per view |
+| Tests without a display (t0, t1) | `iced_test`, forced onto wgpu and tiny-skia | `App::headless_runtime` for clicks, keys and layout; `cpu-boot` for pixels | Step 3, per view; Rune t1 paint tier |
 
 **Text in SVG icons.** With Rune's default features an icon made only of `<text>` comes out blank. The `svg-text`
 feature draws it, from font bytes we pass: `ImageCache::set_default_svg_fonts` for the image cache, or
@@ -146,6 +146,9 @@ of the three `unsafe` exceptions, go with it.
 - CI has a job for the Rune workspace (`rune.yaml`), on its own toolchain. It runs for a change to any crate,
   because the Rune launcher builds nearly all of them.
 - `the_seam_holds` reads the manifests of both workspaces.
+- The Rune t1 paint test runs Rune's `cpu-boot` software rasterizer and checks the card, selection fill,
+  selected text and light/dark card colours within layout-reported rectangles; no checks are ignored. It
+  proves those pixels on the CPU backend, not Vulkan/wgpu rendering or real-window presentation and blur.
 - The Rune window draws `LauncherApp`'s state, the one Iced draws: both take the root list from
   `LauncherApp::root_body`. Step 3 has ported the root list and its icons (a tile's glyph has its shadow, except under a badge),
   the status bar with its clock, the action panel, the confirm questions, and, as rows with their icons and section headings, every list,
