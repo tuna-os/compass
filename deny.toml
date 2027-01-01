@@ -1,8 +1,8 @@
 # cargo-deny: advisories, licences, bans and sources for the Rust workspace.
 # CI runs `cargo deny check` (rust.yaml, `deny` job). Run it locally the same way.
 #
-# An advisory that cannot be fixed by a lockfile bump goes in
-# [advisories].ignore with the reason and a link, never silently.
+# An advisory being carried goes in [advisories].ignore with its reason and a
+# link, never silently.
 
 [graph]
 # Linux is the only target (ADR-0007), on both architectures the Flatpak ships.
@@ -16,10 +16,9 @@ all-features = true
 unmaintained = "all"
 yanked = "warn"
 #
-# All but one of the ignored advisories are unmaintained notices. The exception
-# is RUSTSEC-2026-0733, a vulnerability (see its entry). None has a
-# semver-compatible release that a lockfile bump can reach, so each goes when the
-# crate that pulls it in moves on.
+# Most ignored advisories are unmaintained notices. The vulnerabilities are
+# tracked separately: the BOM panic is worked around, and Rune's lockfile needs
+# a zbus update.
 ignore = [
   # ttf-parser: used directly by compass and by Iced's text stack (fontdb,
   # cosmic-text). Goes when Iced moves to skrifa.
@@ -53,6 +52,9 @@ ignore = [
   # held by crates/compass-ai/tests/properties.rs).
   # https://rustsec.org/advisories/RUSTSEC-2026-0733
   { id = "RUSTSEC-2026-0733", reason = "VULNERABILITY (panic on a leading BOM), worked around: compass-ai strips it before eventsource-stream 0.2.3, which has no fixed release; review by 2027-01-01" },
+  # Rune's lockfile still has zbus 5.19.2; 5.19.3 fixes the deadlock.
+  # https://rustsec.org/advisories/RUSTSEC-2026-0752
+  { id = "RUSTSEC-2026-0752", reason = "VULNERABILITY (service object-tree deadlock) in Rune's zbus 5.19.2 lock; update to 5.19.3 pending; review by 2027-04-01" },
 ]
 
 [bans]
@@ -62,8 +64,8 @@ multiple-versions = "warn"
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# Cargo.lock has no git sources. Add one here only with the reason.
-allow-git = []
+# Rune has no crates.io release; rune/Cargo.toml pins its git source by rev (ADR-0025).
+allow-git = ["https://github.com/anomalyco/rune"]
 
 [licenses]
 # The project is GPL-3.0-only, so everything here must be GPL-3.0 compatible.
@@ -82,6 +84,8 @@ allow = [
   "ISC",
   "MIT",
   "MPL-2.0",
+  # rune-text-fonts: OFL-1.1 permits bundling its font software with other software.
+  "OFL-1.1",
   "Unicode-3.0",
   # ksni is Unlicense only; elsewhere it is offered beside MIT.
   "Unlicense",

@@ -14,6 +14,9 @@ on:
     branches: [main]
     paths: &paths
       - Cargo.lock
+      - rune/Cargo.lock
+      - rune/setup
+      - rune/patches/**
       - "**/Cargo.toml"
       - deny.toml
       - "**/package-lock.json"
@@ -52,6 +55,30 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2.1.1
         with:
           command: check ${{ matrix.checks }}
+
+  deny-rune:
+    name: cargo-deny (Rune, ${{ matrix.checks }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        checks:
+          - advisories
+          - bans licenses sources
+    continue-on-error: ${{ matrix.checks == 'advisories' && github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - name: Prepare patched Rune checkout
+        working-directory: rune
+        run: ./setup
+      - uses: EmbarkStudios/cargo-deny-action@v2.1.1
+        with:
+          command: check ${{ matrix.checks }}
+          arguments: --all-features --config deny.toml
+          manifest-path: rune/Cargo.toml
 
   npm-audit:
     name: npm audit (${{ matrix.dir }})

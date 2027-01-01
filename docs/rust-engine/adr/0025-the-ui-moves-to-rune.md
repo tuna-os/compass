@@ -82,7 +82,8 @@ So the obvious layout would break the default build, the MSRV (1.89) and the Fla
    workspace excludes, with its own `Cargo.lock` and a `rust-toolchain.toml` of 1.99.1. It depends on the root's
    crates by path and builds a launcher on Rune. The `ui-rune` Cargo feature the issue asks for goes on the
    `compass` crate and opens the entry point that takes another front end; it does not name Rune. The root
-   lockfile, `deny.toml`, the MSRV and the Flatpak's `cargo-sources.json` stay as they are.
+   lockfile, the MSRV and the Flatpak's `cargo-sources.json` stay as they are. The root `deny.toml` allows
+   Rune's pinned source so both workspaces can be checked.
 
    `compass-ui` and Rune were compiled together this way on 1.99.1. The second lockfile needs two things:
    `winit-core` and its siblings held at the root's `0.31.0-beta.2`, because a fresh resolve picks a later beta
@@ -133,7 +134,12 @@ Step 4 waits for all of these:
 - A machine without a Vulkan driver still gets a launcher.
 - The Flatpak SDK carries Rust 1.99 or later. The root's toolchain and MSRV then move, and Rune joins the root
   workspace.
-- `deny.toml` allows Rune's git source, with the reason, and `cargo-sources.json` includes it.
+- Done: `deny.toml` allows Rune's pinned git source with its reason; a cargo-deny job checks the Rune workspace's
+  advisories, bans, licenses and sources.
+- Still open: the Flatpak's `cargo-sources.json` must include Rune's git source after the Flatpak SDK carries Rust
+  1.99 or later (see the SDK requirement above).
+- The Rune workspace's `rune-text-fonts` crate declares `MIT AND OFL-1.1`; OFL-1.1 permits bundling the font
+  software with other software, so `OFL-1.1` is allowed for that dependency.
 
 Removing Iced afterwards also removes the patched `layershellev`, and should let `compass-wayland-foreign`, one
 of the three `unsafe` exceptions, go with it.
