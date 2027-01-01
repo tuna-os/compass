@@ -45,7 +45,8 @@ if [ "${1:-}" != in-session ]; then
     bash "$here/check-on-gnome.sh" in-session
 fi
 
-cd "$HOME/compass-test-build"
+# /home is a link on this system; processes report the real path.
+cd "$(readlink -f "$HOME/compass-test-build")"
 appsock="$XDG_RUNTIME_DIR/compass/app.sock"
 failed=0
 shell_pid=
@@ -96,8 +97,11 @@ start_shell() {
   export WAYLAND_DISPLAY=wayland-9
   dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
   sleep 5
+  gjs "$here/gnome/keys.js" --hold >/dev/null 2>&1 &
+  sleep 2
 }
 stop_shell() {
+  pkill -f "keys.js --hold" || true
   kill "$shell_pid"
   wait "$shell_pid" 2>/dev/null || true
   sleep 2
@@ -146,19 +150,32 @@ check "the engine lists both real windows" both || true
 activate 'Compass test beta'
 check "GNOME has the second window in front" focused 'Compass test beta' || true
 
-again --show
-check "shown from the start script, Compass takes the keyboard" focused org.tunaos.compass || true
+# Where things stand, printed when a check fails.
+state() {
+  app status | head -c 600
+  echo
+  windows
+  app inspect | head -c 1500
+  echo
+}
+echo "after opening two windows: $(app status | grep -o '"visible":[a-z]*')"
+app hide >/dev/null 2>&1 || true
+sleep 1
+again --toggle
+check "the shortcut command opens Compass with the keyboard" focused org.tunaos.compass || state
 open_view() {
   app mode root >/dev/null
   app search "$1" >"$HOME/found.json"
   app run "$(jq -er --arg t "$1" '[.. | objects | select(.title? == $t) | .key][0]' "$HOME/found.json")" >/dev/null
 }
 open_view "Switch Window"
-check "the window list shows both windows" inspect_has 'Compass test alpha' || true
+check "the window list shows both windows" inspect_has 'Compass test alpha' || state
 keys alpha
 sleep 1
+app inspect | head -c 800
+echo
 keys Return
-check "choosing a window in the list switches to it" focused 'Compass test alpha' || true
+check "choosing a window in the list switches to it" focused 'Compass test alpha' || state
 
 echo "== the keyboard shortcut's command"
 app hide >/dev/null 2>&1 || true
@@ -167,12 +184,10 @@ sleep 1
 keys x
 again --toggle
 sleep 2
-if focused org.tunaos.compass; then
-  pass "--toggle, as a shortcut runs it, puts Compass in front"
-else
-  fail "--toggle, as a shortcut runs it, puts Compass in front"
-  windows
-fi
+check "the shortcut command puts Compass over the window you are typing in" focused org.tunaos.compass || state
+again --toggle
+sleep 2
+check "the shortcut command again puts it away" focused 'Compass test beta' || state
 if [ "$(instances)" = 1 ]; then
   pass "there is still one Compass running"
 else
