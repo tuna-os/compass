@@ -25,7 +25,8 @@ sleep 2
 printf 'ci' | gnome-keyring-daemon --daemonize --unlock --components=secrets >/dev/null
 "$bin/mock_shell" >"$HOME/shell-calls.txt" &
 shell_pid=$!
-DISPLAY=:99 "$app" --background --socket "$ctl" &
+# --allow-private lets the check read clipboard rows back; all of it here is made up.
+DISPLAY=:99 "$app" --background --allow-private --socket "$ctl" &
 app_pid=$!
 
 echo "== The app starts the engine and lists its commands"
@@ -112,7 +113,8 @@ draws() {
   "$app" ctl --socket "$ctl" mode root >/dev/null
   "$app" ctl --socket "$ctl" search "$1" >"$HOME/found.json"
   local key
-  key=$(jq -er --arg title "$1" '[.. | objects | select(.title? == $title) | .key][0]' "$HOME/found.json")
+  key=$(jq -er --arg title "$1" '[.. | objects | select(.title? == $title) | .key][0]' "$HOME/found.json") ||
+    { echo "no command titled $1:"; cat "$HOME/found.json"; return 1; }
   "$app" ctl --socket "$ctl" show >/dev/null
   "$app" ctl --socket "$ctl" run "$key"
   for _ in $(seq 1 30); do
@@ -152,7 +154,7 @@ cat "$HOME/clips.json"
 jq -e '[.clips[].text] | index("copied while the app was hidden") != null' "$HOME/clips.json"
 # The app catches up when it is next shown.
 "$app" ctl --socket "$ctl" hide >/dev/null
-draws "Clipboard History" "copied while the app was hidden" clipboard
+draws "Clipboard" "copied while the app was hidden" clipboard
 
 "$app" ctl --socket "$ctl" quit
 wait "$app_pid"
