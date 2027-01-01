@@ -66,6 +66,17 @@ priv fn engine_switch(sock: str, wid: u64, close: bool) -> bool needs { ControlS
     }
 }
 
+/// Paste `text` into the window that takes focus once the panel hides. GNOME lets no app press
+/// keys in another's window, so the engine asks its Shell extension to.
+priv fn app_engine_paste(st: LauncherState, text: str) -> bool needs { ControlSocket } {
+    if !engine_desktop(st) { return false }
+    let sock = st.rt.engine_sock.clone()
+    match engine_ask(sock, EngineRequest { op: "paste", text: text.clone() }) {
+        .Some(reply) => reply.done,
+        .None => false,
+    }
+}
+
 priv fn app_window_focus(st: LauncherState, host: HostHandle, wid: u64, pid: u64) -> bool needs { AppServices } {
     if !engine_desktop(st) { return host_window_focus(host, wid, pid) }
     let sock = st.rt.engine_sock.clone()

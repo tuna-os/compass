@@ -62,14 +62,15 @@ Not done yet:
    `~/.config/switchblade` folders, `switchblade://` links, the macOS and Windows
    art, and the "What's New" notes.
 2. **Engine link.** Done, as above.
-3. **GNOME.** Done, tested against a stand-in for the Shell extension, not a
-   real GNOME session. **Switch Window** lists, switches and closes windows
-   through the engine (`src/app/app_engine_desktop.blood`); minimize and quit
-   are not offered. When the app is shown it adds the text and links copied
-   since it last looked, and deleting or clearing history also does so in the
-   engine's copy. Copied images and files are not brought over, and the engine
-   does not say which app a copy came from, so the app's skip-by-app rules do
-   not apply to those.
+3. **GNOME.** Done, and tested in CI under a real GNOME Shell 50 on the TunaOS
+   Yellowfin image with our extension (`.github/test-build/check-on-gnome.sh`).
+   **Switch Window** lists, switches and closes windows through the engine
+   (`src/app/app_engine_desktop.blood`); minimize and quit are not offered.
+   When the app is shown it adds the text and links copied since it last
+   looked, deleting or clearing history also does so in the engine's copy, and
+   pasting text goes through the extension. Copied images and files are not
+   brought over or pasted this way, and the engine does not say which app a copy
+   came from, so the app's skip-by-app rules do not apply to those.
 4. **Window control** on KDE, niri and COSMIC, through the engine.
 5. **Extensions.** Raycast and Vicinae extensions, the sandbox, the stores, and
    OAuth stay in the engine. The screens are above; the gaps listed there remain.

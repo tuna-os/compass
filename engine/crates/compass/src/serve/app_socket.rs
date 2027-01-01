@@ -96,6 +96,8 @@ enum Ask {
     ClipForget { text: String },
     /// Drop the kept history, which the app cleared.
     ClipsClear,
+    /// Paste `text` into the window that takes focus when the app hides.
+    Paste { text: String },
 }
 
 /// Serves `path` until the engine stops. A failure costs the app its
@@ -206,6 +208,11 @@ async fn reply_to(state: &Arc<RwLock<EngineState>>, ask: Ask) -> Value {
         Ask::Clips { after } => return clips(state, after).await,
         Ask::ClipForget { text } => return forget_clip(state, &text).await,
         Ask::ClipsClear => Request::ClipboardRemoveAll,
+        // GNOME lets no app press keys in another's window; the Shell extension does it.
+        Ask::Paste { text } => {
+            let content = compass_shell::ClipboardContent::text(text);
+            return plain_reply(crate::paste::paste(state, content, "Pasting").await);
+        }
     };
     plain_reply(handle(state, request).await)
 }
@@ -463,6 +470,10 @@ mod tests {
             Ask::ClipForget { text: "x".into() }
         );
         assert_eq!(ask(r#"{"op":"clips_clear"}"#), Ask::ClipsClear);
+        assert_eq!(
+            ask(r#"{"op":"paste","text":"x"}"#),
+            Ask::Paste { text: "x".into() }
+        );
     }
 
     #[test]

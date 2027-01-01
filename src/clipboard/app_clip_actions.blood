@@ -17,7 +17,7 @@ priv fn app_paste_back_rich(mut st: LauncherState, host: HostHandle, e: ClipEntr
         app_set_toast(mut st, "Pasted $label", now_ns)
     } else if app_ax_primer_if_untrusted(mut st, host, e.text, false) {
         let _ = host_write_clipboard_rich(host, e.text, e.rtf, e.html)
-    } else if host_ax_paste_back_rich(host, e.text, e.rtf, e.html) {
+    } else if app_engine_paste(st, e.text) || host_ax_paste_back_rich(host, e.text, e.rtf, e.html) {
         app_hide(mut st, host)
     } else if host_write_clipboard_rich(host, e.text, e.rtf, e.html) || host_write_clipboard_as(host, e.text, ClipboardWriteKind.Standard) {
         app_set_toast(mut st, "Copied $label", now_ns)

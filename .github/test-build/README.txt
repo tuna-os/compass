@@ -25,7 +25,7 @@ Stop
 Things to try
   - Search for an app and open it.
   - Open "Switch Window" and switch to a window.
-  - Copy some text, then open "Clipboard".
+  - Copy some text, then open "Clipboard" and choose it to paste it.
 
 What to know
   - It starts fresh. The Flatpak Compass keeps its settings, extensions and history in its

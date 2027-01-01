@@ -77,7 +77,7 @@ priv fn app_paste_back_text(mut st: LauncherState, host: HostHandle, text: str, 
         app_set_toast(mut st, "Pasted $label", now_ns)
     } else if app_ax_primer_if_untrusted(mut st, host, text, emoji) {
         ()
-    } else if host_ax_paste_back(host, text) {
+    } else if app_engine_paste(st, text) || host_ax_paste_back(host, text) {
         app_hide(mut st, host)
     } else {
         app_copy_to_clipboard(mut st, host, text, "Copied $label", now_ns)

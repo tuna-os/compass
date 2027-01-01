@@ -265,8 +265,8 @@ jobs:
           path: ${{ runner.temp }}/dist/compass-test-build.tar.gz
           retention-days: 30
 
-  tunaos:
-    name: Test build on TunaOS GNOME
+  gnome:
+    name: Test build under GNOME Shell on TunaOS
     needs: package
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -280,23 +280,15 @@ jobs:
           name: compass-test-build
           path: ${{ runner.temp }}/pkg
 
-      - name: Run it inside the TunaOS image
+      # GNOME Shell needs systemd's login manager, so the TunaOS image is booted, not just run.
+      - name: Window switching and clipboard history in a real GNOME session
         run: |
           set -euo pipefail
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
-          mkdir -p "$RUNNER_TEMP/screens"
-          docker run --rm \
-            -v "$RUNNER_TEMP/pkg:/pkg:ro" -v "$PWD/.github/test-build:/check:ro" -v "$RUNNER_TEMP/screens:/out" \
-            ghcr.io/tuna-os/yellowfin:gnome bash /check/check-on-image.sh
-
-      - name: Keep the screenshot
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: tunaos-screens
-          path: ${{ runner.temp }}/screens
-          if-no-files-found: ignore
-          retention-days: 7
+          sudo podman run -d --name gnome --privileged --systemd=always \
+            -v "$RUNNER_TEMP/pkg:/pkg:ro" -v "$PWD/.github/test-build:/check:ro" \
+            ghcr.io/tuna-os/yellowfin:gnome /sbin/init systemd.unit=multi-user.target
+          sudo timeout 900 podman exec gnome bash /check/check-on-gnome.sh
 
   # Apart from the build, so a formatting slip does not hide what else fails.
   fmt:
