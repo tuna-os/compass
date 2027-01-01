@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the packaged test build under a real GNOME Shell, inside a TunaOS image booted with
-# systemd: the start script installs our extension, then window switching and clipboard history
-# are used with real windows, a real clipboard and typed keys.
+# systemd: every library resolves, the start script installs our extension, then window switching
+# and clipboard history are used with real windows, a real clipboard and typed keys.
 #
 # Run as root in the container. Expects the archive in /pkg.
 set -euo pipefail
@@ -47,6 +47,12 @@ fi
 
 # /home is a link on this system; processes report the real path.
 cd "$(readlink -f "$HOME/compass-test-build")"
+for f in switchblade engine/bin/compass engine/bin/compass-client engine/bin/node engine/libexec/compass/*; do
+  if ldd "$f" | grep 'not found'; then
+    echo "FAIL: $f is missing libraries"
+    exit 1
+  fi
+done
 appsock="$XDG_RUNTIME_DIR/compass/app.sock"
 failed=0
 shell_pid=
@@ -207,7 +213,6 @@ check "what is copied while Compass is hidden is kept" kept || ask '{"op":"clips
 
 # Types $1 into clipboard history, opened over the first window, and presses Return.
 choose_clip() {
-  rm -f "$HOME/alpha.txt"
   app hide >/dev/null 2>&1 || true
   activate 'Compass test alpha'
   sleep 1
@@ -229,7 +234,8 @@ for word in first second; do
     fail "choosing the $word entry in history puts it back on the clipboard (it holds: $on_clipboard)"
   fi
   pasted="$(cat "$HOME/alpha.txt" 2>/dev/null || true)"
-  if [ "$pasted" = "$word copied line" ]; then
+  # The text box keeps what was pasted before, so look at what arrived last.
+  if [[ "$pasted" == *"$word copied line" ]]; then
     pass "choosing the $word entry pastes it into the window you came from"
   else
     fail "choosing the $word entry pastes it into the window you came from (it holds: $pasted)"
