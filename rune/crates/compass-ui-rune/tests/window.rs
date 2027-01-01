@@ -12,7 +12,8 @@ use compass_ui::{
     ViewBody, ViewModel,
 };
 use compass_ui_rune::window::{
-    Backing, CARD, PANEL, PANEL_FIELD, PANEL_SELECTED, QUESTION, SEARCH_FIELD, SELECTED,
+    Backing, CARD, DETAIL, PANEL, PANEL_FIELD, PANEL_SELECTED, PREVIEW_TEXT, QUESTION,
+    SEARCH_FIELD, SELECTED,
 };
 use rune::PointerButton;
 use rune::runtime::ElementInfo;
@@ -1135,4 +1136,97 @@ fn a_theme_with_swatches_draws_eight_round_dots_at_the_right_of_its_row() {
         right_of = x + width;
     }
     assert!(row[0] + row[2] - right_of <= 20.0, "at the right edge");
+}
+
+/// A dmenu list of one file, whose quick look is the file's text.
+fn previewing(world: &mut World, name: &str, text: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("a directory");
+    let file = dir.path().join(name);
+    std::fs::write(&file, text).expect("the file");
+    world.runtime.state.command(UiCommand::Dmenu(5));
+    world.until("the window", |world| world.runtime.state.app().is_visible());
+    world.runtime.state.send(Message::DmenuLoaded {
+        token: 5,
+        result: Ok(DmenuList {
+            content: file.to_string_lossy().into_owned(),
+            ..DmenuList::default()
+        }),
+    });
+    settle(world);
+    dir
+}
+
+#[test]
+fn a_text_preview_is_monospace_with_its_blank_lines_indentation_and_wrapping() {
+    let mut world = World::driven(AppFlags::default(), true);
+    let long = "x".repeat(400);
+    let text = format!("one\r\n\r\n\r\n\r\n\tindented\r\niiiiiiiiii\nMMMMMMMMMM\n{long}\n");
+    let _dir = previewing(&mut world, "notes.txt", &text);
+
+    let drawn = shows(&world, PREVIEW_TEXT);
+    assert_eq!(
+        drawn,
+        format!("one\n\n\n\n    indented\niiiiiiiiii\nMMMMMMMMMM\n{long}\n")
+    );
+    let preview = element(&world, PREVIEW_TEXT);
+    let style = preview.text_style.expect("a text style");
+    let family = style.family.expect("a resolved family");
+    let mut fonts = fontdb::Database::new();
+    fonts.load_system_fonts();
+    assert!(
+        fonts
+            .faces()
+            .any(|face| face.monospaced && face.families.iter().any(|(name, _)| *name == family)),
+        "{family} is not monospace"
+    );
+    assert_eq!(style.size, 12.0);
+    let [_, _, width, height] = preview.rect;
+    let pane = element(&world, DETAIL).rect;
+    assert!(width <= pane[2], "{width} in {pane:?}");
+    // Eight lines as written, and more for the one that wraps.
+    assert!(height > 12.0 * 10.0, "{height}");
+    assert!(world.runtime.find("block-0").is_none());
+}
+
+#[test]
+fn a_translucent_card_asks_for_its_own_rectangle_and_an_opaque_one_for_none() {
+    let tinted = |tint| {
+        let mut world = World::alone(AppFlags {
+            appearance_preset: compass_ui::preset::resolve(None, None, Some(tint)),
+            ..AppFlags::default()
+        });
+        world.compositor.catch_up(&mut world.runtime.state);
+        world.redraw();
+        world
+    };
+
+    // Rune snaps the region to whole pixels.
+    let asks_for_the_card = |world: &World| {
+        let asked = world.runtime.system_materials();
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        let card = rect(world, CARD);
+        assert!(
+            asked[0]
+                .rect
+                .iter()
+                .zip(card)
+                .all(|(asked, card)| (asked - card).abs() <= 0.5),
+            "{:?} is not {card:?}",
+            asked[0].rect
+        );
+    };
+    let mut world = tinted(true);
+    asks_for_the_card(&world);
+    assert!(element(&world, CARD).fill.a < 1.0);
+    // It follows the card as its rows change its size.
+    let before = rect(&world, CARD);
+    press(&mut world, Key::Text("reload".into()));
+    world.until("matching rows", |world| !titles(world).is_empty());
+    settle(&mut world);
+    assert_ne!(rect(&world, CARD), before);
+    asks_for_the_card(&world);
+
+    let world = tinted(false);
+    assert!(world.runtime.system_materials().is_empty());
+    assert_eq!(element(&world, CARD).fill.a, 1.0);
 }

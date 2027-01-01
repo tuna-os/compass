@@ -400,8 +400,9 @@ decisions against a model, with a stand-in for the compositor that takes the
 surface away, and the card on Rune's runtime without a display. There they
 cover the window and its keys, the action panel and questions, views drawn as
 rows, forms, settings and text (Markdown and keyboard scrolling), a font
-preview's family, sizes, weights and slant, and a theme's swatches and their
-colours. The font preview test needs DejaVu Sans, Liberation Sans or Droid Sans
+preview's family, sizes, weights and slant, a theme's swatches and their
+colours, a plain-text preview's face, blank lines and wrapping, and the
+rectangle a translucent card asks to have blurred. The font preview test needs DejaVu Sans, Liberation Sans or Droid Sans
 installed, and fails without one. They read the laid out elements, not pixels,
 so nothing here says that a view looks right on Rune.
 

@@ -1207,6 +1207,21 @@ launcher, a theme's description stays under its name when subtitles are turned o
 `rune/crates/compass-ui-rune/tests/window.rs` checks an installed family, sizes, weights and swatch
 colours on a headless runtime; no pixels or real compositor has been checked.
 
+**Plain-text previews in the Rune launcher** (ADR-0025). A text file's preview in Search Files, dmenu
+and the clipboard history, and a copied text, are drawn as in the Iced launcher: at 12 px, monospace,
+with their blank lines and indentation, tabs to stops of four and long lines wrapped. Unlike the Iced
+launcher, the words searched for are not marked in a copied text. The accessibility tree is unchanged.
+`rune/crates/compass-ui-rune/tests/window.rs` checks this on a headless runtime; no pixels or real
+compositor has been checked.
+
+**Blur in the Rune launcher** (ADR-0025). With the tint on, the card is translucent, as in the Iced
+launcher, and is marked as a Rune system material, so Rune asks the compositor to blur behind the
+card's rounded rectangle alone, on the layer surface too, where the Iced launcher cannot
+(`ext-background-effect-v1`, then KWin's older protocol). An opaque card is not marked. Where the
+compositor has no blur, or Rune draws on the CPU, the card is translucent with nothing blurred.
+`rune/crates/compass-ui-rune/tests/window.rs` checks the rectangle Rune records on a headless
+runtime; no pixels or real compositor has been checked.
+
 **Keyboard scrolling in the Rune launcher** (ADR-0025). The reading keys move a text view and a
 settings page as in the Iced launcher and stop at both ends; Home and End stay the field's while it
 is being edited. `rune/crates/compass-ui-rune/tests/window.rs` proves this on a headless runtime, on a

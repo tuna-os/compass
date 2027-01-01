@@ -273,6 +273,17 @@ impl LauncherApp {
         self.palette()
     }
 
+    /// How opaque the card's fill is: less than 1 when it is tinted, which is
+    /// when a front end asks for blur behind it.
+    #[must_use]
+    pub const fn card_alpha(&self) -> f32 {
+        if self.tint {
+            crate::design::TINT_ALPHA
+        } else {
+            1.0
+        }
+    }
+
     /// The card's sizes, at the desktop's text scale.
     #[must_use]
     pub fn card_geometry(&self) -> crate::design::Geometry {
