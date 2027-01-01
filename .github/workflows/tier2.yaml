@@ -365,10 +365,11 @@ jobs:
   # Because Mutter advertises no wlr-layer-shell, `compass-rune` falls back to
   # Rune's overlay `xdg_toplevel` and reaches the AT-SPI checks. `orca.sh`
   # starts the window directly (`launcher-child`, not the `start` supervisor
-  # that would keep answering `ping` if the window failed). Report-only
-  # (`continue-on-error`) until it has a week of green runs.
+  # that would keep answering `ping` if the window failed). The Orca step is
+  # report-only (`continue-on-error`) until it has a week of green runs; the
+  # resident-window step before it gates.
   rune-orca:
-    name: "Orca gate on the Rune launcher (Fedora ${{ matrix.fedora }})"
+    name: "Resident window and Orca on the Rune launcher (Fedora ${{ matrix.fedora }})"
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -445,6 +446,16 @@ jobs:
         working-directory: rune
         run: cargo build --locked -p compass-rune
 
+      # Gating, and before the Orca step. Mutter has no layer shell, so this
+      # is the `xdg_toplevel` fallback's lifecycle, not GNOME Shell's or a
+      # physical keyboard's.
+      - name: Can the Rune launcher keep and reuse a resident window?
+        env:
+          COMPASS_BIN: ${{ github.workspace }}/rune/target/debug/compass-rune
+        run: |
+          scripts/tier2/headless-gnome-spike.sh \
+            scripts/tier2/session.sh
+
       # REPORT-ONLY (continue-on-error), as the Iced step is: the gate has
       # not had a week of green runs here, and on Rune it has not run at all.
       # Make it gating when it has, on both.
@@ -467,5 +478,6 @@ jobs:
             /tmp/orca-debug.log
             /tmp/orca-transcript.md
             /tmp/tier2-orca-launcher.log
+            /tmp/tier2-session.log
           if-no-files-found: warn
           retention-days: 7

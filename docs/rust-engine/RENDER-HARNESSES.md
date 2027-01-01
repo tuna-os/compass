@@ -395,6 +395,18 @@ Iced step is. The script starts the Rune window directly (`launcher-child`, not
 the `start` supervisor) so any startup failure fails immediately rather than
 leaving the supervisor answering `ping`.
 
+The resident-window check (`scripts/tier2/session.sh`) runs on the Rune
+launcher too, as a gating step of the same job, with `compass-rune` as
+`COMPASS_BIN`. On real Mutter it checks `start`, `show`, a repeat `start`,
+hide and show, 50 summons, an engine-only shutdown ending the window, a
+`start --hidden` restart, and stopping the session's processes. After each
+`show` the window child must be alive and never restarted. Mutter has no layer
+shell, so this is the `xdg_toplevel` fallback, not GNOME Shell or a physical
+keyboard, and it looks at no pixels. The exported desktop entry is the
+Flatpak's and is not checked. Its summon figures are report-only and compare
+with neither Iced's nor PLAN.md §8. `session-selftest.py` holds the script's
+own checks against a stub launcher.
+
 Below this rung are `rune/crates/compass-ui-rune/tests`: the show and hide
 decisions against a model, with a stand-in for the compositor that takes the
 surface away, and the card on Rune's runtime without a display. There they
