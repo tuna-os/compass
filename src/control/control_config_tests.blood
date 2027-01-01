@@ -737,7 +737,9 @@ test "live ctl config reset --all rejects summon hotkey conflicts and rolls back
                 st.home = home.clone()
                 st.platform = platform
                 st.panel.system_dark = true
-                st.overrides = OverrideStore.decode_tsv("K\tf9\nH\tcmd:clipboard\t4\t49\t⌥Space\nZ\tlarge\n")
+                // A command already on the default summon chord: Super+Space on Linux, Alt+Space on Windows.
+                let taken = if platform.is_linux() { "8\t49\t⌃Space" } else { "4\t49\t⌥Space" }
+                st.overrides = OverrideStore.decode_tsv("K\tf9\nH\tcmd:clipboard\t$taken\nZ\tlarge\n")
                 st.panel.active_summon_hotkey = f9
                 st.panel.active_hotkey_registered = true
                 st.panel.glass = GlassConfig.for_preset_in(GlassPreset.Obsidian, Theme.Dark)
@@ -780,8 +782,7 @@ test "live ctl config reset --all rejects summon hotkey conflicts and rolls back
                 std.os.remove_all(glass_path)?
                 assert host_write_config_text(home, "glass.tsv", GlassConfig.encode_tsv(st.panel.glass))
 
-                // Once free and writable, reset --all succeeds, saves auto, and activates the default:
-                // Super+Space on Linux, Alt+Space on Windows.
+                // Once free and writable, reset --all succeeds, saves auto, and activates the default.
                 let dflt = if platform.is_linux() { SummonHotkey.CtrlSpace } else { SummonHotkey.OptSpace }
                 let dflt_name = if platform.is_linux() { "super+space" } else { "alt+space" }
                 let ok = ctl_dispatch_live(mut st, mut vs, host, rst_all, 60)
