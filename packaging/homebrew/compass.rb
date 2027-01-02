@@ -4,7 +4,7 @@ class Compass < Formula
   # Linux-only: the engine targets Linux sessions (Wayland, portals, logind);
   # there is no macOS or Windows backend (see ADR-0007 in the repo).
   url "https://github.com/tuna-os/compass/archive/refs/tags/v0.33.0.tar.gz"
-  sha256 "REPLACE_WITH_RELEASE_TARBALL_SHA256"
+  sha256 "f5700bc3f4952da5dd31e6a758b7555713be32d23450d48cde8d08e77aafab80"
   license "GPL-3.0-only"
   head "https://github.com/tuna-os/compass.git", branch: "main"
 
