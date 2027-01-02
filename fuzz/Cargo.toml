@@ -29,6 +29,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "xbel"
+path = "fuzz_targets/xbel.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "script_command"
 path = "fuzz_targets/script_command.rs"
 test = false
