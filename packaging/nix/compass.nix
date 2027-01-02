@@ -43,7 +43,7 @@
 
   commonArgs = {
     pname = "compass";
-    version = "0.32.0";
+    version = "0.33.0";
     inherit src cargoVendorDir;
 
     strictDeps = true;

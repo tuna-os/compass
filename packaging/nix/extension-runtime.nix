@@ -24,7 +24,7 @@
 in
   stdenv.mkDerivation {
     pname = "compass-extension-runtime";
-    version = "0.32.0";
+    version = "0.33.0";
     inherit src;
 
     strictDeps = true;
