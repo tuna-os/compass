@@ -71,7 +71,7 @@ checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
 
 [[package]]
 name = "compass-core"
-version = "0.31.0"
+version = "0.32.0"
 dependencies = [
  "base64",
  "compass-search",
@@ -112,7 +112,7 @@ dependencies = [
 
 [[package]]
 name = "compass-search"
-version = "0.31.0"
+version = "0.32.0"
 dependencies = [
  "deunicode",
  "nucleo-matcher",
@@ -122,7 +122,7 @@ dependencies = [
 
 [[package]]
 name = "compass-xdg"
-version = "0.31.0"
+version = "0.32.0"
 dependencies = [
  "dirs",
  "mime_guess",
