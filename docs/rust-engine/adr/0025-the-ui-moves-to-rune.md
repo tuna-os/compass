@@ -128,6 +128,10 @@ Step 4 waits for all of these:
 
 - Every view is ported, with the render tests of [`RENDER-HARNESSES.md`](../RENDER-HARNESSES.md) from t0 to t3
   green on Rune, along with the wlroots and Orca gates.
+- A report-only measurement in `.github/workflows/rune.yaml` records show latency, hidden CPU time, and
+  `VmRSS` / `RssAnon + RssShmem` while hidden and shown. It runs after the Rune launcher check on headless
+  Sway with lavapipe; its table is in the step summary and its JSON is in the `rune-sway` artifact. These are
+  not hardware figures and do not meet the PLAN.md §8 prerequisite; a performance gate still has to follow.
 - Show latency, idle CPU and memory meet PLAN.md §8. Runa needed about twice the GTK shell's CPU time to animate
   its overview, with less memory, on one AMD GPU
   ([its measurements](https://github.com/tuna-os/tuna-desktop/blob/4ef7496078c86b4244307755bda4df8e1a2733e2/docs/spec/runa/gpu.md)).
