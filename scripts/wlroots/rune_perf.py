@@ -146,7 +146,7 @@ def markdown_report(data: dict[str, object]) -> str:
         "| Metric | Result |\n| --- | --- |\n"
         f"| Show latency | median {latency['median']:.1f} ms; "
         f"min {latency['min']:.1f}, max {latency['max']:.1f} ms "
-        f"({latency['samples']} summons) |\n"
+        f"({len(latency['samples'])} summons) |\n"
         f"| Hidden CPU over {cpu['window_seconds']:.0f} s | "
         f"{cpu['seconds']:.3f} CPU seconds |\n"
         f"| VmRSS, hidden / shown | {kib_pair('vmrss_kib')} |\n"
