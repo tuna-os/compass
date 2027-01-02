@@ -15,6 +15,8 @@ on:
       - .github/workflows/rune.yaml
       - rune/**
       - scripts/wlroots/launcher-on-sway.sh
+      - scripts/wlroots/rune_perf.py
+      - scripts/wlroots/test_rune_perf.py
       # It builds the `compass` crate, and through it almost every other one.
       - crates/**
       - vendor/**
@@ -76,6 +78,9 @@ jobs:
             sway grim wtype libxkbcommon-dev mesa-vulkan-drivers
           sway --version
 
+      - name: Test Rune performance metrics
+        run: python3 -m unittest discover -s scripts/wlroots -p 'test_*.py'
+
       # Run in rune/, so rustup installs the toolchain pinned there.
       - name: Show toolchain
         working-directory: rune
@@ -119,6 +124,17 @@ jobs:
           COMPASS_FRONT_END: rune
           COMPASS_WLROOTS_WORK: /tmp/compass-rune
         run: scripts/wlroots/launcher-on-sway.sh rune/target/debug/compass-rune
+
+      - name: Measure Rune launcher performance (report-only)
+        continue-on-error: true
+        run: |
+          status=0
+          python3 scripts/wlroots/rune_perf.py rune/target/debug/compass-rune \
+            --output-dir /tmp/compass-rune/perf || status=$?
+          if [ -f /tmp/compass-rune/perf/rune-perf.md ]; then
+            cat /tmp/compass-rune/perf/rune-perf.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
 
       - name: Keep the logs and screenshots
         if: always()
